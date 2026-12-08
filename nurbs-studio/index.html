@@ -1871,7 +1871,14 @@ function surfData(o, wantK) {
     if (t.bnd) t.bnd.forEach(([a, b]) => E.push(t.pos[3 * a], t.pos[3 * a + 1], t.pos[3 * a + 2], t.pos[3 * b], t.pos[3 * b + 1], t.pos[3 * b + 2]));
     c = {k, t, iso: isoLines(o), E}; tcache.set(o.id, c); }
   return c; }
-function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
+function resFor(n, p) { return p === 1 ? clamp((n - 1) * 2, 2, 220) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
+// Mesh spacing for the whole scene (its size / 400): a small face (a fillet among thousands in a STEP) gets few rows, a
+// large panel keeps its full resolution. Set before tessellating a batch; 0 = no limit from size.
+let tessH = 0;
+function setTessH(L) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const o of L) if (isSrf(o)) for (const row of o.cv) for (const q of row) for (let i = 0; i < 3; i++) { if (q[i] < lo[i]) lo[i] = q[i]; if (q[i] > hi[i]) hi[i] = q[i]; }
+  tessH = isFinite(lo[0]) ? dist(lo, hi) / (400 * tessQ) : 0; }
+const polyLen = P => P.reduce((s, q, i) => i ? s + dist(q, P[i - 1]) : 0, 0);
 
 // Trim loops live in the surface parameter space (u, v). Each loop's edges are filed in horizontal bands, so the
 // inside test at (u, v) only crosses the edges of v's band (big STEP contours have hundreds of points).
@@ -1892,7 +1899,11 @@ function trimKeep(loops, u, v) {
 function tessSurface(o, wantK, noTrim) {
   const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
   const trimmed = !noTrim && o.trims && o.trims.length;
-  const RU = trimmed ? Math.max(60, Math.round(resFor(nu, o.pu) * 1.6)) : resFor(nu, o.pu), RV = trimmed ? Math.max(60, Math.round(resFor(nv, o.pv) * 1.6)) : resFor(nv, o.pv);
+  let RU = trimmed ? Math.max(60, Math.round(resFor(nu, o.pu) * 1.6)) : resFor(nu, o.pu), RV = trimmed ? Math.max(60, Math.round(resFor(nv, o.pv) * 1.6)) : resFor(nv, o.pv);
+  if (tessH > 0) { const rows = [0, nv >> 1, nv - 1], cols = [0, nu >> 1, nu - 1], lo = trimmed ? 12 : Math.min(8, RU);
+    const Lu = Math.max(...rows.map(j => polyLen(o.cv.map(r => r[j])))), Lv = Math.max(...cols.map(i => polyLen(o.cv[i])));
+    RU = clamp(Math.ceil(Lu / tessH), Math.min(lo, RU), RU); RV = clamp(Math.ceil(Lv / tessH), Math.min(trimmed ? 12 : Math.min(8, RV), RV), RV); }
+  if (RU * RV > 40000) { const f = Math.sqrt(40000 / (RU * RV)); RU = Math.max(2, Math.round(RU * f)); RV = Math.max(2, Math.round(RV * f)); } // a ceiling per face
   const pos = [], nor = [], kv = [], uv = [], idx = [];
   const vert = (u, v) => {
     const r = srfD(o, u, v, wantK ? 2 : 1); let n = cross(r.Su, r.Sv);
@@ -2032,7 +2043,7 @@ function refresh(o) {
   }
   disp.set(o.id, g); world.add(g); req();
 }
-const refreshAll = () => { contDirty = true; for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
+const refreshAll = () => { contDirty = true; setTessH(objs); for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
   for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
   for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(refresh); ui(); req(); };
 
@@ -3862,7 +3873,7 @@ function parseStep(text) {
   return E;
 }
 
-function fromSTEP(text, zUp) {
+async function fromSTEP(text, zUp, progress) { // progress(face, faces): the conversion pauses now and then so the page keeps responding
   const E = parseStep(text), get = r => r && r.r !== undefined ? E.get(r.r) : null;
   const parts = e => !e ? {} : e.t === 'COMPLEX' ? e.parts : {[e.t]: e.a};
   let scale = 1;
@@ -3956,8 +3967,10 @@ function fromSTEP(text, zUp) {
   const deco = (o, id) => { const c = inherit(colOf, id), l = inherit(layOf, id); if (c) o.stepColor = c; if (l) o.stepLayer = l; return o; };
   const out = [], skipped = {}; let nTrim = 0, fi = 0;
   const prodName = [...E.values()].find(e => e.t === 'PRODUCT')?.a?.[1]?.s || 'Face';
+  let nFace = 0, tS = performance.now(); for (const e of E.values()) if (e.t === 'ADVANCED_FACE' || e.t === 'FACE_SURFACE') nFace++;
   for (const [eid, e] of E) {
     if (e.t !== 'ADVANCED_FACE' && e.t !== 'FACE_SURFACE') continue; fi++;
+    if (performance.now() - tS > 80) { progress?.(fi, nFace); await new Promise(r => setTimeout(r, 0)); tS = performance.now(); }
     const [nm, bRefs, sRef] = e.a, se = get(sRef), loops = [];
     let srf = readSurf(se), bad = false;
     for (const br of bRefs) { const bd = get(br), lp = get(bd.a[1]); if (!lp || lp.t !== 'EDGE_LOOP') continue; const edges = [];
@@ -4057,10 +4070,10 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
   hint(`Lecture de ${f.name}…`);
   f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(async t => {
     if (/\.(step|stp)$/i.test(f.name) || /^\s*ISO-10303-21/.test(t)) { try {
-      const r = fromSTEP(t, prefs.stepUp === 'Z');
+      const r = await fromSTEP(t, prefs.stepUp === 'Z', (i, n) => hint(`Lecture de ${f.name} : face ${i} sur ${n}…`));
       if (!r.objs.length) return hint('Aucune géométrie prise en charge dans ce fichier.' + (Object.keys(r.skipped).length ? ' Types ignorés : ' + Object.keys(r.skipped).join(', ') : ''), 'err');
       // Tessellate in slices with pauses, so a big file never freezes the page; the display then reuses this cache
-      const S = r.objs.filter(isSrf), wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false;
+      const S = r.objs.filter(isSrf), wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false; setTessH(mode2 === 'open' ? S : objs.concat(S));
       for (let i = 0, t0 = performance.now(); i < S.length; i++) { surfData(S[i], wantK);
         if (performance.now() - t0 > 100) { hint(`Affichage de ${f.name} : surface ${i + 1} sur ${S.length}…`); await new Promise(res => setTimeout(res, 0)); t0 = performance.now(); } }
       if (mode2 === 'open') { objs = []; pointsOn.clear(); layers = []; adoptLayers([]); }
