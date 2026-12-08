@@ -2333,6 +2333,7 @@ function closestEdges(F, R) { let best = null;
 function uvOnEdge(s, e, t) { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
   return e < 2 ? [e ? u1 : u0, v0 + (v1 - v0) * t] : [u0 + (u1 - u0) * t, e === 2 ? v0 : v1]; }
 const edgePt = (s, e, t) => srfPt(s, ...uvOnEdge(s, e, t));
+const uvAt = (s, a, b) => { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length); return [u0 + (u1 - u0) * a, v0 + (v1 - v0) * b]; };
 function nearestOnEdge(s, e, q) { let bt = 0, bd = Infinity;
   for (let i = 0; i <= 24; i++) { const d = dist(edgePt(s, e, i / 24), q); if (d < bd) { bd = d; bt = i / 24; } }
   let a = Math.max(0, bt - 1 / 24), b = Math.min(1, bt + 1 / 24);
@@ -2425,7 +2426,7 @@ function trimPolys(o, c, dir) {
 
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
-  insDir: 'u', insAt: '', g1: 'G1', linkG: 'G2', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  insDir: 'u', insAt: '', g1: 'G1', linkG: 'G2', scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
@@ -2440,8 +2441,9 @@ function card(title, desc, fields, apply, label = 'OK') {
 }
 function closeCard() { opts.classList.remove('show'); if (opts.contains(document.activeElement)) document.activeElement.blur(); }
 const AX = {X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1]};
-const add1 = (o, msg) => { objs.push(o); selObjs = [o.id]; selCV.clear(); refresh(o); record(msg); };
-const addMany = (L, msg) => { objs.push(...L); selObjs = L.map(o => o.id); selCV.clear(); L.forEach(refresh); record(msg); };
+let lastIds = [];
+const add1 = (o, msg) => { lastIds = [o.id]; objs.push(o); selObjs = [o.id]; selCV.clear(); refresh(o); record(msg); };
+const addMany = (L, msg) => { lastIds = L.map(o => o.id); objs.push(...L); selObjs = L.map(o => o.id); selCV.clear(); L.forEach(refresh); record(msg); };
 const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
 const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
 function cloneObjs(L) { const g = new Map();
@@ -2537,6 +2539,13 @@ function submitText(txt, hl) {
   if (pending) { const p = pending;
     if (p.opts) { const o = p.opts.find(x => x.toLowerCase().startsWith(txt.toLowerCase())); if (o) return answer(o); }
     if (p.kind === 'number') { if (num !== null) return answer(num); const other = findCmd(txt); return other ? runCmd(other.name) : hint('Nombre attendu.', 'err'); }
+    if (p.kind === 'edgepick') { const q = parsePt(txt); if (!q) return hint('Cliquez près d’un bord, ou tapez un point x,y,z proche du bord.', 'err');
+      // the surface nearest to the point (two surfaces share the edge), then its edge nearest to the point
+      const srfDist = o => { let m = Infinity; for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) m = Math.min(m, dist(srfPt(o, ...uvAt(o, i / 16, j / 16)), q)); return m; };
+      const cand = objs.filter(o => isSrf(o) && shown(o) && !locked(o) && o !== p.not).map(o => ({o, d: srfDist(o)})).sort((a, b) => a.d - b.d)[0];
+      if (!cand) return hint('Aucune surface.', 'err'); let best = null;
+      for (let e = 0; e < 4; e++) { const d = nearestOnEdge(cand.o, e, q).d; if (!best || d < best.d) best = {o: cand.o, e, d}; }
+      markEdges([]); return answer(best); }
     if (p.kind === 'point') { if (num !== null && p.numOk) return answer({num});
       const q = parsePt(txt, p.from) || (num !== null && p.from && hoverDir ? add(p.from, mul(hoverDir, num)) : null);
       if (q) { pickPane = active; return answer(q); } const other = findCmd(txt); if (other) return runCmd(other.name); return hint('Point attendu : x,y,z, x,y (plan de construction) ou @dx,dy,dz' + (p.from ? ' ; un nombre seul = distance dans la direction de la souris.' : '.'), 'err'); }
@@ -3205,6 +3214,7 @@ addEventListener('keydown', e => {
   if (k.length === 1 && !e.altKey) { e.preventDefault(); cmdIn.focus(); cmdIn.value += k; onCmdInput(); }
 });
 function escape() {
+  if (scriptRun) scriptRun.stop = true;
   if (draw) { endDraw(false); return hint('Annulé.'); }
   if (pending || curCmd) { cancelCmd(); return hint('Commande annulée.'); }
   if (opts.classList.contains('show')) return closeCard();
@@ -3727,6 +3737,9 @@ function showHelp() {
     ['Bouton Raccords (bas d’écran)', 'Bords partagés colorés : vert = sans cassure (G2), jaune = tangent (G1), rouge = cassure (G0), magenta = écart'],
     ['Symétrie live', 'Une surface posée sur le plan y = 0 le traverse sans cassure (réglable dans Propriétés)'],
     ['Délier · Unlink', 'Retire un raccord vivant sans changer la forme (aussi dans Propriétés)'], ['Peigne · CurvatureGraph', 'Peigne de courbure des courbes : des dents qui varient doucement font une ligne tendue']])
+  + sec('Scripts et démo', [['Capot · DemoHood', 'Regardez un capot de voiture se modéliser en direct : chaque commande est tapée dans la ligne de commande (Échap arrête)'],
+    ['Script · ReadCommandFile', 'Collez une commande, un point x,y,z ou une option par ligne ; « # texte » affiche une légende, « OK » valide le panneau, « Wait 800 » attend'],
+    ['SelLast · SélDernier', 'Sélectionne les objets créés par la dernière commande'], ['Symétrie · Symmetry', 'Active ou retire la symétrie live (plan y = 0) des objets sélectionnés']])
   + sec('Calques et couleurs', [['Panneau Calques', '✓ calque courant (les nouveaux objets y vont) · ampoule : afficher/masquer · cadenas : verrouiller · pastille : couleur · double-clic : rendre courant'],
     ['+ Calque · + Sous-calque', 'Crée un calque, ou un sous-calque du calque sélectionné ; nom, parent et matériau se règlent sous la liste'],
     ['Supprimer', 'Supprime le calque et ses sous-calques ; leurs objets passent sur le calque courant (Ctrl+Z pour revenir)'],
@@ -4040,6 +4053,43 @@ for (const p of Object.values(panes)) { let md = null;
   p.el.addEventListener('pointerdown', e => { if (e.button === 1) md = {x: e.clientX, y: e.clientY}; });
   p.el.addEventListener('pointerup', e => { if (e.button !== 1 || !md) return; const m = md; md = null;
     if (Math.hypot(e.clientX - m.x, e.clientY - m.y) < 5) { setActive(p); openPie('fav', e.clientX, e.clientY, p); } }); }
+// Command files (Rhino ReadCommandFile): one entry per line, typed into the command line at a visible pace, exactly as
+// a person would type it. "# text" shows the text as a caption, an empty line or "Enter" is Enter, "OK" presses the
+// button of the open options panel, "Esc" is Escape, "Wait 800" pauses. Escape stops the playback.
+let scriptRun = null;
+const nap = ms => new Promise(r => setTimeout(r, ms));
+async function playScript(text, title = 'Script') {
+  if (scriptRun) scriptRun.stop = true;
+  const run = scriptRun = {stop: false}, lines = text.split('\n').map(x => x.trim()), N = lines.filter(x => x && !x.startsWith('#')).length; let i = 0;
+  const speed = () => { const d = parseFloat(prefs.scriptDelay); return clamp(isFinite(d) ? d : 350, 0, 3000); }; // 0: as fast as possible
+  try {
+    for (const raw of lines) { if (run.stop) return hint(`${title} arrêté.`, 'err');
+      if (raw.startsWith('#')) { const t = raw.replace(/^#+\s*/, ''); if (t) { hint(`${title} · ${t}`, 'ok'); await nap(speed() * 2); } continue; }
+      const m = /^wait\s+(\d+)$/i.exec(raw); if (m) { await nap(+m[1]); continue; }
+      const st = /^set\s+(\w+)\s+(.+)$/i.exec(raw); // a choice in the open options panel, as picked in its list
+      if (st) { const find = () => $('#o_' + st[1]) || $('#props #' + st[1]); for (let k = 0; k < 40 && !find(); k++) await nap(50); const el = find();
+        if (!el) { hint(`${title} : pas de réglage « ${st[1]} » ouvert.`, 'err'); return; } el.focus(); el.value = st[2]; el.dispatchEvent(new Event('change', {bubbles: true})); await nap(speed()); continue; }
+      i++;
+      if (/^ok$/i.test(raw)) { for (let k = 0; k < 40 && !$('#oapply'); k++) await nap(50); $('#oapply')?.click(); await nap(speed()); continue; }
+      if (/^esc$/i.test(raw)) { scriptRun = null; escape(); scriptRun = run; await nap(speed()); continue; }
+      const txt = /^enter$/i.test(raw) ? '' : raw; cmdIn.focus();
+      for (let c = 1; c <= txt.length && speed(); c++) { cmdIn.value = txt.slice(0, c); await nap(Math.min(18, speed() / 20)); }
+      cmdIn.value = txt; closeAC(); $('#selinfo').textContent = `${title} : ${i}/${N}`; doEnter(); await nap(speed()); }
+    hint(`${title} terminé (${N} entrées).`, 'ok');
+  } finally { if (scriptRun === run) scriptRun = null; cmdIn.blur(); ui(); } }
+defCmd('ReadCommandFile', ['Script', 'Macro', 'LireScript'], 'Joue un script de commandes (une par ligne), tapées à vitesse visible ; Échap arrête', () => {
+  card('ReadCommandFile', 'Une entrée par ligne : commande, point x,y,z, nombre, option ou Entrée (ligne vide). « # texte » affiche une légende, « Set réglage valeur » choisit dans le panneau ouvert ou dans Propriétés (pMat, pRcol…), « OK » le valide, « Wait 800 » attend. Échap arrête.',
+    [['scriptDelay', 'Pause entre les entrées (ms)', 'number']], () => { const t = $('#scriptTxt').value; closeCard(); playScript(t); }, 'Jouer');
+  $('#oapply').insertAdjacentHTML('beforebegin', `<textarea id="scriptTxt" rows="10" style="width:100%;font:12px ui-monospace,monospace;background:#15181b;color:#e8e8e8;border:1px solid #3a3f45;border-radius:6px;padding:6px" spellcheck="false">${esc(prefs.lastScript || '')}</textarea>`);
+  $('#scriptTxt').addEventListener('change', e => prefs.lastScript = e.target.value); }, {norepeat: true});
+defCmd('SelLast', ['SélDernier', 'SelDernier'], 'Sélectionne les objets créés par la dernière commande', () => selWhere(o => lastIds.includes(o.id)), {norepeat: true});
+defCmd('Symmetry', ['Symétrie', 'Sym'], 'Symétrie live par rapport au plan y = 0 (on/off) sur les objets sélectionnés', async () => {
+  const L = await selectObjs(() => true, 'les objets'); if (!L) return; const on = !L.every(o => o.sym);
+  L.forEach(o => { o.sym = on; refresh(o); }); record(on ? `Symétrie live sur ${L.length} objet(s) : la moitié miroir suit, sans cassure au plan.` : 'Symétrie retirée.'); });
+// Built-in demo: the car hood from a photo, modelled live with ordinary commands (the script types them).
+const HOOD_SCRIPT = "# Capot (méthode « surfaceur ») : peu de points de contrôle, deux surfaces propres\nNew\n4View\n# 1. Panneau central (le bossage) : 5 sections de 4 points de contrôle, de l’arrière vers le bord avant\nCurve\n0.6200,0.0000,0.0850\n0.6200,0.0833,0.0844\n0.6200,0.1667,0.0825\n0.6200,0.2500,0.0793\nEnter\nCurve\n0.2200,0.0000,0.0680\n0.2200,0.0883,0.0673\n0.2200,0.1767,0.0651\n0.2200,0.2650,0.0614\nEnter\nCurve\n-0.2000,0.0000,0.0300\n-0.2000,0.0950,0.0291\n-0.2000,0.1900,0.0264\n-0.2000,0.2850,0.0218\nEnter\nCurve\n-0.4800,0.0000,-0.0120\n-0.4785,0.1000,-0.0131\n-0.4739,0.2000,-0.0164\n-0.4662,0.3000,-0.0219\nEnter\nCurve\n-0.5800,0.0000,-0.0750\n-0.5780,0.1017,-0.0762\n-0.5718,0.2033,-0.0798\n-0.5616,0.3050,-0.0858\nEnter\nZoomExtents\n# Lissage lâche : les sections servent de points de contrôle, la surface reste tendue\nSelCrv\nLoft\nSet loftMode loose\nOK\nSelLast\nSymmetry\n# La symétrie live garde le milieu sans pli (bord vert au plan y = 0)\nSelCrv\nHide\n# 2. Panneau latéral : du bossage jusqu’à l’aile, 7 points par section\nCurve\n0.6200,0.2500,0.0793\n0.6200,0.2950,0.0776\n0.6200,0.3400,0.0304\n0.6200,0.4600,0.0237\n0.6200,0.5880,0.0111\n0.6200,0.6840,-0.0298\n0.6200,0.7400,-0.0770\nEnter\nCurve\n0.2200,0.2650,0.0614\n0.2200,0.3100,0.0595\n0.2200,0.3550,0.0142\n0.2200,0.4675,0.0075\n0.2200,0.5875,-0.0053\n0.2200,0.6775,-0.0468\n0.2200,0.7300,-0.0920\nEnter\nCurve\n-0.2000,0.2850,0.0218\n-0.2000,0.3300,0.0197\n-0.2000,0.3750,-0.0101\n-0.2000,0.4740,-0.0166\n-0.2000,0.5796,-0.0304\n-0.2000,0.6588,-0.0722\n-0.2000,0.7050,-0.1140\nEnter\nCurve\n-0.4662,0.3000,-0.0219\n-0.4617,0.3450,-0.0243\n-0.4566,0.3900,-0.0337\n-0.4453,0.4755,-0.0398\n-0.4307,0.5667,-0.0554\n-0.4180,0.6351,-0.0967\n-0.4100,0.6750,-0.1350\nEnter\nCurve\n-0.5616,0.3050,-0.0858\n-0.5557,0.3500,-0.0885\n-0.5491,0.3950,-0.0952\n-0.5357,0.4730,-0.1011\n-0.5187,0.5562,-0.1180\n-0.5042,0.6186,-0.1587\n-0.4950,0.6550,-0.1950\nEnter\nSelCrv\nLoft\nSet loftMode loose\nOK\nSelLast\nSymmetry\nSelCrv\nHide\n# 3. Raccorder : le panneau latéral suit le bossage en G1 le long de l’arête de style (raccord maintenu)\nSelNone\nRaccorder\n-0.2000,0.3150,0.0178\n-0.2000,0.2550,0.0228\nG1\n# Bord jaune = G1 voulu : la ligne de style accroche la lumière, sans cassure\n# 4. Apprêt gris mat, comme la pièce de la photo (Propriétés)\nSelSrf\nSet pCol #8a9096\nSet pMat matte\nSet pRcol #7a8086\nSelNone\n# 5. Contrôle : Perspective, zébrures\nPerspective\nZoomExtents\nZebra\n# Zébrures : bandes continues = surfaces sans ondulation\nWait 2500\nZebraOff\nRendered\n# Rendu\nWait 300\n";
+defCmd('DemoHood', ['Capot', 'DémoCapot', 'DemoCapot'], 'Démo : modélise un capot de voiture en direct, commande par commande (Échap arrête)', () => {
+  prefs.lastScript = HOOD_SCRIPT; playScript(HOOD_SCRIPT, 'Capot'); }, {norepeat: true});
 defCmd('PieMenu', ['Favoris', 'MenuCirculaire'], 'Menu circulaire des outils favoris (clic molette)', () => { const r = active.el.getBoundingClientRect(); openPie('fav', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
 defCmd('DisplayPie', ['MenuAffichage'], 'Menu circulaire des modes d’affichage', () => { const r = active.el.getBoundingClientRect(); openPie('disp', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
 $('#gumBtn').onclick = toggleGumball; $('#contBtn').onclick = toggleCont; $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
