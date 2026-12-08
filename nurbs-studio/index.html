@@ -96,6 +96,8 @@ summary{cursor:pointer;font-size:11px;font-weight:600;color:var(--mut);padding:6
   <button class="b" data-cmd="save" title="Enregistrer la scène en JSON">Enregistrer</button>
   <button class="b" data-cmd="iges" title="Exporter les NURBS exactes (entités 126/128)">Export IGES</button>
   <button class="b" data-cmd="obj" title="Exporter un maillage tessellé">Export OBJ</button>
+  <button class="b" data-cmd="stepin" title="Importer un fichier .step / .stp">Import STEP</button>
+  <button class="b" data-cmd="stepout" title="Exporter en STEP AP203 ou AP214">Export STEP</button>
   <span class="sep"></span>
   <button class="b" data-cmd="undo" title="Ctrl+Z">Annuler</button>
   <button class="b" data-cmd="redo" title="Ctrl+Y">Rétablir</button>
@@ -196,6 +198,7 @@ summary{cursor:pointer;font-size:11px;font-weight:600;color:var(--mut);padding:6
   <div class="acts"><button class="b" id="mcopy">Copier</button><button class="b" id="mdl">Télécharger</button><button class="b pri" id="mclose">Fermer</button></div>
 </div></div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
+<input type="file" id="stepIn" accept=".step,.stp,.STEP,.STP" hidden>
 
 <script>/* three.js r147, licence MIT, https://threejs.org (intégré pour fonctionner hors ligne) */
 /**
@@ -1676,18 +1679,18 @@ function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.r
 // Trim loops live in the surface parameter space (u, v). Signed distance: negative inside a hole.
 const loopsOf = o => (o.trims || []).map(t => { const bb = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [u, v] of t.uv) { bb[0] = Math.min(bb[0], u); bb[1] = Math.min(bb[1], v); bb[2] = Math.max(bb[2], u); bb[3] = Math.max(bb[3], v); }
-  return {uv: t.uv, bb}; });
+  return {uv: t.uv, bb, keepIn: t.keep === 'in'}; });
 function trimD(loops, u, v) {
   let best = Infinity;
   for (const L of loops) {
     const b = L.bb, dx = Math.max(b[0] - u, 0, u - b[2]), dy = Math.max(b[1] - v, 0, v - b[3]); let d;
-    if (dx > 0 || dy > 0) d = Math.hypot(dx, dy);
+    if (dx > 0 || dy > 0) d = L.keepIn ? -Math.hypot(dx, dy) : Math.hypot(dx, dy);
     else { let inside = false, m = Infinity; const P = L.uv;
       for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const xi = P[i][0], yi = P[i][1], xj = P[j][0], yj = P[j][1];
         if ((yi > v) !== (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi) inside = !inside;
         const ex = xi - xj, ey = yi - yj, l2 = ex * ex + ey * ey || 1e-18, t = clamp(((u - xj) * ex + (v - yj) * ey) / l2, 0, 1);
         m = Math.min(m, Math.hypot(u - xj - t * ex, v - yj - t * ey)); }
-      d = inside ? -m : m; }
+      d = (inside !== L.keepIn) ? -m : m; }
     if (d < best) best = d;
   }
   return best;
@@ -1966,7 +1969,7 @@ function carTemplate() {
 
 /* =================== TOOLS =================== */
 const prefs = {curveType: 'cv', curveDeg: 3, circleR: 0.5, circlePl: 'XZ', planeSize: 2, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1,
-  loftMode: 'through', loftDeg: 3, revAxis: 'Y', revAng: 360, extDir: 'Y', extDist: 0.5, insDir: 'u', insAt: '', mirPl: 'Z', g1: 'G1', cX: 0, cY: 0, cZ: 0, trimDir: 'view', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  loftMode: 'through', loftDeg: 3, revAxis: 'Y', revAng: 360, extDir: 'Y', extDist: 0.5, insDir: 'u', insAt: '', mirPl: 'Z', g1: 'G1', cX: 0, cY: 0, cZ: 0, trimDir: 'view', stepSchema: '214', stepUp: 'Z', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
 const opts = $('#opts');
 function card(title, desc, fields, apply, label = 'Appliquer') {
   opts.innerHTML = `<h3>${title}</h3><p>${desc}</p>` + fields.map(f => `<div class="row"><label for="o_${f[0]}">${f[1]}</label>${
@@ -2338,6 +2341,223 @@ function toOBJ() {
       s += 'l ' + [...Array(N + 1)].map((_, i) => vo + i).join(' ') + '\n'; vo += N + 1; } }
   return s;
 }
+/* =================== STEP (ISO 10303-21) =================== */
+const stepAxis = zUp => zUp ? (q => [q[0], -q[2], q[1]]) : (q => [q[0], q[1], q[2]]); // app is Y-up; CAD files are usually Z-up
+function toSTEP(schema, zUp) {
+  const L = [], X = stepAxis(zUp); let n = 0;
+  const add = e => { L.push(`#${++n}=${e};`); return '#' + n; };
+  const R = x => { if (!isFinite(x) || Math.abs(x) < 1e-300) return '0.'; let [m, e] = String(+x.toPrecision(15)).split('e'); if (!m.includes('.')) m += '.'; return e ? m + 'E' + e : m; };
+  const S = t => "'" + [...String(t)].map(ch => { const c = ch.codePointAt(0); if (ch === "'") return "''"; if (ch === '\\') return '\\\\';
+    if (c >= 32 && c <= 126) return ch; if (c > 0xffff) return '?'; return '\\X2\\' + c.toString(16).toUpperCase().padStart(4, '0') + '\\X0\\'; }).join('') + "'";
+  const list = a => '(' + a.join(',') + ')';
+  const km = k => { const v = [], m = []; for (const x of k) { if (v.length && Math.abs(x - v[v.length - 1]) < 1e-12) m[m.length - 1]++; else { v.push(x); m.push(1); } } return {v: v.map(R), m}; };
+  const pt = q => add(`CARTESIAN_POINT('',${list(X(q).map(R))})`), pt2 = q => add(`CARTESIAN_POINT('',(${R(q[0])},${R(q[1])}))`);
+  const ap = schema === '203'
+    ? ["APPLICATION_CONTEXT('configuration controlled 3d designs of mechanical parts and assemblies')", "'config_control_design',1994", "CONFIG_CONTROL_DESIGN"]
+    : ["APPLICATION_CONTEXT('automotive design')", "'automotive_design',2000", "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }"];
+  const ac = add(ap[0]); add(`APPLICATION_PROTOCOL_DEFINITION('international standard',${ap[1]},${ac})`);
+  const pc = add(`PRODUCT_CONTEXT('',${ac},'mechanical')`), prod = add(`PRODUCT('modele','modele','',(${pc}))`);
+  if (schema !== '203') add(`PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(${prod}))`);
+  const pdf = add(schema === '203' ? `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE('','',${prod},.NOT_KNOWN.)` : `PRODUCT_DEFINITION_FORMATION('','',${prod})`);
+  const pdc = add(`PRODUCT_DEFINITION_CONTEXT('part definition',${ac},'design')`), pd = add(`PRODUCT_DEFINITION('design','',${pdf},${pdc})`), pds = add(`PRODUCT_DEFINITION_SHAPE('','',${pd})`);
+  const lu = add('( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) )'), au = add('( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )'), su = add('( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() )');
+  const unc = add(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-06),${lu},'distance_accuracy_value','')`);
+  const ctx = add(`( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${unc})) GLOBAL_UNIT_ASSIGNED_CONTEXT((${lu},${au},${su})) REPRESENTATION_CONTEXT('3D','') )`);
+  const ctx2 = add("( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') )");
+  const axis = add(`AXIS2_PLACEMENT_3D('',${add("CARTESIAN_POINT('',(0.,0.,0.))")},${add("DIRECTION('',(0.,0.,1.))")},${add("DIRECTION('',(1.,0.,0.))")})`);
+  const curve3 = (c, name = '') => { const pts = c.cv.map(pt), {v, m} = km(c.k);
+    if (!c.cv.some(q => Math.abs(q[3] - 1) > 1e-12)) return add(`B_SPLINE_CURVE_WITH_KNOTS(${S(name)},${c.p},${list(pts)},.UNSPECIFIED.,.F.,.F.,${list(m)},${list(v)},.UNSPECIFIED.)`);
+    return add(`( BOUNDED_CURVE() B_SPLINE_CURVE(${c.p},${list(pts)},.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS(${list(m)},${list(v)},.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(${list(c.cv.map(q => R(q[3])))}) REPRESENTATION_ITEM(${S(name)}) )`); };
+  const surf = (o) => { const rows = o.cv.map(r => list(r.map(pt))), U = km(o.ku), V = km(o.kv), head = `${o.pu},${o.pv},${list(rows)},.UNSPECIFIED.,.F.,.F.,.F.`, kn = `${list(U.m)},${list(V.m)},${list(U.v)},${list(V.v)},.UNSPECIFIED.`;
+    if (!o.cv.flat().some(q => Math.abs(q[3] - 1) > 1e-12)) return add(`B_SPLINE_SURFACE_WITH_KNOTS('',${head},${kn})`);
+    return add(`( BOUNDED_SURFACE() B_SPLINE_SURFACE(${head}) B_SPLINE_SURFACE_WITH_KNOTS(${kn}) GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE(${list(o.cv.map(r => list(r.map(q => R(q[3])))))}) REPRESENTATION_ITEM('') SURFACE() )`); };
+  const vtx = new Map(), vert = P => { const k = P.slice(0, 3).map(x => x.toFixed(7)).join(); if (!vtx.has(k)) vtx.set(k, add(`VERTEX_POINT('',${pt(P)})`)); return vtx.get(k); };
+  const line2 = (uv, t) => { const m = uv.map((_, i) => i === 0 || i === uv.length - 1 ? 2 : 1);
+    return add(`B_SPLINE_CURVE_WITH_KNOTS('',1,${list(uv.map(pt2))},.POLYLINE_FORM.,.F.,.F.,${list(m)},${list(t.map(R))},.UNSPECIFIED.)`); };
+  const edge = (c3, uv, t, sRef, Ps, Pe) => { const pc = add(`PCURVE('',${sRef},${add(`DEFINITIONAL_REPRESENTATION('',(${line2(uv, t)}),${ctx2})`)})`);
+    return add(`EDGE_CURVE('',${vert(Ps)},${vert(Pe)},${add(`SURFACE_CURVE('',${c3},(${pc}),.PCURVE_S1.)`)},.T.)`); };
+  const shells = [], wires = []; let nf = 0, nt = 0;
+  for (const o of expandSym()) {
+    if (o.type === 'curve') { wires.push(curve3(o, o.name)); continue; }
+    const s = surf(o), nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), bounds = [];
+    const loops = o.trims && o.trims.length ? trimLoops(o) : [];
+    if (loops.length) { nt++;
+      loops.forEach((Lp, li) => { const t = Lp.map((_, i) => i / (Lp.length - 1)), P3 = Lp.map(([u, v]) => [...srfPt(o, u, v), 1]);
+        const e = edge(curve3({p: 1, k: [0, ...t, 1], cv: P3}), Lp, t, s, P3[0], P3[0]);
+        bounds.push(add(`${li ? 'FACE_BOUND' : 'FACE_OUTER_BOUND'}('',${add(`EDGE_LOOP('',(${add(`ORIENTED_EDGE('',*,*,${e},.T.)`)}))`)},.T.)`)); });
+    } else { // untrimmed: the four boundary isoparms are exact rows/columns of control points
+      const C = o.cv, E = [[{p: o.pu, k: o.ku, cv: C.map(r => r[0])}, [[u0, v0], [u1, v0]], [u0, u1], '.T.'], [{p: o.pv, k: o.kv, cv: C[nu - 1]}, [[u1, v0], [u1, v1]], [v0, v1], '.T.'],
+        [{p: o.pu, k: o.ku, cv: C.map(r => r[nv - 1])}, [[u0, v1], [u1, v1]], [u0, u1], '.F.'], [{p: o.pv, k: o.kv, cv: C[0]}, [[u0, v0], [u0, v1]], [v0, v1], '.F.']];
+      const oes = [];
+      for (const [c, uv, t, sense] of E) { if (c.cv.every(q => dist(q, c.cv[0]) < 1e-9)) continue; // collapsed edge (pole)
+        oes.push(add(`ORIENTED_EDGE('',*,*,${edge(curve3(c), uv, t, s, c.cv[0], c.cv[c.cv.length - 1])},${sense})`)); }
+      bounds.push(add(`FACE_OUTER_BOUND('',${add(`EDGE_LOOP('',${list(oes)})`)},.T.)`));
+    }
+    shells.push(add(`OPEN_SHELL(${S(o.name)},(${add(`ADVANCED_FACE(${S(o.name)},${list(bounds)},${s},.T.)`)}))`)); nf++;
+  }
+  const sr = add(`SHAPE_REPRESENTATION('',(${axis}),${ctx})`); add(`SHAPE_DEFINITION_REPRESENTATION(${pds},${sr})`);
+  if (shells.length) add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',${sr},${add(`MANIFOLD_SURFACE_SHAPE_REPRESENTATION('surfaces',(${axis},${add(`SHELL_BASED_SURFACE_MODEL('',${list(shells)})`)}),${ctx})`)})`);
+  if (wires.length) add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',${sr},${add(`GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION('courbes',(${add(`GEOMETRIC_CURVE_SET('',${list(wires)})`)}),${ctx})`)})`);
+  const d = new Date(), iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  const text = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Atelier NURBS - surfaces NURBS, faces ajustees et courbes'),'2;1');",
+    `FILE_NAME('modele.step','${iso}',(''),(''),'Atelier NURBS','Atelier NURBS','');`, `FILE_SCHEMA(('${ap[2]}'));`, 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n') + '\n';
+  return {text, nf, nt, nc: wires.length};
+}
+
+function parseStep(text) {
+  const a0 = text.search(/\bDATA\s*;/), a1 = text.lastIndexOf('ENDSEC');
+  if (a0 < 0 || !/ISO-10303-21/.test(text.slice(0, 200))) throw new Error('ce n’est pas un fichier STEP (ISO 10303-21)');
+  const b = text.slice(text.indexOf(';', a0) + 1, a1 > a0 ? a1 : text.length), n = b.length, E = new Map(); let p = 0;
+  const cc = () => b.charCodeAt(p), isD = c => c >= 48 && c <= 57, isW = c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || isD(c) || c === 95 || c === 45;
+  const ws = () => { while (p < n) { const c = cc(); if (c === 32 || c === 10 || c === 13 || c === 9) p++; else if (c === 47 && b[p + 1] === '*') { const e = b.indexOf('*/', p + 2); p = e < 0 ? n : e + 2; } else break; } };
+  const word = () => { const s = p; while (p < n && isW(cc())) p++; return b.slice(s, p).toUpperCase(); };
+  const dec = s => s.replace(/\\X2\\([0-9A-Fa-f]*)\\X0\\/g, (_, h) => h.match(/.{4}/g)?.map(x => String.fromCharCode(parseInt(x, 16))).join('') || '')
+    .replace(/\\X\\([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\S\\(.)/g, (_, c) => String.fromCharCode(c.charCodeAt(0) + 128)).replace(/\\\\/g, '\\');
+  const val = () => { ws(); const c = b[p];
+    if (c === '(') { p++; const arr = []; ws(); if (b[p] === ')') { p++; return arr; }
+      for (;;) { arr.push(val()); ws(); if (b[p] === ',') { p++; continue; } if (b[p] === ')') { p++; break; } throw new Error('liste mal formée'); } return arr; }
+    if (c === "'") { let s = ''; p++; for (;;) { const q = b.indexOf("'", p); if (q < 0) throw new Error('chaîne non terminée'); s += b.slice(p, q); p = q + 1; if (b[p] === "'") { s += "'"; p++; } else break; } return {s: dec(s)}; }
+    if (c === '#') { p++; const s = p; while (isD(cc())) p++; return {r: +b.slice(s, p)}; }
+    if (c === '.') { const q = b.indexOf('.', p + 1); const v = b.slice(p + 1, q); p = q + 1; return {e: v.toUpperCase()}; }
+    if (c === '$' || c === '*') { p++; return null; }
+    if (c === '"') { p = b.indexOf('"', p + 1) + 1; return null; }
+    if (c === '-' || c === '+' || isD(b.charCodeAt(p))) { const s = p; p++; while (p < n && /[0-9.eEdD+\-]/.test(b[p])) p++; return +b.slice(s, p).replace(/[dD]/, 'E'); }
+    if (isW(b.charCodeAt(p))) { const t = word(); ws(); return {t, a: val()}; }
+    throw new Error('caractère inattendu « ' + c + ' »');
+  };
+  while (p < n) {
+    ws(); if (p >= n) break;
+    if (b[p] !== '#') { const q = b.indexOf(';', p); if (q < 0) break; p = q + 1; continue; }
+    p++; const s = p; while (isD(cc())) p++; const id = +b.slice(s, p); ws(); p++; ws();
+    if (b[p] === '(') { p++; const parts = {}; for (;;) { ws(); if (b[p] === ')') { p++; break; } const t = word(); if (!t) throw new Error('entité complexe #' + id); ws(); parts[t] = val(); } E.set(id, {t: 'COMPLEX', parts}); }
+    else { const t = word(); ws(); E.set(id, {t, a: val()}); }
+    ws(); if (b[p] === ';') p++;
+  }
+  return E;
+}
+
+function fromSTEP(text, zUp) {
+  const E = parseStep(text), get = r => r && r.r !== undefined ? E.get(r.r) : null;
+  const parts = e => !e ? {} : e.t === 'COMPLEX' ? e.parts : {[e.t]: e.a};
+  let scale = 1;
+  for (const e of E.values()) { const P = parts(e); if (!P.LENGTH_UNIT) continue;
+    if (P.SI_UNIT) scale = {MILLI: 1e-3, CENTI: 1e-2, DECI: 0.1, KILO: 1e3, MICRO: 1e-6}[P.SI_UNIT[0]?.e] || 1;
+    else if (P.CONVERSION_BASED_UNIT) scale = {INCH: 0.0254, FOOT: 0.3048, MILLIMETRE: 1e-3, MM: 1e-3}[(P.CONVERSION_BASED_UNIT[0]?.s || '').toUpperCase()] || 1;
+    break; }
+  const Ax = stepAxis(false), inv = zUp ? (q => [q[0], q[2], -q[1]]) : Ax;
+  const pcache = new Map(), point = r => { if (pcache.has(r.r)) return pcache.get(r.r); const c = get(r).a[1]; const q = inv([c[0] * scale, c[1] * scale, (c[2] || 0) * scale]); pcache.set(r.r, q); return q; };
+  const dir = r => norm(inv(get(r).a[1].concat([0, 0, 0]).slice(0, 3)));
+  const axis3 = e => { const a = e.a, C = point(a[1]), Z = a[2] ? dir(a[2]) : norm(inv([0, 0, 1])), Xr = a[3] ? dir(a[3]) : norm(inv([1, 0, 0])), X = norm(sub(Xr, mul(Z, dot(Xr, Z)))); return {C, X, Y: cross(Z, X), Z}; };
+  const expand = (m, k) => { const out = []; m.forEach((c, i) => { for (let j = 0; j < c; j++) out.push(k[i]); }); return out; };
+  const normK = (k, p, n) => { const a = k[p], b = k[n]; return k.map(x => (x - a) / ((b - a) || 1)); };
+  const genK = (kind, n, p) => kind === 'UNIFORM' ? [...Array(n + p + 1)].map((_, i) => i) : knotsClamped(n, p);
+  function readCurve(e, raw, two) { const P = parts(e); let deg, cps, m, k, kind;
+    if (P.B_SPLINE_CURVE) { [deg, cps] = P.B_SPLINE_CURVE; if (P.B_SPLINE_CURVE_WITH_KNOTS) [m, k] = P.B_SPLINE_CURVE_WITH_KNOTS; else kind = P.UNIFORM_CURVE ? 'UNIFORM' : 'CLAMPED'; }
+    else if (P.B_SPLINE_CURVE_WITH_KNOTS) { const a = P.B_SPLINE_CURVE_WITH_KNOTS; [deg, cps, m, k] = [a[1], a[2], a[6], a[7]]; }
+    else for (const t of ['BEZIER_CURVE', 'QUASI_UNIFORM_CURVE', 'UNIFORM_CURVE']) if (P[t]) { [deg, cps] = [P[t][1], P[t][2]]; kind = t === 'UNIFORM_CURVE' ? 'UNIFORM' : 'CLAMPED'; }
+    if (!cps || !cps.length || cps[0].r === undefined || (get(cps[0]).a[1].length < 3) !== !!two) return null;
+    const w = P.RATIONAL_B_SPLINE_CURVE?.[0], n = cps.length, K = k ? expand(m, k) : genK(kind, n, deg);
+    return {p: deg, k: raw ? K : normK(K, deg, n), cv: cps.map((r, i) => [...(two ? [...get(r).a[1], 0] : point(r)), w ? w[i] : 1])}; }
+  function readSurf(e) { const P = parts(e); let ud, vd, cps, um, vm, uk, vk, kind;
+    if (P.RECTANGULAR_TRIMMED_SURFACE) return readSurf(get(P.RECTANGULAR_TRIMMED_SURFACE[1]));
+    if (P.B_SPLINE_SURFACE) { [ud, vd, cps] = P.B_SPLINE_SURFACE; if (P.B_SPLINE_SURFACE_WITH_KNOTS) [um, vm, uk, vk] = P.B_SPLINE_SURFACE_WITH_KNOTS; else kind = P.UNIFORM_SURFACE ? 'UNIFORM' : 'CLAMPED'; }
+    else if (P.B_SPLINE_SURFACE_WITH_KNOTS) { const a = P.B_SPLINE_SURFACE_WITH_KNOTS; [ud, vd, cps, um, vm, uk, vk] = [a[1], a[2], a[3], a[8], a[9], a[10], a[11]]; }
+    else for (const t of ['BEZIER_SURFACE', 'QUASI_UNIFORM_SURFACE', 'UNIFORM_SURFACE']) if (P[t]) { [ud, vd, cps] = [P[t][1], P[t][2], P[t][3]]; kind = t === 'UNIFORM_SURFACE' ? 'UNIFORM' : 'CLAMPED'; }
+    if (!cps) return null;
+    const w = P.RATIONAL_B_SPLINE_SURFACE?.[0], nu = cps.length, nv = cps[0].length;
+    const KU = uk ? expand(um, uk) : genK(kind, nu, ud), KV = vk ? expand(vm, vk) : genK(kind, nv, vd);
+    return {pu: ud, pv: vd, ku: normK(KU, ud, nu), kv: normK(KV, vd, nv), cv: cps.map((row, i) => row.map((r, j) => [...point(r), w ? w[i][j] : 1])),
+      map: ([u, v]) => [(u - KU[ud]) / ((KU[nu] - KU[ud]) || 1), (v - KV[vd]) / ((KV[nv] - KV[vd]) || 1)]}; }
+  function invCurve(c, P) { const [a, b] = dom(c.k, c.p, c.cv.length); let bt = a, bd = Infinity;
+    for (let i = 0; i <= 96; i++) { const t = a + (b - a) * i / 96, d = dist(crvPt(c, t), P); if (d < bd) { bd = d; bt = t; } }
+    for (let it = 0; it < 20; it++) { const [C, D] = crvD(c, bt, 1), dd = dot(D, D); if (dd < 1e-20) break; const st = dot(sub(C, P), D) / dd; bt = clamp(bt - st, a, b); if (Math.abs(st) < 1e-12) break; }
+    return bt; }
+  function curveEval(e) { const P = parts(e);
+    for (const t of ['SURFACE_CURVE', 'SEAM_CURVE', 'TRIMMED_CURVE']) if (P[t]) return curveEval(get(P[t][1]));
+    const bs = readCurve(e, true);
+    if (bs) { const [a, b] = dom(bs.k, bs.p, bs.cv.length); return {pt: t => crvPt(bs, t), a, b, inv: Q => invCurve(bs, Q), n: Math.max(24, bs.cv.length * 4)}; }
+    if (P.LINE) { const p0 = point(P.LINE[1]), vc = get(P.LINE[2]).a, d = mul(dir(vc[1]), vc[2] * scale), dd = dot(d, d) || 1e-20;
+      return {pt: t => add(p0, mul(d, t)), a: -1e18, b: 1e18, inv: Q => dot(sub(Q, p0), d) / dd, n: 6}; }
+    if (P.CIRCLE || P.ELLIPSE) { const a = P.CIRCLE || P.ELLIPSE, f = axis3(get(a[1])), r1 = a[2] * scale, r2 = (P.ELLIPSE ? a[3] : a[2]) * scale;
+      return {pt: t => add(f.C, add(mul(f.X, r1 * Math.cos(t)), mul(f.Y, r2 * Math.sin(t)))), a: 0, b: 2 * Math.PI, per: 2 * Math.PI, n: 64,
+        inv: Q => { const d = sub(Q, f.C); let t = Math.atan2(dot(d, f.Y) / r2, dot(d, f.X) / r1); return t < 0 ? t + 2 * Math.PI : t; }}; }
+    if (P.POLYLINE) { const Q = P.POLYLINE[1].map(point), k = Q.length - 1;
+      return {pt: t => { const i = clamp(Math.floor(t), 0, k - 1); return lerp(Q[i], Q[i + 1], t - i); }, a: 0, b: k, n: k * 4,
+        inv: X => { let bt = 0, bd = Infinity; for (let i = 0; i < k; i++) { const d = sub(Q[i + 1], Q[i]), l = dot(d, d) || 1e-20, s = clamp(dot(sub(X, Q[i]), d) / l, 0, 1), dd = dist(X, add(Q[i], mul(d, s))); if (dd < bd) { bd = dd; bt = i + s; } } return bt; }}; }
+    return null; }
+  function curve2(e) { const P = parts(e);
+    if (P.TRIMMED_CURVE) return curve2(get(P.TRIMMED_CURVE[1]));
+    const bs = readCurve(e, true, true); if (bs) return t => crvPt(bs, t);
+    const p2 = r => get(r).a[1], d2 = r => { const d = get(r).a[1], l = Math.hypot(d[0], d[1]) || 1; return [d[0] / l, d[1] / l]; };
+    if (P.LINE) { const p0 = p2(P.LINE[1]), vc = get(P.LINE[2]).a, d = d2(vc[1]); return t => [p0[0] + d[0] * vc[2] * t, p0[1] + d[1] * vc[2] * t]; }
+    if (P.CIRCLE || P.ELLIPSE) { const a = P.CIRCLE || P.ELLIPSE, ax = get(a[1]).a, C = p2(ax[1]), X = ax[2] ? d2(ax[2]) : [1, 0], Y = [-X[1], X[0]], r1 = a[2], r2 = P.ELLIPSE ? a[3] : a[2];
+      return t => [C[0] + X[0] * r1 * Math.cos(t) + Y[0] * r2 * Math.sin(t), C[1] + X[1] * r1 * Math.cos(t) + Y[1] * r2 * Math.sin(t)]; }
+    if (P.POLYLINE) { const Q = P.POLYLINE[1].map(p2), k = Q.length - 1; return t => { const i = clamp(Math.floor(t), 0, k - 1), f = t - i; return [Q[i][0] + (Q[i + 1][0] - Q[i][0]) * f, Q[i][1] + (Q[i + 1][1] - Q[i][1]) * f]; }; }
+    return null; }
+  // pcurves of an edge geometry that lie on the given surface entity
+  function pcurvesOn(geom, sRef) { const P = parts(geom), sc = P.SURFACE_CURVE || P.SEAM_CURVE; if (!sc) return [];
+    return (sc[2] || []).map(get).filter(pc => pc && pc.t === 'PCURVE' && pc.a[1]?.r === sRef.r).map(pc => { const dr = get(pc.a[2]); return dr ? curve2(get(dr.a[1][0])) : null; }).filter(Boolean); }
+  function edgeSamples(ec) { const a = ec.a, P1 = point(get(a[1]).a[1]), P2 = point(get(a[2]).a[1]), C = curveEval(get(a[3])); if (!C) return null;
+    const same = a[4]?.e !== 'F', t1 = C.inv(P1), t2 = C.inv(P2); let lo = same ? t1 : t2, hi = same ? t2 : t1;
+    if (C.per) { if (hi <= lo + 1e-9) hi += C.per; } else if (hi <= lo + 1e-12) { if (dist(P1, P2) < 1e-9) { lo = C.a; hi = C.b; } else [lo, hi] = [hi, lo]; }
+    const out = [], ts = []; for (let i = 0; i <= C.n; i++) { const t = lo + (hi - lo) * i / C.n; ts.push(t); out.push(C.pt(t)); }
+    if (!same) { out.reverse(); ts.reverse(); } out[0] = P1; out[out.length - 1] = P2; return {pts: out, ts}; }
+  function projectClosest(o, pts) {
+    const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), G = [], N = 18;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const u = u0 + (u1 - u0) * i / N, v = v0 + (v1 - v0) * j / N; G.push([u, v, srfPt(o, u, v)]); }
+    const size = Math.max(...[0, 1, 2].map(d => Math.max(...G.map(g => g[2][d])) - Math.min(...G.map(g => g[2][d])))) || 1;
+    const newton = (u, v, P) => { for (let it = 0; it < 25; it++) { const r = srfD(o, u, v, 1), w = sub(r.S, P), A = dot(r.Su, r.Su), B = dot(r.Su, r.Sv), Cc = dot(r.Sv, r.Sv), g1 = dot(r.Su, w), g2 = dot(r.Sv, w), det = A * Cc - B * B;
+        if (Math.abs(det) < 1e-24) break; const du = (Cc * g1 - B * g2) / det, dv = (A * g2 - B * g1) / det; u = clamp(u - du, u0, u1); v = clamp(v - dv, v0, v1); if (Math.abs(du) + Math.abs(dv) < 1e-13) break; }
+      return [u, v, dist(srfPt(o, u, v), P)]; };
+    let prev = null;
+    return pts.map(P => { let best = prev ? newton(prev[0], prev[1], P) : null;
+      if (!best || best[2] > 1e-3 * size) { let g = G[0], bd = Infinity; for (const q of G) { const d = dist(q[2], P); if (d < bd) { bd = d; g = q; } } const b2 = newton(g[0], g[1], P); if (!best || b2[2] < best[2]) best = b2; }
+      prev = best; return [best[0], best[1]]; }); }
+  const area = Lp => { let s = 0; for (let i = 0, j = Lp.length - 1; i < Lp.length; j = i++) s += (Lp[j][0] - Lp[i][0]) * (Lp[j][1] + Lp[i][1]); return Math.abs(s / 2); };
+  const pushOut = Lp => Lp.map(([u, v]) => [u < 1e-4 ? -0.01 : u > 1 - 1e-4 ? 1.01 : u, v < 1e-4 ? -0.01 : v > 1 - 1e-4 ? 1.01 : v]);
+  const out = [], skipped = {}; let nTrim = 0, fi = 0;
+  const prodName = [...E.values()].find(e => e.t === 'PRODUCT')?.a?.[1]?.s || 'Face';
+  for (const [, e] of E) {
+    if (e.t !== 'ADVANCED_FACE' && e.t !== 'FACE_SURFACE') continue; fi++;
+    const [nm, bRefs, sRef] = e.a, se = get(sRef), loops = [];
+    let srf = readSurf(se), bad = false;
+    for (const br of bRefs) { const bd = get(br), lp = get(bd.a[1]); if (!lp || lp.t !== 'EDGE_LOOP') continue; const edges = [];
+      for (const oer of lp.a[1]) { const oe = get(oer), ec = get(oe.a[3]), smp = edgeSamples(ec); if (!smp) { bad = true; break; }
+        if (oe.a[4]?.e === 'F') { smp.pts.reverse(); smp.ts.reverse(); }
+        edges.push({pts: smp.pts, pcs: pcurvesOn(get(ec.a[3]), sRef).map(f => smp.ts.map(t => f(t)))}); }
+      if (bad) break; loops.push({edges, pts: edges.flatMap(e => e.pts), outer: bd.t === 'FACE_OUTER_BOUND'}); }
+    if (!srf && parts(se).PLANE && loops.length && !bad) { const f = axis3(get(parts(se).PLANE[1])), st = loops.flatMap(l => l.pts).map(q => [dot(sub(q, f.C), f.X), dot(sub(q, f.C), f.Y)]);
+      let [s0, s1, t0, t1] = [Math.min(...st.map(q => q[0])), Math.max(...st.map(q => q[0])), Math.min(...st.map(q => q[1])), Math.max(...st.map(q => q[1]))];
+      const ms = (s1 - s0) * 0.02 + 1e-6, mt = (t1 - t0) * 0.02 + 1e-6; s0 -= ms; s1 += ms; t0 -= mt; t1 += mt;
+      const at = (a, b) => [...add(f.C, add(mul(f.X, a), mul(f.Y, b))), 1];
+      srf = {pu: 1, pv: 1, ku: [0, 0, 1, 1], kv: [0, 0, 1, 1], cv: [[at(s0, t0), at(s0, t1)], [at(s1, t0), at(s1, t1)]], map: ([a, b]) => [(a * scale - s0) / (s1 - s0), (b * scale - t0) / (t1 - t0)]}; }
+    const st = se ? (se.t === 'COMPLEX' ? Object.keys(se.parts).find(k => k.endsWith('SURFACE')) : se.t) : '?';
+    if (!srf) { skipped[st] = (skipped[st] || 0) + 1; continue; }
+    const o = mkSurf(srf, nm?.s || `${prodName} ${fi}`); delete o.map;
+    if (!bad && loops.length) {
+      const uvl = loops.map(l => { let uv = [];
+        for (const e of l.edges) { let seg;
+          if (e.pcs.length) { const c = e.pcs.map(pc => pc.map(srf.map)), last = uv[uv.length - 1];
+            seg = last && c.length > 1 ? c.reduce((x, y) => Math.hypot(y[0][0] - last[0], y[0][1] - last[1]) < Math.hypot(x[0][0] - last[0], x[0][1] - last[1]) ? y : x) : c[0]; }
+          else seg = projectClosest(o, e.pts);
+          if (uv.length && Math.hypot(uv[uv.length - 1][0] - seg[0][0], uv[uv.length - 1][1] - seg[0][1]) < 1e-9) seg = seg.slice(1);
+          uv = uv.concat(seg); }
+        return {uv: pushOut(uv), outer: l.outer}; });
+      let oi = uvl.findIndex(l => l.outer); if (oi < 0) { oi = 0; uvl.forEach((l, i) => { if (area(l.uv) > area(uvl[oi].uv)) oi = i; }); }
+      o.trims = []; uvl.forEach((l, i) => { if (i === oi) { if (area(l.uv) < 0.985 * 1.0404) o.trims.push({uv: l.uv, keep: 'in'}); } else o.trims.push({uv: l.uv}); });
+      if (o.trims.length) nTrim++;
+    }
+    out.push(o);
+  }
+  const used = new Set(); let nc = 0;
+  for (const [, e] of E) { if (e.t !== 'GEOMETRIC_CURVE_SET' && e.t !== 'GEOMETRIC_SET') continue;
+    for (const r of e.a[1]) { if (used.has(r.r)) continue; used.add(r.r); const it = get(r), P = parts(it);
+      const base = P.TRIMMED_CURVE ? get(P.TRIMMED_CURVE[1]) : it, c = readCurve(base);
+      if (c) { out.push(mkCurve(c, (P.TRIMMED_CURVE ? it.a[0] : base.a?.[0] || P.REPRESENTATION_ITEM?.[0])?.s || `Courbe ${++nc}`)); continue; }
+      if (P.POLYLINE) { const Q = P.POLYLINE[1].map(point); out.push(mkCurve({p: 1, k: knotsClamped(Q.length, 1), cv: Q.map(q => [...q, 1])}, P.POLYLINE[0]?.s || 'Polyligne')); continue; }
+      const s = readSurf(it); if (s) out.push(mkSurf(s, it.a?.[0]?.s || 'Surface')); } }
+  return {objs: out, nTrim, skipped, scale, faces: fi};
+}
 let dlName = '', dlMime = '';
 function modal(title, desc, text, name, mime) { $('#mt').textContent = title; $('#mp').textContent = desc; $('#mx').hidden = false; $('#mk').hidden = true; $('#mx').value = text; dlName = name; dlMime = mime;
   $('#mcopy').hidden = $('#mdl').hidden = false; $('#modal').classList.add('show'); }
@@ -2354,6 +2574,13 @@ const CMD = {
   save() { modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts), rechargeable avec Ouvrir. La scène est aussi sauvegardée automatiquement dans ce navigateur.', JSON.stringify({app: 'atelier-nurbs', v: 1, objs, nextId}), 'scene-nurbs.json', 'application/json'); },
   iges() { modal('Export IGES', 'NURBS exactes (courbes 126, surfaces 128, surfaces ajustées 144), unités en mètres, symétries incluses. Lisible par Rhino, Alias, Fusion, CATIA, FreeCAD.', toIGES(), 'modele.igs', 'model/iges'); },
   obj() { modal('Export OBJ', 'Maillage tessellé avec normales, à la qualité d’affichage courante. Symétries incluses.', toOBJ(), 'modele.obj', 'text/plain'); },
+  stepout() { card('Export STEP', 'Surfaces en faces B-rep (ADVANCED_FACE), découpes avec courbes 3D et courbes paramétriques, courbes en ensemble filaire. Symétries incluses, unité : mètre.',
+    [['stepSchema', 'Protocole', 'sel', [['214', 'AP214 (automobile)'], ['203', 'AP203']]], ['stepUp', 'Axe vertical du fichier', 'sel', [['Z', 'Z (standard CAO)'], ['Y', 'Y (comme l’atelier)']]]], () => {
+      if (!objs.some(o => o.vis)) return hint('Rien à exporter.', 'err');
+      const r = toSTEP(prefs.stepSchema, prefs.stepUp === 'Z');
+      modal(`Export STEP AP${prefs.stepSchema}`, `${r.nf} face(s) dont ${r.nt} découpée(s), ${r.nc} courbe(s). Axe vertical ${prefs.stepUp}.`, r.text, 'modele.step', 'model/step'); }, 'Générer le fichier'); },
+  stepin() { card('Import STEP', 'Lit les surfaces B-spline (rationnelles ou non) et les plans, les faces découpées et les courbes. Les unités du fichier sont converties en mètres.',
+    [['stepUp', 'Axe vertical du fichier', 'sel', [['Z', 'Z (standard CAO)'], ['Y', 'Y']]]], () => $('#stepIn').click(), 'Choisir un fichier .step…'); },
   undo, redo, frame,
   help() { $('#mt').textContent = 'Raccourcis et souris'; $('#mp').textContent = 'Clic gauche sélectionne ou déplace, clic droit tourne (perspective) ou déplace la vue (orthos), molette zoome.';
     $('#mx').hidden = true; $('#mcopy').hidden = $('#mdl').hidden = true; const k = $('#mk'); k.hidden = false;
@@ -2362,6 +2589,15 @@ const CMD = {
       ['G', 'Aimantation grille'], ['F', 'Cadrer'], ['0 – 4', '4 vues, Persp., Dessus, Côté, Face'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Suppr', 'Supprimer'], ['Entrée / Échap', 'Terminer / annuler une courbe']]
       .map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join(''); $('#modal').classList.add('show'); }
 };
+$('#stepIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  hint(`Lecture de ${f.name}…`);
+  f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(t => { try {
+    const r = fromSTEP(t, prefs.stepUp === 'Z');
+    if (!r.objs.length) return hint('Aucune géométrie prise en charge dans ce fichier.' + (Object.keys(r.skipped).length ? ' Types ignorés : ' + Object.keys(r.skipped).join(', ') : ''), 'err');
+    objs.push(...r.objs); selObjs = r.objs.map(o => o.id); selCV.clear(); refreshAll(); frame();
+    const sk = Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
+    record(`Import STEP : ${r.objs.filter(o => o.type === 'surface').length} surface(s) dont ${r.nTrim} découpée(s), ${r.objs.filter(o => o.type === 'curve').length} courbe(s)` + (r.scale !== 1 ? `, unités ×${r.scale}` : '') + (sk ? `. Ignorées : ${sk}.` : '.'));
+  } catch (err) { hint('Import STEP impossible : ' + err.message, 'err'); } }); });
 $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t);
   if (!Array.isArray(d.objs)) throw 0; objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; selObjs = []; selCV.clear(); pointsOn.clear(); refreshAll(); record('Scène ouverte.'); frame(); }
   catch (err) { hint('Fichier non reconnu : attendu un JSON enregistré par Atelier NURBS.', 'err'); } }); e.target.value = ''; });
