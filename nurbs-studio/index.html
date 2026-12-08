@@ -2431,7 +2431,7 @@ function trimPolys(o, c, dir) {
 
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
-  insDir: 'u', insAt: '', g1: 'G1', linkG: 'G2', scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
@@ -2857,6 +2857,24 @@ defCmd('Rebuild', ['Reconstruire'], 'Reconstruit avec un autre nombre de points 
       else Object.assign(o, refitSurf(o, nu, nv, clamp(Math.round(prefs.rbPU), 1, 7), clamp(Math.round(prefs.rbPV), 1, 7)));
       refresh(o); }
     selCV.clear(); closeCard(); record('Reconstruit.'); }); });
+// Insert one knot ub into a curve, or into a surface along U or V (exact: same shape, one more row of points)
+function insertIn(o, d, ub) {
+  if (isCrv(o)) { const r = insertKnot(o.cv, o.p, o.k, ub); o.cv = r.P; o.k = r.U; }
+  else if (d === 'u') { const cols = o.cv[0].map((_, j) => insertKnot(o.cv.map(row => row[j]), o.pu, o.ku, ub)); o.ku = cols[0].U; o.cv = cols[0].P.map((_, i) => cols.map(q => q.P[i])); }
+  else { const rows = o.cv.map(row => insertKnot(row, o.pv, o.kv, ub)); o.kv = rows[0].U; o.cv = rows.map(r => r.P); } }
+// Split every knot span into n equal parts in the chosen directions: more control points, exactly the same shape
+function refineObj(o, dirs, n) {
+  for (const d of isCrv(o) ? ['u'] : dirs) { const U = isCrv(o) ? o.k : d === 'u' ? o.ku : o.kv, p = isCrv(o) ? o.p : d === 'u' ? o.pu : o.pv, add = [];
+    for (let i = p; i < U.length - p - 1; i++) if (U[i + 1] - U[i] > 1e-12) for (let k = 1; k < n; k++) add.push(U[i] + (U[i + 1] - U[i]) * k / n);
+    for (const ub of add) insertIn(o, d, ub); } }
+defCmd('Refine', ['Densifier', 'Multiplier', 'MultiplierPoints', 'Subdiviser'], 'Multiplie les points de contrôle sans changer la forme (chaque intervalle coupé en 2, 3 ou 4)', async () => {
+  const L = await selectObjs(() => true, 'les courbes ou surfaces à densifier'); if (!L) return;
+  card('Refine', 'Ajoute des rangées de points de contrôle au milieu des intervalles existants : la forme ne bouge pas, vous avez plus de points pour retoucher localement.',
+    [['refDir', 'Direction (surfaces)', 'sel', [['uv', 'U et V'], ['u', 'U seulement'], ['v', 'V seulement']]], ['refN', 'Chaque intervalle en', 'sel', [['2', '2 parties'], ['3', '3 parties'], ['4', '4 parties']]]], () => {
+    const n = clamp(+prefs.refN || 2, 2, 4), dirs = prefs.refDir === 'uv' ? ['u', 'v'] : [prefs.refDir], before = L.map(o => isCrv(o) ? o.cv.length : o.cv.length + ' × ' + o.cv[0].length);
+    for (const o of L) { refineObj(o, dirs, n); refresh(o); } selCV.clear(); closeCard(); refreshAll();
+    const after = L.map(o => isCrv(o) ? o.cv.length : o.cv.length + ' × ' + o.cv[0].length);
+    record(L.length === 1 ? `Points de contrôle : ${before[0]} → ${after[0]}, forme inchangée.` : `${L.length} objets densifiés, forme inchangée.`); }, 'Densifier'); });
 defCmd('InsertKnot', ['Isoparme', 'InsérerNœud'], 'Insère un nœud (rangée de points) sans changer la forme', async () => {
   const L = await selectObjs(() => true, 'la courbe ou la surface'); if (!L) return;
   card('InsertKnot', 'Insertion de nœud (Boehm). Paramètre vide = milieu du plus grand intervalle.', [['insDir', 'Direction', 'sel', [['u', 'U'], ['v', 'V']]], ['insAt', 'Paramètre (0–1)', 'text']], () => {
@@ -2865,10 +2883,7 @@ defCmd('InsertKnot', ['Isoparme', 'InsérerNœud'], 'Insère un nœud (rangée d
       let ub = parseFloat(String(prefs.insAt).replace(',', '.'));
       if (!(ub > U[p] && ub < U[U.length - p - 1])) { let best = 0, at = .5; for (let i = p; i < U.length - p - 1; i++) if (U[i + 1] - U[i] > best) { best = U[i + 1] - U[i]; at = (U[i] + U[i + 1]) / 2; } ub = at; }
       if (U.filter(x => Math.abs(x - ub) < 1e-9).length >= p) { hint('Multiplicité maximale atteinte à ce paramètre.', 'err'); continue; }
-      if (c) { const r = insertKnot(o.cv, p, U, ub); o.cv = r.P; o.k = r.U; }
-      else if (d === 'u') { const cols = o.cv[0].map((_, j) => insertKnot(o.cv.map(row => row[j]), p, U, ub)); o.ku = cols[0].U; o.cv = cols[0].P.map((_, i) => cols.map(q => q.P[i])); }
-      else { const rows = o.cv.map(row => insertKnot(row, p, U, ub)); o.kv = rows[0].U; o.cv = rows.map(r => r.P); }
-      selCV.clear(); refresh(o); }
+      insertIn(o, d, ub); selCV.clear(); refresh(o); }
     record('Nœud inséré.'); }, 'Insérer'); });
 defCmd('Mirror', ['Miroir'], 'Copie symétrique par rapport à une ligne de la vue', async () => {
   const t = await xformTargets('les objets à copier en miroir'); if (!t) return;
@@ -3930,7 +3945,7 @@ function showHelp() {
     ['Script · ReadCommandFile', 'Collez une commande, un point x,y,z ou une option par ligne ; « # texte » affiche une légende, « OK » valide le panneau, « Wait 800 » attend'],
     ['SelLast · SélDernier', 'Sélectionne les objets créés par la dernière commande'], ['Symétrie · Symmetry', 'Active ou retire la symétrie live (plan y = 0) des objets sélectionnés']])
   + sec('Découpe', [['Trim · Split', 'Après une découpe, la surface est refaite sur la partie qui reste : ses points de contrôle ne couvrent plus qu’elle et la coupe devient un vrai bord (écart affiché, Ctrl+Z pour revenir)'],
-    ['Trou, coin coupé', 'La découpe est gardée et la surface est seulement réduite autour de la partie restante (forme exacte)'], ['ShrinkTrimmedSrf', 'Applique la même chose à une surface découpée auparavant']])
+    ['Trou, coin coupé', 'La découpe est gardée et la surface est seulement réduite autour de la partie restante (forme exacte)'], ['ShrinkTrimmedSrf', 'Applique la même chose à une surface découpée auparavant'], ['Densifier · Refine', 'Multiplie les points de contrôle (chaque intervalle en 2, 3 ou 4) sans changer la forme ; Rebuild pour en enlever']])
   + sec('Masquer et verrouiller', [['Masquer · Hide (Ctrl+H)', 'Masque la sélection'], ['Tout afficher · Show (Ctrl+Alt+H)', 'Fait réapparaître tous les objets masqués'],
     ['Afficher la sélection · ShowSelected', 'Montre les objets masqués le temps de choisir ceux qui reviennent'], ['Isoler · HideUnselected', 'Masque tout sauf la sélection'], ['HideSwap', 'Échange objets masqués et visibles'],
     ['Verrouiller · Lock (Ctrl+L)', 'La sélection reste visible (grisée) mais ne peut plus être touchée ni accrochée'], ['Tout déverrouiller · Unlock (Ctrl+Alt+L)', 'Libère tous les objets'],
@@ -4023,6 +4038,7 @@ const IC = (() => {
     blendsrf: `<path d="M2 18l3-12h4l-2 12z" ${SRF}/><path d="M17 18l2-12h3l-2 12z" ${SRF}/><path d="M9 6c4 0 6 0 10 0l-2 12H7z" fill="#e8913a" stroke="#ffd27a" stroke-width="1.1"/>`,
     trim: '<path d="M2 18.5h9" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13 18.5h9" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1.6 2" opacity=".7"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
     split: '<path d="M2 18.5h9.2" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13.8 18.5H22" stroke="#3fbf6f" stroke-width="2" stroke-linecap="round"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
+    refine: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/>` + '<path d="M4.5 12h15M9.7 6l-2.6 12M15 6l-2.6 12" stroke="#cfe6ff" stroke-width=".9" fill="none"/><g fill="#fff" stroke="#15181b" stroke-width=".5"><rect x="4.4" y="10.9" width="2.2" height="2.2"/><rect x="8.1" y="10.9" width="2.2" height="2.2"/><rect x="12.4" y="10.9" width="2.2" height="2.2"/><rect x="16.8" y="10.9" width="2.2" height="2.2"/></g><path d="M19 3v4M17 5h4" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round"/>',
     shrinktrimmedsrf: `<path d="M3 18l3-12h15l-3 12z" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M7 16l2-8h7l-2 8z" ${SRF}/>` + '<g fill="#fff" stroke="#15181b" stroke-width=".6"><rect x="5.6" y="14.6" width="2.8" height="2.8"/><rect x="7.6" y="6.6" width="2.8" height="2.8"/><rect x="14.6" y="6.6" width="2.8" height="2.8"/><rect x="12.6" y="14.6" width="2.8" height="2.8"/></g>',
     untrim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><ellipse cx="12" cy="12" rx="3.6" ry="2.6" fill="#1f2328" stroke="#ffd27a" stroke-width="1.2" stroke-dasharray="2 1.5"/>`,
     join: '<path d="M11 5h9v14h-9v-4.2a2.3 2.3 0 1 0 0-4.6z" fill="#cfd6dc" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M3 5h8v4.6a2.3 2.3 0 1 1 0 4.6V19H3z" fill="#3fbf6f" stroke="#1f7a45" stroke-width=".9" stroke-linejoin="round"/><path d="M4.5 6.5h5" stroke="#bde5c4" stroke-width=".9" stroke-linecap="round"/>',
@@ -4081,7 +4097,7 @@ const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionne
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
-  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
@@ -4089,7 +4105,7 @@ const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionne
 // m: left click; r: right click; f: flyout (Rhino: hold, right-click without r, or the corner triangle)
 const SIDEBAR = [
   {t: 'Sélection', m: '!esc', r: 'SelNone', f: ['SelAll', 'SelNone', 'SelCrv', 'SelSrf', 'SelPt', 'SelLayer']},
-  {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot']},
+  {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot', 'Refine']},
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
   {m: 'Circle'}, {m: 'Plane'},
@@ -4098,7 +4114,7 @@ const SIDEBAR = [
   {t: 'Surfaces par balayage', m: 'Sweep1', f: ['Sweep1', 'Revolve', 'ExtrudeCrv']},
   {t: 'Solides', m: 'Sphere', f: ['Sphere', 'Cylinder']}, {m: 'CarBase'},
   {t: 'Raccords sans cassure', m: 'Raccorder', r: 'Continuity', f: ['Raccorder', 'Unlink', 'Continuity', 'MatchSrf', 'BlendSrf']},
-  {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
+  {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'Refine', 'InsertKnot', 'SwapUV', 'Dir']},
   0,
   {m: 'Join'}, {m: 'Explode'},
   {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Untrim', 'ShrinkTrimmedSrf']}, {m: 'Split'},
