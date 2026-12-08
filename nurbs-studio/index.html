@@ -2353,6 +2353,15 @@ async function runCmd(name) {
 }
 function cancelCmd() { cmdTok++; if (pending) answer(null); curCmd = null; dirLock = null; setPrompt(); }
 // Enter, Space or a simple right click
+// A simple right click (Rhino: Enter) finishes the step when it can, and otherwise leaves the running command instead of
+// insisting on a value; with no command running it repeats the last one.
+function rightClick() {
+  if (cmdIn.value.trim() || draw) return doEnter();
+  if (pending) { const p = pending;
+    if ((p.kind === 'sel' && selObjs.length) || p.def !== undefined || p.optional) return doEnter();
+    return escape(); }
+  if (curCmd) return escape();
+  doEnter(); }
 function doEnter() {
   const txt = cmdIn.value.trim();
   if (txt) { cmdIn.value = ''; const hl = acEl.classList.contains('show') && acList[acIdx]; closeAC(); return submitText(txt, hl); }
@@ -2808,7 +2817,7 @@ function buildCurve(P, type, deg) { if (P.length < 2) return null; const p = Mat
 function endDraw(commit) {
   const d = draw; if (!d) return; draw = null; snapMark.visible = false; dirLock = null;
   if (commit && d.pts.length >= 2) { const c = buildCurve(d.pts, d.type, d.deg); if (c) add1(mkCurve(c, d.deg === 1 ? (d.pts.length === 2 ? 'Ligne' : 'Polyligne') : 'Courbe'), 'Courbe créée.'); }
-  else if (commit) hint('Il faut au moins 2 points.', 'err');
+  else if (commit) hint('Commande annulée : une courbe demande au moins 2 points.');
   updDraw(); d.done?.();
 }
 function setActive(p) { active = p; $$('.pane').forEach(el => el.classList.toggle('act', el === p.el)); syncDM(); }
@@ -2899,7 +2908,7 @@ for (const p of Object.values(panes)) {
       Object.assign(b.style, {display: 'block', left: x0 - vr.left + 'px', top: y0 - vr.top + 'px', width: Math.abs(e.clientX - band.x) + 'px', height: Math.abs(e.clientY - band.y) + 'px'}); }
   });
   el.addEventListener('pointerup', e => {
-    if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) doEnter(); return; }
+    if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
     if (drag) { const d = drag; drag = null; dirLock = null; if (!d.moved) { if (d.gz?.type === 'axis') gzNumber(d.gz, e); return; }
       if (d.kind === 'obj' && (e.altKey || d.alt)) { // Alt: leave the originals, keep moved copies
         const moved = [...d.orig.keys()].map(byId), copies = cloneObjs(moved);
@@ -3496,7 +3505,7 @@ function showHelp() {
   $('#mx').hidden = true; $('#mcopy').hidden = $('#mdl').hidden = true; const k = $('#mk'); k.hidden = false;
   const sec = (t, rows) => `<h4>${t}</h4>` + rows.map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join('');
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
-    ['Molette', 'Zoom'], ['Clic droit simple', 'Entrée : termine l’étape, sinon répète la dernière commande'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
+    ['Molette', 'Zoom'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
