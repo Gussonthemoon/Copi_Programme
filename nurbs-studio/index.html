@@ -2683,7 +2683,6 @@ function dropLinks(o, changed) { if (!changed.length) return;
   for (const F of objs) if (F.links) { F.links = F.links.filter(l => !(l.ref === o.id && changed.includes(l.er))); if (!F.links.length) delete F.links; } }
 function untrimFit(o) {
   const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), du = u1 - u0, dv = v1 - v0;
-  const box = new T.Box3(); eachCV(o, q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))); const tol = Math.max(5e-5, 2e-4 * box.getSize(new T.Vector3()).length());
   for (const alongU of [true, false]) {
     const [a, b, f0, f1] = alongU ? [u0, u1, v0, v1] : [v0, v1, u0, u1], W = b - a, cache = new Map();
     const span = t => { if (!cache.has(t)) cache.set(t, keptSpan(o, f0 + (f1 - f0) * t, alongU, a, b)); return cache.get(t); };
@@ -2692,11 +2691,18 @@ function untrimFit(o) {
     // new surface: one direction runs across the kept interval of each row, the other along the rows
     const F = (x, y) => { const sp = span(alongU ? y : x) || [a, b], w = sp[0] + (sp[1] - sp[0]) * (alongU ? x : y), f = f0 + (f1 - f0) * (alongU ? y : x);
       return srfPt(o, alongU ? w : f, alongU ? f : w); };
-    let nu = o.cv.length, nv = o.cv[0].length, r = null, dev = 0;
-    for (let tries = 0; tries < 3; tries++) { r = fitGrid(F, nu, nv, o.pu, o.pv); const S = {...o, ...r};
-      dev = 0; const [U0, U1] = dom(r.ku, r.pu, r.cv.length), [V0, V1] = dom(r.kv, r.pv, r.cv[0].length);
+    // Same control points and degrees as before the cut, so the surface stays as light to reshape. Only when the new
+    // edge cannot follow the cut (a straight degree-1 direction under a curved cut) does the direction along the cut
+    // get a few more: at least 4 points of degree 3, then 2 more at most. The other direction never changes.
+    const box = new T.Box3(); eachCV(o, q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))), tol = Math.max(1e-4, 5e-4 * box.getSize(new T.Vector3()).length());
+    const n0 = alongU ? o.cv[0].length : o.cv.length, p0 = alongU ? o.pv : o.pu, tries = [[n0, p0]];
+    if (n0 < 4 || p0 < 3) tries.push([Math.max(n0, 4), Math.max(p0, 3)]); tries.push([Math.max(n0, 4) + 2, Math.max(p0, 3)]);
+    let r = null, dev = 0;
+    for (const [n, pd] of tries) { const nu = alongU ? o.cv.length : n, nv = alongU ? n : o.cv[0].length;
+      r = fitGrid(F, nu, nv, alongU ? o.pu : Math.min(pd, nu - 1), alongU ? Math.min(pd, nv - 1) : o.pv); const S = {...o, ...r};
+      const [U0, U1] = dom(r.ku, r.pu, r.cv.length), [V0, V1] = dom(r.kv, r.pv, r.cv[0].length); dev = 0;
       for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) { const x = i / 16, y = j / 16; dev = Math.max(dev, dist(srfPt(S, U0 + (U1 - U0) * x, V0 + (V1 - V0) * y), F(x, y))); }
-      if (dev <= tol) break; nu = Math.min(40, Math.ceil(nu * 1.5)); nv = Math.min(40, Math.ceil(nv * 1.5)); }
+      if (dev <= tol) break; }
     const s0 = span(0), s1 = span(1), changed = [];
     if ([...cache.values()].some(sp => sp[0] > a + 1e-6 * W)) changed.push(alongU ? 0 : 2);
     if ([...cache.values()].some(sp => sp[1] < b - 1e-6 * W)) changed.push(alongU ? 1 : 3);
