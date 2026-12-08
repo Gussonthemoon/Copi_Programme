@@ -62,7 +62,8 @@ h2:first-child{margin-top:2px}
 #opts .x{position:absolute;right:4px;top:4px;background:none;border:0;color:var(--mut);font-size:18px;line-height:1;cursor:pointer;min-width:28px;min-height:28px}
 #opts .x:hover{color:var(--ink)}
 #opts.show{display:block}
-#opts h3{margin:0 0 4px;font-size:13px}
+#opts h3{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:7px}
+svg.ci{width:20px;height:20px;flex:none;color:var(--acc)}#cmdprompt svg.ci{width:17px;height:17px;vertical-align:-4px;margin-right:5px}
 #opts p{margin:0 0 8px;color:var(--mut);font-size:12px}
 .row{display:flex;align-items:center;gap:6px;margin:5px 0}
 .row label{flex:1;color:var(--mut);font-size:12px}
@@ -2430,16 +2431,17 @@ const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cyl
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
-  opts.innerHTML = `<button type="button" class="x" id="oclose" title="Fermer (Échap)" aria-label="Fermer">×</button><h3>${title}</h3><p>${desc}</p>` + fields.map(f => `<div class="row"><label for="o_${f[0]}">${f[1]}</label>${
+  opts.innerHTML = `<button type="button" class="x" id="oclose" title="Fermer (Échap)" aria-label="Fermer">×</button><h3>${cmdIco(cardCmd = cmdIco(title) ? title : curCmd || title)}${title}</h3><p>${desc}</p>` + fields.map(f => `<div class="row"><label for="o_${f[0]}">${f[1]}</label>${
     f[2] === 'sel' ? `<select id="o_${f[0]}">${f[3].map(([v, t]) => `<option value="${v}"${String(prefs[f[0]]) === String(v) ? ' selected' : ''}>${t}</option>`).join('')}</select>`
     : `<input id="o_${f[0]}" type="${f[2]}" step="any" value="${esc(prefs[f[0]])}">`}</div>`).join('') + (apply ? `<button class="b pri" id="oapply" style="width:100%;margin-top:6px">${label}</button>` : '');
-  opts.classList.add('show'); $('#oclose').onclick = closeCard;
+  opts.classList.add('show'); $('#oclose').onclick = closeCard; if (!curCmd) setPrompt();
   for (const f of fields) $('#o_' + f[0]).addEventListener('change', e => { prefs[f[0]] = f[2] === 'number' ? +e.target.value : e.target.value; if (f[4]) f[4](); });
   if (apply) $('#oapply').onclick = () => { for (const f of fields) { const v = $('#o_' + f[0]).value; prefs[f[0]] = f[2] === 'number' ? +v : v; } apply(); };
   if (opts.getBoundingClientRect().top < 0 || opts.getBoundingClientRect().bottom > innerHeight) opts.scrollIntoView({block: 'nearest'});
   (opts.querySelector('select,input') || $('#oapply'))?.focus({preventScroll: true});
 }
-function closeCard() { opts.classList.remove('show'); if (opts.contains(document.activeElement)) document.activeElement.blur(); }
+let cardCmd = null;
+function closeCard() { opts.classList.remove('show'); cardCmd = null; if (!curCmd) setPrompt(); if (opts.contains(document.activeElement)) document.activeElement.blur(); }
 const AX = {X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1]};
 let lastIds = [];
 const add1 = (o, msg) => { lastIds = [o.id]; objs.push(o); selObjs = [o.id]; selCV.clear(); refresh(o); record(msg); };
@@ -2456,7 +2458,8 @@ let curCmd = null, cmdTok = 0, pending = null, lastCmd = null, dirLock = null, o
 const cmdIn = $('#cmdin'), promptEl = $('#cmdprompt'), acEl = $('#ac');
 const fmtNum = x => String(+(+x).toFixed(4));
 function setPrompt(t, o = {}) {
-  promptEl.innerHTML = esc(t || 'Commande') + (o.def !== undefined ? ` <span class="def">&lt;${esc(typeof o.def === 'number' ? fmtNum(o.def) : o.def)}&gt;</span>` : '')
+  // the running command, or else the command whose options panel is still open
+  const c = curCmd || cardCmd; promptEl.innerHTML = (c ? cmdIco(c) : '') + esc(t || (!curCmd && cardCmd) || 'Commande') + (o.def !== undefined ? ` <span class="def">&lt;${esc(typeof o.def === 'number' ? fmtNum(o.def) : o.def)}&gt;</span>` : '')
     + (o.opts ? ` <span class="opts">( ${o.opts.map(x => `<button type="button" class="opt" data-opt="${esc(x)}">${esc(x)}</button>`).join(' ')} )</span>` : '');
   cmdIn.placeholder = t ? 'Valeur, x,y,z ou @dx,dy,dz · Entrée' : lastCmd ? `Tapez une commande · Entrée ou clic droit = répéter ${lastCmd}` : 'Tapez une commande Rhino (Curve, Loft, Trim…)';
 }
@@ -3917,6 +3920,8 @@ const SIDEBAR = [
   {t: 'Zoom et vues', m: 'ZoomExtents', r: 'ZoomSelected', f: ['ZoomExtents', 'ZoomSelected', 'MaxViewport', '4View']}, {m: 'Help'},
 ];
 const icon = c => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[c.toLowerCase()] || IC.cmd}</svg>`;
+// pictogram of a command, by name or alias, for the options panel and the command line ('' when it has none)
+function cmdIco(c) { const k = c && (cmds[String(c).toLowerCase()]?.name || String(c)).toLowerCase(); return k && IC[k] ? `<svg class="ci" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>` : ''; }
 const tlbl = c => TLBL[c] || cmds[c.toLowerCase()]?.name || c;
 const tdesc = c => c === '!esc' ? 'Termine la commande en cours (Échap)' : cmds[c.toLowerCase()]?.desc || '';
 const runTool = c => { if (c === '!esc') { escape(); return; } runCmd(c); };
