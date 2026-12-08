@@ -1842,9 +1842,10 @@ const FAT_FS = `uniform vec3 color;void main(){gl_FragColor=vec4(color,1.);
 #include <encodings_fragment>
 }`;
 const QUAD = [0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0];
-function fatLine(P, color) { // P: flat x,y,z list of a polyline
-  const g = new T.InstancedBufferGeometry(), n = P.length / 3 - 1, A = new Float32Array(3 * n), B = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) { A[3 * i + d] = P[3 * i + d]; B[3 * i + d] = P[3 * i + 3 + d]; }
+function fatLine(P, color) { return fatSegs([P], color); } // P: flat x,y,z list of a polyline
+function fatSegs(Ps, color) { // several polylines in one draw call (each instance is an independent segment)
+  const g = new T.InstancedBufferGeometry(), n = Ps.reduce((s, P) => s + Math.max(0, P.length / 3 - 1), 0), A = new Float32Array(3 * n), B = new Float32Array(3 * n); let i = 0;
+  for (const P of Ps) for (let k = 0; k + 1 < P.length / 3; k++, i++) for (let d = 0; d < 3; d++) { A[3 * i + d] = P[3 * k + d]; B[3 * i + d] = P[3 * k + 3 + d]; }
   g.setAttribute('position', new T.Float32BufferAttribute(QUAD, 3)); g.setAttribute('iA', new T.InstancedBufferAttribute(A, 3)); g.setAttribute('iB', new T.InstancedBufferAttribute(B, 3)); g.instanceCount = n;
   const m = new T.Mesh(g, new T.ShaderMaterial({uniforms: {color: {value: new T.Color(color)}, width: fatW, resolution: fatRes}, vertexShader: FAT_VS, fragmentShader: FAT_FS}));
   m.frustumCulled = false; m.raycast = () => {}; m.userData.nopick = true; return m; }
@@ -1991,11 +1992,22 @@ function isoLines(o) {
   return P;
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
-function refresh(o) {
+// What an object's display depends on: refresh skips an object whose signature has not changed since it was drawn, so
+// restyling a selection among thousands of faces only rebuilds the ones whose state changed (force: rebuild anyway)
+const dispSig = new Map();
+function geomSum(o) { let h = 0, n = 0; const q = x => { h = (h * 31 + x * 1e6) % 1e15; n++; }; // a checksum of the shape: any edit changes it
+  const pts = P => { for (const p of P) for (let i = 0; i < p.length; i++) q(p[i]); };
+  if (isSrf(o)) { o.cv.forEach(pts); [o.ku, o.kv].forEach(k => k.forEach(q)); q(o.pu); q(o.pv); for (const t of o.trims || []) { const P = t.uv, m = P.length; q(m); for (let i = 0; i < m; i += Math.max(1, m >> 4)) q(P[i][0] + 3 * P[i][1]); q(t.keep === 'in' ? 1 : 2); } } // a trim is replaced, never edited in place: its size and a few points tell
+  else { pts(o.cv); o.k.forEach(q); q(o.p); }
+  return h + ':' + n; }
+const drawSig = o => JSON.stringify([geomSum(o), o.type, shown(o), locked(o), selObjs.includes(o.id), dcol(o),
+  o.sym, o.symFree, pointsOn.has(o.id) ? [...selCV].filter(k => k.startsWith(o.id + '|')) : 0, combOn.has(o.id), tessQ, analysis, showIso, kScale, view.ghost, isSrf(o) ? rmatOf(o) : 0]);
+function refresh(o, force) {
+  if (force !== true && o && disp.has(o.id) && objs.includes(o) && dispSig.get(o.id) === drawSig(o)) return; // forEach(refresh) passes an index: only true forces
   if (o && isCrv(o) && objs.includes(o)) updateHistory(o);
   if (o && isSrf(o) && !linking && objs.includes(o)) propagateLinks(o);
   contDirty = true;
-  const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
+  unbatch(o.id); dispSig.delete(o.id); const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
   groundDirty = true;
   if (!o || !objs.includes(o) || !shown(o)) { req(); return; }
   const g = new T.Group(), sel = selObjs.includes(o.id), lk = locked(o), col = lk ? '#5d6269' : dcol(o), body = new T.Group(); g.add(body); g.userData.oid = o.id;
@@ -2041,11 +2053,66 @@ function refresh(o) {
     const hg = new T.BufferGeometry(); hg.setAttribute('position', new T.Float32BufferAttribute(H, 3));
     const pts = new T.Points(pg, ptsMat), hull = new T.LineSegments(hg, hullMat); pts.renderOrder = 11; hull.renderOrder = 10; g.add(hull, pts);
   }
-  disp.set(o.id, g); world.add(g); req();
+  disp.set(o.id, g); dispSig.set(o.id, drawSig(o)); world.add(g); req(); if (objs.length >= BATCH_MIN) scheduleBatch();
 }
 const refreshAll = () => { contDirty = true; setTessH(objs); for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
-  for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
-  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(refresh); ui(); req(); };
+  for (const id of [...disp.keys()]) if (!byId(id)) { unbatch(id); const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
+  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(o => refresh(o, true)); ui(); req(); };
+
+/* Batch: in a scene of many objects (a STEP of thousands of faces) the idle ones are drawn from a few merged meshes, one
+   per display layer and look, instead of several draw calls each in every view. An object leaves the batch as soon as it
+   is refreshed (edited, selected, shown with its points): its triangles in the batch collapse, and it draws itself again.
+   Its own meshes stay (hidden) for picking, so the batch is never hit by the mouse. */
+const BATCH_MIN = 150, batch = {g: new T.Group(), parts: [], of: new Map(), hidden: [], timer: 0}; world.add(batch.g);
+const MAT_KEYS = ['color', 'emissive', 'opacity', 'transparent', 'depthTest', 'depthWrite', 'vertexColors', 'metalness', 'roughness', 'clearcoat', 'clearcoatRoughness',
+  'transmission', 'thickness', 'ior', 'sheen', 'side', 'envMapIntensity', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'shininess', 'specular', 'flatShading'];
+const matSig = m => SHARED.has(m) || m.isShaderMaterial ? m.uuid : m.type + MAT_KEYS.map(k => { const v = m[k]; return v && v.isColor ? v.getHex() : v; }).join() + (m.map ? m.map.uuid : '') + (m.envMap ? m.envMap.uuid : '');
+function scheduleBatch() { clearTimeout(batch.timer); batch.timer = setTimeout(rebuildBatch, 400); }
+function unbatch(id) { const R = batch.of.get(id); if (!R) return; batch.of.delete(id);
+  for (const [part, a, b] of R) { const G = part.geometry;
+    if (part.userData.fat) for (const n of ['iA', 'iB']) { G.attributes[n].array.fill(NaN, 3 * a, 3 * b); G.attributes[n].needsUpdate = true; } // its segments vanish
+    else { G.index.array.fill(G.index.array[a], a, b); G.index.needsUpdate = true; } } }
+function clearBatch() { for (const m of batch.parts) { batch.g.remove(m); m.geometry.dispose(); if (!SHARED.has(m.material)) m.material.dispose(); }
+  for (const x of batch.hidden) x.visible = true; batch.parts = []; batch.hidden = []; batch.of.clear(); }
+function rebuildBatch() { clearBatch(); if (objs.length < BATCH_MIN) return req();
+  world.updateMatrixWorld(true); const B = new Map(), F = new Map(), PICK = 1 << L_PICK | 1 << L_PICKSRF;
+  for (const o of objs) { const g = disp.get(o.id); if (!g || !shown(o) || selObjs.includes(o.id) || pointsOn.has(o.id) || combOn.has(o.id)) continue;
+    g.traverse(x => { if (!x.geometry || !x.visible || !(x.layers.mask & ~PICK)) return;
+      if (x.geometry.isInstancedBufferGeometry && x.geometry.attributes.iA) { const k = ['fat', x.layers.mask, x.material.uniforms.color.value.getHex(), x.renderOrder, x.material.uniforms.width === fatW].join('#');
+        let b = F.get(k); if (!b) F.set(k, b = {src: x, items: []}); b.items.push({x, o}); return; } // curves: fat lines
+      if (!(x.isMesh ? !x.material.isShaderMaterial || x.material === zebraMat : x.isLineSegments && x.material.isLineBasicMaterial)) return;
+      const k = [x.type, x.layers.mask, matSig(x.material), x.renderOrder, x.castShadow, Object.keys(x.geometry.attributes).sort().join()].join('#');
+      let b = B.get(k); if (!b) B.set(k, b = {src: x, items: []}); b.items.push({x, o}); }); }
+  const nm = new T.Matrix3(), v = new T.Vector3();
+  for (const {src, items} of B.values()) { if (items.length < 2) continue;
+    const names = Object.keys(src.geometry.attributes); let nV = 0, nI = 0;
+    for (const {x} of items) { const gg = x.geometry; nV += gg.attributes.position.count; nI += gg.index ? gg.index.count : gg.attributes.position.count; }
+    const A = {}; for (const n of names) A[n] = new Float32Array(nV * src.geometry.attributes[n].itemSize);
+    const I = nV > 65535 ? new Uint32Array(nI) : new Uint16Array(nI), part = src.isMesh ? new T.Mesh(new T.BufferGeometry(), SHARED.has(src.material) ? src.material : src.material.clone()) : new T.LineSegments(new T.BufferGeometry(), src.material.clone());
+    let v0 = 0, i0 = 0;
+    for (const {x, o} of items) { const gg = x.geometry, n = gg.attributes.position.count, M = x.matrixWorld, flip = M.determinant() < 0; nm.getNormalMatrix(M);
+      for (const name of names) { const a = gg.attributes[name], sz = a.itemSize, out = A[name];
+        for (let i = 0; i < n; i++) { if (name === 'position' || name === 'normal') { v.fromBufferAttribute(a, i); if (name === 'position') v.applyMatrix4(M); else v.applyMatrix3(nm).normalize(); out[(v0 + i) * 3] = v.x; out[(v0 + i) * 3 + 1] = v.y; out[(v0 + i) * 3 + 2] = v.z; }
+          else for (let c = 0; c < sz; c++) out[(v0 + i) * sz + c] = a.array[i * sz + c]; } }
+      const src2 = gg.index ? gg.index.array : null, m = src2 ? src2.length : n, a0 = i0;
+      for (let i = 0; i < m; i++) I[i0 + i] = v0 + (src2 ? src2[i] : i);
+      if (flip && x.isMesh) for (let i = 0; i + 2 < m; i += 3) { const t = I[i0 + i + 1]; I[i0 + i + 1] = I[i0 + i + 2]; I[i0 + i + 2] = t; }
+      i0 += m; v0 += n; x.visible = false; batch.hidden.push(x);
+      let R = batch.of.get(o.id); if (!R) batch.of.set(o.id, R = []); R.push([part, a0, i0]); }
+    for (const n of names) part.geometry.setAttribute(n, new T.BufferAttribute(A[n], src.geometry.attributes[n].itemSize));
+    part.geometry.setIndex(new T.BufferAttribute(I, 1)); part.geometry.computeBoundingSphere();
+    part.layers.mask = src.layers.mask; part.renderOrder = src.renderOrder; part.castShadow = src.castShadow; part.userData = {...src.userData, batch: true}; delete part.userData.oid;
+    part.raycast = () => {}; batch.g.add(part); batch.parts.push(part); }
+  const I4 = new T.Matrix4();
+  for (const {src, items} of F.values()) { if (items.length < 2) continue;
+    const n = items.reduce((s, {x}) => s + x.geometry.instanceCount, 0), A = new Float32Array(3 * n), Bb = new Float32Array(3 * n), part = fatSegs([], src.material.uniforms.color.value); let i0 = 0;
+    for (const {x, o} of items) { const G = x.geometry, m = G.instanceCount; A.set(G.attributes.iA.array.subarray(0, 3 * m), 3 * i0); Bb.set(G.attributes.iB.array.subarray(0, 3 * m), 3 * i0);
+      if (!x.matrixWorld.equals(I4)) for (const W of [A, Bb]) for (let i = i0; i < i0 + m; i++) { v.fromArray(W, 3 * i).applyMatrix4(x.matrixWorld).toArray(W, 3 * i); } // the mirrored half of a symmetric curve
+      x.visible = false; batch.hidden.push(x); let R = batch.of.get(o.id); if (!R) batch.of.set(o.id, R = []); R.push([part, i0, i0 + m]); i0 += m; }
+    part.geometry.setAttribute('iA', new T.InstancedBufferAttribute(A, 3)); part.geometry.setAttribute('iB', new T.InstancedBufferAttribute(Bb, 3)); part.geometry.instanceCount = n;
+    part.material.uniforms.width = src.material.uniforms.width; part.layers.mask = src.layers.mask; part.renderOrder = src.renderOrder; part.userData = {batch: true, fat: true};
+    batch.g.add(part); batch.parts.push(part); }
+  req(); }
 
 /* =================== HISTORY / STORAGE =================== */
 let hist = [], hi = -1;
@@ -2402,7 +2469,9 @@ function* sharedEdges() {
   const info = [], box = [];
   for (const s of S) { const I = edgeSamples(s), b = new T.Box3(); let m = 0; I.forEach(x => { b.union(x.b); m = Math.max(m, x.L); });
     info.push(I); box.push(b.expandByScalar(Math.max(5 * G0TOL, 0.01 * m))); if (slice()) { yield; t0 = performance.now(); } }
-  for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) { if (!box[a].intersectsBox(box[b])) continue;
+  const ord = S.map((_, i) => i).sort((i, j) => box[i].min.x - box[j].min.x), pairs = []; // sweep along x: only boxes that overlap in x are compared
+  for (let ii = 0; ii < ord.length; ii++) for (let jj = ii + 1; jj < ord.length && box[ord[jj]].min.x <= box[ord[ii]].max.x; jj++) { const i = ord[ii], j = ord[jj]; if (box[i].intersectsBox(box[j])) pairs.push(i < j ? [i, j] : [j, i]); }
+  for (const [a, b] of pairs) {
     const key = S[a].id + '|' + S[b].id, ta = geomTag(S[a]), tb = geomTag(S[b]); let c = contPair.get(key); used.add(key);
     if (!c || !ta || !tb || c.ta !== ta || c.tb !== tb) { c = {ta, tb, r: pairEdges(S[a], S[b], info[a], info[b])}; contPair.set(key, c); if (slice()) { yield; t0 = performance.now(); } }
     const cur = x => x.id === S[a].id ? S[a] : S[b]; out.push(...c.r.map(x => ({...x, A: cur(x.A), B: cur(x.B)}))); } // undo rebuilds objects: point at today's
@@ -2414,16 +2483,20 @@ function* sharedEdges() {
   return out; }
 const CONT_COL = {'-1': '#ff4fd8', 0: '#ff4d4d', 1: '#ffc83d', 2: '#3ddc84'}, CONT_N = {'-1': 'écart', 0: 'cassure (G0)', 1: 'tangent (G1)', 2: 'courbure continue (G2)'};
 const contG = new T.Group(), contW = {value: 4}; let contDirty = true, contT = 0, contInfo = [], contJob = null;
-function edgeLine(s, e, color, mirror) { const P = [];
-  for (let i = 0; i <= 48; i++) { const q = edgePt(s, e, i / 48); P.push(q[0], mirror ? -q[1] : q[1], q[2]); }
-  const m = fatLine(P, color); m.material.uniforms.width = contW; m.material.depthTest = false; m.renderOrder = 7; return m; }
+function edgePts(s, e, mirror) { const P = [];
+  for (let i = 0; i <= 48; i++) { const q = edgePt(s, e, i / 48); P.push(q[0], mirror ? -q[1] : q[1], q[2]); } return P; }
+const contLine = m => { m.material.uniforms.width = contW; m.material.depthTest = false; m.renderOrder = 7; return m; };
+function edgeLine(s, e, color, mirror) {
+  const m = fatLine(edgePts(s, e, mirror), color); m.material.uniforms.width = contW; m.material.depthTest = false; m.renderOrder = 7; return m; }
 // Starts measuring the shared edges (the lines shown so far stay until the new ones are ready); sync: all at once
 function buildCont(sync) { contDirty = false; contT = performance.now(); contJob = view.cont ? sharedEdges() : null;
   if (!contJob) return showCont([]); if (sync) { let r; while (!(r = contJob.next()).done); contJob = null; showCont(r.value); } else stepCont(); }
 function stepCont() { const r = contJob.next(); if (r.done) { contJob = null; showCont(r.value); } else req(); }
 function showCont(list) { contInfo = list;
   for (const c of contG.children.slice()) { contG.remove(c); c.geometry.dispose(); c.material.dispose(); }
-  for (const r of contInfo) { contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl])); if (r.A.sym && !r.sym) contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl], true)); }
+  const by = new Map(); // one draw call per colour, however many edges
+  for (const r of contInfo) { const L = by.get(r.lvl) || []; by.set(r.lvl, L); L.push(edgePts(r.A, r.ea)); if (r.A.sym && !r.sym) L.push(edgePts(r.A, r.ea, true)); }
+  for (const [lvl, Ps] of by) contG.add(contLine(fatSegs(Ps, CONT_COL[lvl])));
   req(); }
 function toggleCont() { view.cont = !view.cont; saveView(); status(); buildCont();
   hint(view.cont ? 'Couleurs des raccords : vert = sans cassure (G2), jaune = tangent (G1), rouge = cassure, magenta = écart.' : 'Couleurs des raccords masquées.'); }
@@ -4084,7 +4157,7 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
         if (o.stepLayer) o.layer = ensureLayerPath(o.stepLayer, top(o.stepLayer)).id; else o.layer = curLayer;
         if (o.stepColor && o.stepColor !== layerOf(o).color) { o.color = o.stepColor; o.colorBy = 'object'; } else o.colorBy = 'layer';
         delete o.stepLayer; delete o.stepColor; }
-      adoptLayers(r.objs); objs.push(...r.objs); selObjs = r.objs.map(o => o.id); selCV.clear(); refreshAll(); frame();
+      adoptLayers(r.objs); objs.push(...r.objs); selObjs = r.objs.length > BATCH_MIN ? [] : r.objs.map(o => o.id); selCV.clear(); refreshAll(); frame(); // a big model arrives unselected: nothing to restyle on the first click
       const sk = Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
       record(`STEP : ${r.objs.filter(isSrf).length} surface(s) dont ${r.nTrim} découpée(s), ${r.objs.filter(isCrv).length} courbe(s)` + (r.scale !== 1 ? `, unités ×${r.scale}` : '') + (sk ? `. Ignorées : ${sk}.` : '.'));
     } catch (err) { hint('Import STEP impossible : ' + err.message, 'err'); } return; }
