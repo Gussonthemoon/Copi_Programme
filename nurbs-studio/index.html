@@ -2823,6 +2823,35 @@ defCmd('Show', ['Afficher'], 'Affiche les objets masqués (Ctrl+Alt+H)', () => {
 defCmd('Lock', ['Verrouiller'], 'Verrouille les objets sélectionnés (Ctrl+L)', async () => { const L = await selectObjs(() => true, 'les objets à verrouiller'); if (!L) return;
   L.forEach(o => { o.lock = true; pointsOn.delete(o.id); }); selObjs = []; selCV.clear(); refreshAll(); record(`${L.length} objet(s) verrouillé(s) (Ctrl+Alt+L pour déverrouiller).`); });
 defCmd('Unlock', ['Déverrouiller'], 'Déverrouille tous les objets (Ctrl+Alt+L)', () => { const L = objs.filter(o => o.lock); L.forEach(o => delete o.lock); refreshAll(); record(`${L.length} objet(s) déverrouillé(s).`); });
+// Pick among hidden (or locked) objects: they are shown (or unlocked) for the time of the pick only, then the ones not
+// picked go back as they were. Escape leaves everything unchanged.
+async function pickAmong(L, set, what) {
+  if (!L.length) return null; const ids = new Set(L.map(o => o.id)); L.forEach(o => set(o, false));
+  selObjs = []; selCV.clear(); refreshAll(); let P = null;
+  try { P = await selectObjs(o => ids.has(o.id), what); }
+  finally { const keep = new Set((P || []).map(o => o.id)); L.forEach(o => { if (!keep.has(o.id)) set(o, true); }); refreshAll(); }
+  return P; }
+const hideSet = (o, on) => { o.vis = !on; if (on) pointsOn.delete(o.id); }, lockSet = (o, on) => { if (on) { o.lock = true; pointsOn.delete(o.id); } else delete o.lock; };
+defCmd('ShowSelected', ['AfficherSél', 'AfficherSelection'], 'Fait réapparaître les objets masqués que vous choisissez', async () => {
+  const H = objs.filter(o => !o.vis && layerShown(layerOf(o))); if (!H.length) return hint('Aucun objet masqué.', 'err');
+  const P = await pickAmong(H, hideSet, 'les objets masqués à faire réapparaître (ils sont montrés le temps du choix), puis Entrée'); if (!P) return;
+  selObjs = P.map(o => o.id); refreshAll(); record(`${P.length} objet(s) réaffiché(s).`); });
+defCmd('HideUnselected', ['Isoler', 'Isolate', 'MasquerReste'], 'Isole la sélection : masque tous les autres objets (Show pour tout revoir)', async () => {
+  const L = await selectObjs(() => true, 'les objets à garder visibles'); if (!L) return; const keep = new Set(L.map(o => o.id));
+  const H = objs.filter(o => o.vis && !keep.has(o.id)); H.forEach(o => hideSet(o, true)); refreshAll(); record(`${H.length} autre(s) objet(s) masqué(s) (Show pour tout revoir).`); });
+defCmd('HideSwap', ['InverserMasqués'], 'Inverse : les objets visibles sont masqués, les objets masqués réapparaissent', () => {
+  const V = objs.filter(o => o.vis), H = objs.filter(o => !o.vis); if (!H.length) return hint('Aucun objet masqué à échanger.', 'err');
+  V.forEach(o => hideSet(o, true)); H.forEach(o => hideSet(o, false)); selObjs = []; selCV.clear(); refreshAll(); record(`${H.length} affiché(s), ${V.length} masqué(s).`); });
+defCmd('UnlockSelected', ['DéverrouillerSél', 'DeverrouillerSel'], 'Déverrouille les objets verrouillés que vous choisissez', async () => {
+  const K = objs.filter(o => o.lock && shown(o)); if (!K.length) return hint('Aucun objet verrouillé visible.', 'err');
+  const P = await pickAmong(K, lockSet, 'les objets verrouillés à libérer, puis Entrée'); if (!P) return;
+  selObjs = P.map(o => o.id); refreshAll(); record(`${P.length} objet(s) déverrouillé(s).`); });
+defCmd('LockUnselected', ['VerrouillerReste', 'IsolateLock'], 'Verrouille tous les objets sauf la sélection, pour travailler sur elle sans toucher au reste', async () => {
+  const L = await selectObjs(() => true, 'les objets à laisser libres'); if (!L) return; const keep = new Set(L.map(o => o.id));
+  const K = objs.filter(o => !o.lock && !keep.has(o.id)); K.forEach(o => lockSet(o, true)); refreshAll(); record(`${K.length} autre(s) objet(s) verrouillé(s) (Unlock pour tout libérer).`); });
+defCmd('LockSwap', ['InverserVerrous'], 'Inverse : les objets libres sont verrouillés, les objets verrouillés sont libérés', () => {
+  const F = objs.filter(o => !o.lock), K = objs.filter(o => o.lock); if (!K.length) return hint('Aucun objet verrouillé à échanger.', 'err');
+  F.forEach(o => lockSet(o, true)); K.forEach(o => lockSet(o, false)); selObjs = []; selCV.clear(); refreshAll(); record(`${K.length} libéré(s), ${F.length} verrouillé(s).`); });
 defCmd('Group', ['Grouper'], 'Groupe les objets sélectionnés (Ctrl+G)', async () => { const L = await selectObjs(() => true, 'les objets à grouper', 2); if (!L) return;
   const g = nextGroup(); L.forEach(o => o.group = g); ui(); record(`${L.length} objets groupés.`); });
 defCmd('Ungroup', ['Dégrouper'], 'Dégroupe les objets sélectionnés (Ctrl+Maj+G)', async () => { const L = await selectObjs(o => o.group, 'les groupes'); if (!L) return;
@@ -3752,6 +3781,10 @@ function showHelp() {
   + sec('Scripts et démo', [['Capot · DemoHood', 'Regardez un capot de voiture se modéliser en direct : chaque commande est tapée dans la ligne de commande (Échap arrête)'],
     ['Script · ReadCommandFile', 'Collez une commande, un point x,y,z ou une option par ligne ; « # texte » affiche une légende, « OK » valide le panneau, « Wait 800 » attend'],
     ['SelLast · SélDernier', 'Sélectionne les objets créés par la dernière commande'], ['Symétrie · Symmetry', 'Active ou retire la symétrie live (plan y = 0) des objets sélectionnés']])
+  + sec('Masquer et verrouiller', [['Masquer · Hide (Ctrl+H)', 'Masque la sélection'], ['Tout afficher · Show (Ctrl+Alt+H)', 'Fait réapparaître tous les objets masqués'],
+    ['Afficher la sélection · ShowSelected', 'Montre les objets masqués le temps de choisir ceux qui reviennent'], ['Isoler · HideUnselected', 'Masque tout sauf la sélection'], ['HideSwap', 'Échange objets masqués et visibles'],
+    ['Verrouiller · Lock (Ctrl+L)', 'La sélection reste visible (grisée) mais ne peut plus être touchée ni accrochée'], ['Tout déverrouiller · Unlock (Ctrl+Alt+L)', 'Libère tous les objets'],
+    ['UnlockSelected', 'Choisissez parmi les objets verrouillés ceux à libérer'], ['Verrouiller le reste · LockUnselected', 'Verrouille tout sauf la sélection'], ['LockSwap', 'Échange objets verrouillés et libres']])
   + sec('Calques et couleurs', [['Panneau Calques', '✓ calque courant (les nouveaux objets y vont) · ampoule : afficher/masquer · cadenas : verrouiller · pastille : couleur · double-clic : rendre courant'],
     ['+ Calque · + Sous-calque', 'Crée un calque, ou un sous-calque du calque sélectionné ; nom, parent et matériau se règlent sous la liste'],
     ['Supprimer', 'Supprime le calque et ses sous-calques ; leurs objets passent sur le calque courant (Ctrl+Z pour revenir)'],
@@ -3799,6 +3832,9 @@ const IC = (() => {
   const SRF = 'fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" stroke-linejoin="round"';
   const pt = (x, y) => `<rect x="${x - 1.6}" y="${y - 1.6}" width="3.2" height="3.2" fill="#fff" stroke="#15181b" stroke-width=".7"/>`;
   const pts = a => a.map(([x, y]) => pt(x, y)).join('');
+  const EYE = '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/>';
+  const ARR = '<path d="M14 13l7 3-3 1.2L16.8 21z" fill="#fff" stroke="#15181b" stroke-width=".8" stroke-linejoin="round"/>';
+  const SWAP = '<path d="M15 2.5h5v5M20 2.5l-4.5 4.5M9 21.5H4v-5M4 21.5l4.5-4.5" fill="none" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round"/>';
   const no = '<path d="M4 20L20 4" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round"/>';
   const sph = (f, extra = '') => `<circle cx="12" cy="12" r="8.5" ${f}/>${extra}`;
   const sheets = `<path d="M3 15l9 4 9-4-9-4z" fill="#2f5f96" stroke="#9cc8f2" stroke-width="1"/><path d="M3 11.5l9 4 9-4-9-4z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1"/><path d="M3 8l9 4 9-4-9-4z" fill="#ffd27a" stroke="#fff3" stroke-width="1"/>`;
@@ -3857,6 +3893,12 @@ const IC = (() => {
     delete: '<path d="M5 5l14 14M19 5L5 19" stroke="#e5484d" stroke-width="2.6" stroke-linecap="round"/>',
     hide: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2.8" fill="#7fd6ff"/>' + no,
     show: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3.2" fill="#7fd6ff"/><circle cx="13" cy="11" r="1" fill="#fff"/>',
+    showselected: EYE + '<circle cx="12" cy="12" r="3.2" fill="#7fd6ff"/>' + ARR,
+    hideunselected: '<rect x="8" y="8" width="8" height="8" rx="1" fill="#3d7cc4" stroke="#9cc8f2"/><rect x="2.5" y="2.5" width="19" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2"/>',
+    hideswap: EYE + '<circle cx="12" cy="12" r="2.8" fill="#7fd6ff"/>' + SWAP,
+    unlockselected: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#9aa6b2" stroke="#fff3"/><path d="M8 10.5V7a4 4 0 0 1 7.6-1.7" fill="none" stroke="currentColor" stroke-width="1.8"/>' + ARR,
+    lockunselected: '<rect x="2.5" y="2.5" width="19" height="19" rx="2" fill="none" stroke="#e8b93a" stroke-width="1.3" stroke-dasharray="2.5 2"/><rect x="7.5" y="11" width="9" height="7" rx="1.2" fill="#e8b93a"/><path d="M9.5 11V9.3a2.5 2.5 0 0 1 5 0V11" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+    lockswap: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#e8b93a" stroke="#fff3"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/>' + SWAP,
     lock: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#e8b93a" stroke="#fff3"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="15.5" r="1.5" fill="#15181b"/>',
     unlock: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#9aa6b2" stroke="#fff3"/><path d="M8 10.5V7a4 4 0 0 1 7.6-1.7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="15.5" r="1.5" fill="#15181b"/>',
     zebra: '<defs><clipPath id="icz"><ellipse cx="12" cy="12" rx="9.5" ry="8"/></clipPath></defs><g clip-path="url(#icz)"><rect x="0" y="0" width="24" height="24" fill="#f4f4f4"/><path d="M-2 6c6-3 10 3 28-2M-2 11c6-3 10 3 28-2M-2 16c6-3 10 3 28-2M-2 21c6-3 10 3 28-2" stroke="#111" stroke-width="2.6" fill="none"/></g><ellipse cx="12" cy="12" rx="9.5" ry="8" fill="none" stroke="#9cc8f2" stroke-width="1"/>',
@@ -3890,7 +3932,7 @@ const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionne
   Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
   Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
-  Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Déverrouiller', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
+  Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
   Layer: 'Calques', ChangeLayer: 'Changer de calque', Properties: 'Propriétés', ZoomExtents: 'Cadrer tout', ZoomSelected: 'Cadrer la sélection', MaxViewport: 'Agrandir la vue', '4View': '4 vues', Help: 'Aide'};
 // m: left click; r: right click; f: flyout (Rhino: hold, right-click without r, or the corner triangle)
@@ -3913,8 +3955,8 @@ const SIDEBAR = [
   {t: 'Transformer', m: 'Move', r: 'Copy', f: ['Move', 'Copy']},
   {t: 'Transformer', m: 'Rotate', f: ['Rotate', 'Scale', 'Mirror']},
   {t: 'Groupes', m: 'Group', r: 'Ungroup', f: ['Group', 'Ungroup']}, {m: 'Delete'},
-  {t: 'Visibilité', m: 'Hide', r: 'Show', f: ['Hide', 'Show']},
-  {t: 'Verrouillage', m: 'Lock', r: 'Unlock', f: ['Lock', 'Unlock']},
+  {t: 'Visibilité', m: 'Hide', r: 'Show', f: ['Hide', 'Show', 'ShowSelected', 'HideUnselected', 'HideSwap']},
+  {t: 'Verrouillage', m: 'Lock', r: 'Unlock', f: ['Lock', 'Unlock', 'UnlockSelected', 'LockUnselected', 'LockSwap']},
   0,
   {t: 'Analyse', m: 'Zebra', r: 'ZebraOff', f: ['Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff', 'CurvatureGraph', 'CurvatureGraphOff', 'Continuity']},
   {t: 'Modes d’affichage', m: 'SetDisplayMode', f: ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay']},
