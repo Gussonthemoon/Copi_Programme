@@ -1,0 +1,12 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await b.newPage({viewport:{width:1440,height:860}});
+pg.on('pageerror',e=>console.log('ERR '+e.message));
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file://'+__dirname+'/dbg.html');await pg.evaluate(()=>localStorage.clear());await pg.reload();await pg.waitForTimeout(1200);
+await pg.click('[data-mode=zebra]'); await pg.waitForTimeout(500);
+await pg.evaluate(()=>{__t.setPaneMode(__t.panes.top,'ghost'); __t.sel([__t.objs[0].id]);}); await pg.waitForTimeout(300);
+await pg.evaluate(()=>{const i=document.querySelector('#cw'); i.value=5; i.dispatchEvent(new Event('input'));}); await pg.waitForTimeout(300);
+await pg.screenshot({path:__dirname+'/out/Z1.png'});
+const t0=Date.now(); for(let i=0;i<5;i++){ await pg.evaluate(i=>__t.sel([__t.objs[i%3].id]), i);} console.log('5 selection changes ms', Date.now()-t0);
+await pg.keyboard.press('F1'); await pg.waitForTimeout(300); await pg.evaluate(()=>{const k=document.querySelector('#mk'); const h=[...k.querySelectorAll('h4')].find(x=>/Modes/.test(x.textContent)); h.scrollIntoView();}); await pg.screenshot({path:__dirname+'/out/Z2.png'});
+await b.close();})();

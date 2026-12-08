@@ -1,0 +1,10 @@
+const L=require('./lib.js');
+(async()=>{const T=await L();const {pg,W,ev,ok,hint,clk,type,objs,fresh,P}=T;
+await fresh();await type('Plane');await type('-1,-1,0');await type('1,1,0');await type('SelNone');
+const cv0=JSON.stringify(await ev(()=>__t.objs[0].cv));
+let [x,y]=await P('top',[.2,.2,0]);await pg.mouse.move(x,y);await pg.mouse.down();await pg.mouse.move(x+150,y+120,{steps:6});await pg.mouse.up();await W();
+ok(JSON.stringify(await ev(()=>__t.objs[0].cv))===cv0,'wire: drag from inside the plane does not move it: '+await hint());
+await clk('top',[.2,.2,0]);ok((await ev(()=>__t.selObjs)).length===1,'wire: click inside selects');
+await type('SelNone');[x,y]=await P('persp',[.2,.2,0]);await pg.mouse.move(x,y);await pg.mouse.down();await pg.mouse.move(x+60,y+40,{steps:6});await pg.mouse.up();await W();
+ok(JSON.stringify(await ev(()=>__t.objs[0].cv))!==cv0,'shaded: drag moves the plane: '+await hint());
+await T.b.close();})();

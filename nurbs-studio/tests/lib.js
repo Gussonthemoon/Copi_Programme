@@ -1,0 +1,25 @@
+require('fs').mkdirSync(__dirname+'/out',{recursive:true});
+const {chromium}=require('playwright');
+module.exports=async function(file){
+const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await (await b.newContext({viewport:{width:1440,height:860}})).newPage();
+const errs=[];pg.on('pageerror',e=>{errs.push(e.message);console.log('PAGEERR '+e.message)});pg.on('console',m=>{if(m.type()==='error'){errs.push(m.text());console.log('CONSOLE '+m.text())}});
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file://'+__dirname+'/'+(file||'dbg.html'));await pg.evaluate(()=>localStorage.clear());await pg.reload();await pg.waitForTimeout(1200);
+const W=(t=80)=>pg.waitForTimeout(t);
+const ev=(f,a)=>pg.evaluate(f,a);
+let fails=0; const ok=(c,m)=>{if(!c)fails++;console.log((c?'PASS ':'FAIL ')+m)};
+const hint=()=>ev(()=>{const h=document.querySelector('#hint');return (h.classList.contains('err')?'[ERR] ':'')+h.textContent});
+const prompt=()=>ev(()=>document.querySelector('#cmdprompt').textContent);
+const P=(pane,q)=>ev(([p,q])=>__t.proj(p,q),[pane,q]);
+const clk=async(pane,q,o={})=>{const [x,y]=await P(pane,q);await pg.mouse.click(x,y,o);await W();};
+const corner=pane=>ev(p=>{const b=__t.panes[p].el.getBoundingClientRect();return [b.right-25,b.bottom-25]},pane);
+const rclk=async(pane='top')=>{const [x,y]=await corner(pane);await pg.mouse.click(x,y,{button:'right'});await W(120);};
+const type=async s=>{await pg.keyboard.type(s);await pg.keyboard.press('Enter');await W(120);};
+const n=()=>ev(()=>__t.objs.length);
+const objs=()=>ev(()=>__t.objs.map(o=>({id:o.id,name:o.name,crv:__t.isCrv(o),trims:(o.trims||[]).length,group:o.group,vis:o.vis!==false,lock:!!o.lock,cvn:__t.isCrv(o)?o.cv.length:o.cv.length+'x'+o.cv[0].length,p:o.p})));
+const mid=(id,t=.5)=>ev(([id,t])=>{const o=__t.objs.find(x=>x.id===id);return __t.isCrv(o)?__t.crvAt(o,t):__t.srfPt(o,t,t)},[id,t]);
+const clkObj=async(pane,id,t=.5,o={})=>{const q=await mid(id,t);await clk(pane,q,o);};
+const fresh=async()=>{await pg.keyboard.press('Escape');await pg.keyboard.press('Escape');await type('New');await ev(()=>__t.sel([]));};
+const busy=()=>ev(()=>__t.cur());
+return {b,pg,W,ev,ok,hint,prompt,P,clk,rclk,type,n,objs,mid,clkObj,fresh,busy,errs,fails:()=>fails};
+};

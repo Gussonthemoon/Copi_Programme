@@ -1,0 +1,11 @@
+const {chromium}=require('playwright');const fs=require('fs');const S=__dirname+'/';
+(async()=>{const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await b.newPage({viewport:{width:1440,height:860}});
+const errs=[];pg.on('pageerror',e=>errs.push('ERR '+e.message));
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file:///home/user/Copi_Programme/nurbs-studio/index.html');await pg.waitForTimeout(1200);
+await pg.click('[data-cmd=new]');await pg.click('[data-tool=plane]');await pg.click('#oapply');
+await pg.click('[data-tool=circle]');await pg.fill('#o_circleR','0.4');await pg.fill('#o_cX','0.2');await pg.click('#oapply');
+await pg.click('.it[data-id]:nth-child(1)');await pg.click('.it[data-id]:nth-child(2)',{modifiers:['Shift']});
+await pg.click('[data-tool=trim]');await pg.selectOption('#o_trimDir','Y');await pg.click('#oapply');
+await pg.click('[data-cmd=stepout]');await pg.click('#oapply');fs.writeFileSync(S+'plane.step',await pg.inputValue('#mx'));
+console.log(errs.join('\n')||'no errors');await b.close();})();

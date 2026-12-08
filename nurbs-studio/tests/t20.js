@@ -1,0 +1,10 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await b.newPage({viewport:{width:1440,height:860}});
+const errs=[];pg.on('pageerror',e=>errs.push('ERR '+e.message));pg.on('console',m=>{if(m.type()==='error'||m.type()==='warning')errs.push('CON '+m.text().slice(0,300))});
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file://'+__dirname+'/dbg.html');await pg.evaluate(()=>localStorage.clear());await pg.reload();await pg.waitForTimeout(1500);
+console.log(await pg.evaluate(()=>({layers:__t.layers.map(l=>l.name+':'+l.color+':'+l.mat.type), objs:__t.objs.map(o=>o.name+'@'+__t.layerOf(o).name+'/'+o.colorBy), modes:Object.values(__t.panes).map(p=>p.id+'='+p.dm)})));
+await pg.screenshot({path:__dirname+'/out/L1.png'});
+await pg.evaluate(()=>__t.setPaneMode(__t.panes.persp,'render')); await pg.waitForTimeout(800); await pg.screenshot({path:__dirname+'/out/L2.png'});
+await pg.evaluate(()=>{__t.setPaneMode(__t.panes.top,'ghost');__t.setPaneMode(__t.panes.front,'xray');__t.setPaneMode(__t.panes.right,'shade');}); await pg.waitForTimeout(800); await pg.screenshot({path:__dirname+'/out/L3.png'});
+console.log(errs.join('\n')||'no errors');await b.close();})();

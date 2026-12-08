@@ -1,0 +1,122 @@
+# Capot (méthode « surfaceur ») : peu de points de contrôle, deux surfaces propres
+New
+4View
+# 1. Panneau central (le bossage) : 5 sections de 4 points de contrôle, de l’arrière vers le bord avant
+Curve
+0.6200,0.0000,0.0850
+0.6200,0.0833,0.0844
+0.6200,0.1667,0.0825
+0.6200,0.2500,0.0793
+Enter
+Curve
+0.2200,0.0000,0.0680
+0.2200,0.0883,0.0673
+0.2200,0.1767,0.0651
+0.2200,0.2650,0.0614
+Enter
+Curve
+-0.2000,0.0000,0.0300
+-0.2000,0.0950,0.0291
+-0.2000,0.1900,0.0264
+-0.2000,0.2850,0.0218
+Enter
+Curve
+-0.4800,0.0000,-0.0120
+-0.4785,0.1000,-0.0131
+-0.4739,0.2000,-0.0164
+-0.4662,0.3000,-0.0219
+Enter
+Curve
+-0.5800,0.0000,-0.0750
+-0.5780,0.1017,-0.0762
+-0.5718,0.2033,-0.0798
+-0.5616,0.3050,-0.0858
+Enter
+ZoomExtents
+# Lissage lâche : les sections servent de points de contrôle, la surface reste tendue
+SelCrv
+Loft
+Set loftMode loose
+OK
+SelLast
+Symmetry
+# La symétrie live garde le milieu sans pli (bord vert au plan y = 0)
+SelCrv
+Hide
+# 2. Panneau latéral : du bossage jusqu’à l’aile, 7 points par section
+Curve
+0.6200,0.2500,0.0793
+0.6200,0.2950,0.0776
+0.6200,0.3400,0.0304
+0.6200,0.4600,0.0237
+0.6200,0.5880,0.0111
+0.6200,0.6840,-0.0298
+0.6200,0.7400,-0.0770
+Enter
+Curve
+0.2200,0.2650,0.0614
+0.2200,0.3100,0.0595
+0.2200,0.3550,0.0142
+0.2200,0.4675,0.0075
+0.2200,0.5875,-0.0053
+0.2200,0.6775,-0.0468
+0.2200,0.7300,-0.0920
+Enter
+Curve
+-0.2000,0.2850,0.0218
+-0.2000,0.3300,0.0197
+-0.2000,0.3750,-0.0101
+-0.2000,0.4740,-0.0166
+-0.2000,0.5796,-0.0304
+-0.2000,0.6588,-0.0722
+-0.2000,0.7050,-0.1140
+Enter
+Curve
+-0.4662,0.3000,-0.0219
+-0.4617,0.3450,-0.0243
+-0.4566,0.3900,-0.0337
+-0.4453,0.4755,-0.0398
+-0.4307,0.5667,-0.0554
+-0.4180,0.6351,-0.0967
+-0.4100,0.6750,-0.1350
+Enter
+Curve
+-0.5616,0.3050,-0.0858
+-0.5557,0.3500,-0.0885
+-0.5491,0.3950,-0.0952
+-0.5357,0.4730,-0.1011
+-0.5187,0.5562,-0.1180
+-0.5042,0.6186,-0.1587
+-0.4950,0.6550,-0.1950
+Enter
+SelCrv
+Loft
+Set loftMode loose
+OK
+SelLast
+Symmetry
+SelCrv
+Hide
+# 3. Raccorder : le panneau latéral suit le bossage en G1 le long de l’arête de style (raccord maintenu)
+SelNone
+Raccorder
+-0.2000,0.3150,0.0178
+-0.2000,0.2550,0.0228
+G1
+# Bord jaune = G1 voulu : la ligne de style accroche la lumière, sans cassure
+# 4. Apprêt gris mat, comme la pièce de la photo (Propriétés)
+SelSrf
+Set pCol #8a9096
+Set pMat matte
+Set pRcol #7a8086
+SelNone
+# 5. Contrôle : Perspective, zébrures
+Perspective
+ZoomExtents
+Zebra
+# Zébrures : bandes continues = surfaces sans ondulation
+Wait 2500
+ZebraOff
+Rendered
+# Rendu
+Wait 300

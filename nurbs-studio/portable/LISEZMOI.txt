@@ -1,0 +1,13 @@
+Atelier NURBS - version locale
+================================
+
+1. Decompressez d'abord le zip (clic droit > Extraire tout...) la ou vous voulez :
+   disque externe, cle USB, Documents... Ne lancez rien depuis l'interieur du zip.
+2. Double-cliquez sur "Lancer Atelier NURBS.cmd".
+   L'atelier s'ouvre dans sa propre fenetre (Edge en mode application), hors ligne.
+3. La sauvegarde automatique et les reglages sont gardes dans le dossier "profil",
+   cree a cote au premier lancement : ils suivent le disque d'un PC a l'autre.
+
+Si le .cmd est bloque sur votre PC : double-cliquez directement sur atelier-nurbs.html.
+Au premier lancement, Edge peut afficher un message de synchronisation du compte : cliquez OK.
+Mise a jour : remplacez seulement atelier-nurbs.html (gardez le dossier "profil").

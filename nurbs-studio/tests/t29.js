@@ -1,0 +1,11 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await (await b.newContext({viewport:{width:1440,height:860}})).newPage();
+pg.on('pageerror',e=>console.log('ERR '+e.message));pg.on('console',m=>console.log('CON',m.text()));
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file://'+__dirname+'/dbg.html');await pg.waitForTimeout(1200);
+const ev=(f,a)=>pg.evaluate(f,a);
+await pg.mouse.move(140,516); await pg.mouse.down(); await pg.waitForTimeout(50);
+console.log(await ev(()=>{const b=__t.band;return b?Object.keys(b).join(',')+' t='+b.t+' p='+b.p.id:'null'}));
+await pg.waitForTimeout(500);
+console.log(await ev(()=>{const b=__t.band;return b?Object.keys(b).join(',')+' t='+b.t+' pts='+b.pts:'null'}), await ev(()=>document.querySelector('#hint').textContent));
+await pg.mouse.up(); await b.close();})();

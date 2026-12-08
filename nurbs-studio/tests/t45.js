@@ -1,0 +1,12 @@
+const L=require('./lib.js');
+(async()=>{const T=await L();const {pg,W,ev,ok,type,fresh}=T;
+await fresh();await type('CarBase');await W(500);const a=await ev(()=>__t.contN());
+await type('SelAll');await pg.keyboard.press('Delete');await W(500);
+ok(a>0&&await ev(()=>__t.contN())===0,'select all + Delete removes edge colours: '+a+' -> '+await ev(()=>__t.contN()));
+await pg.keyboard.press('Control+z');await W(500);ok(await ev(()=>__t.contN())===a,'undo brings them back');
+await type('New');await W(500);ok(await ev(()=>__t.contN())===0,'New clears them');
+await pg.keyboard.press('Control+z');await W(400);await type('SelAll');await pg.keyboard.press('Control+x');await W(500);ok(await ev(()=>__t.contN())===0,'Cut clears them');
+await pg.keyboard.press('Control+v');await W(500);ok(await ev(()=>__t.contN())===a,'Paste restores them');
+await type('SelAll');await type('Hide');await W(500);ok(await ev(()=>__t.contN())===0,'Hide clears them');
+await pg.screenshot({path:__dirname+'/out/D1.png'});
+console.log('FAILS',T.fails());await T.b.close();})();

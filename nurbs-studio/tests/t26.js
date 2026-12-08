@@ -1,0 +1,12 @@
+const {chromium}=require('playwright');
+(async()=>{const b=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader']});const pg=await (await b.newContext({viewport:{width:1440,height:860}})).newPage();
+pg.on('pageerror',e=>console.log('ERR '+e.message));
+await pg.route("**/*",r=>r.request().url().startsWith("file:")?r.continue():r.abort());
+await pg.goto('file://'+__dirname+'/dbg.html');await pg.waitForTimeout(1000);
+const ev=(f,a)=>pg.evaluate(f,a);
+console.log('missing cmds:', await ev(()=>{const s=new Set();document.querySelectorAll('[data-sb]').forEach(b=>{});return 'see below'}));
+await pg.click('[data-sb="3"]',{position:{x:28,y:28}}); await pg.click('#fly [data-ft=InterpCrv]'); await pg.waitForTimeout(100);
+console.log('InterpCrv cur:', await ev(()=>__t.cur()), await ev(()=>document.querySelector('#cmdprompt').textContent));
+await pg.keyboard.press('Escape');
+await pg.click('[data-sb="4"]'); await pg.waitForTimeout(100); console.log('Circle cur:', await ev(()=>__t.cur()), await ev(()=>document.querySelector('#cmdprompt').textContent));
+await b.close();})();

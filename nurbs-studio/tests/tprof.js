@@ -1,0 +1,10 @@
+const L=require('./lib.js');const fs=require('fs');
+(async()=>{const T=await L();const {pg}=T;const txt=fs.readFileSync('big5.step','utf8');
+const cdp=await pg.context().newCDPSession(pg);await cdp.send('Profiler.enable');
+await pg.evaluate(t=>{const r=__t.fromSTEP(t,true);__t.objs.push(...r.objs);},txt);
+await cdp.send('Profiler.start');const ms=await pg.evaluate(()=>{const t0=performance.now();__t.sel([]);return performance.now()-t0;});
+const {profile}=await cdp.send('Profiler.stop');
+const self=new Map();const dt=profile.timeDeltas;const byId=new Map(profile.nodes.map(n=>[n.id,n]));
+profile.samples.forEach((id,i)=>{const n=byId.get(id);const k=n.callFrame.functionName+':'+n.callFrame.lineNumber;self.set(k,(self.get(k)||0)+(dt[i]||0));});
+console.log('total ms',Math.round(ms));[...self].sort((a,b)=>b[1]-a[1]).slice(0,15).forEach(([k,v])=>console.log(Math.round(v/1000),k));
+await T.b.close();})();

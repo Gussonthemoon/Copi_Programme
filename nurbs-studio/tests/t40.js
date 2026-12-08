@@ -1,0 +1,61 @@
+const L=require('./lib.js');
+(async()=>{const T=await L();const {pg,W,ev,ok,hint,prompt,clk,rclk,type,n,objs,clkObj,fresh,busy}=T;
+const step=async(name,f)=>{try{await f()}catch(e){ok(false,name+' threw '+e.message)} await pg.keyboard.press('Escape');await pg.keyboard.press('Escape');await W(50)};
+// ---------- creation by clicks ----------
+await step('Curve',async()=>{await fresh();await type('Curve');for(const q of [[-1,-1,0],[0,-1.5,0],[1,-1,0],[1.5,0,0]])await clk('top',q);await rclk();
+ const o=await objs();ok(o.length===1&&o[0].crv&&o[0].cvn===4,'Curve by 4 clicks + right click: '+JSON.stringify(o)+' '+await hint());});
+await step('InterpCrv',async()=>{await fresh();await type('InterpCrv');for(const q of [[-1,0,0],[0,.5,0],[1,0,0]])await clk('top',q);await rclk();ok(await n()===1,'InterpCrv: '+await n()+' '+await hint());});
+await step('Polyline',async()=>{await fresh();await type('Polyline');for(const q of [[-1,0,0],[0,1,0],[1,0,0]])await clk('top',q);await rclk();const o=await objs();ok(o.length===1&&o[0].p===1,'Polyline '+JSON.stringify(o));});
+await step('Line',async()=>{await fresh();await type('Line');await clk('top',[0,0,0]);await clk('top',[1,1,0]);ok(await n()===1&&!(await busy()),'Line ends after 2 clicks: '+await n());});
+await step('Circle',async()=>{await fresh();await type('Circle');await clk('top',[0,0,0]);await clk('top',[.5,0,0]);ok(await n()===1,'Circle '+await hint());});
+await step('Plane',async()=>{await fresh();await type('Plane');await clk('top',[-.5,-.5,0]);await clk('top',[.5,.5,0]);const o=await objs();ok(o.length===1&&!o[0].crv,'Plane '+await hint());});
+await step('Sphere',async()=>{await fresh();await type('Sphere');await clk('top',[0,0,0]);await clk('top',[.5,0,0]);ok(await n()===1,'Sphere '+await hint());});
+await step('Cylinder',async()=>{await fresh();await type('Cylinder');await clk('top',[0,0,0]);await clk('top',[.4,0,0]);await clk('front',[0,0,1]);ok(await n()===1,'Cylinder (height clicked in Front) '+await hint());});
+await step('Cylinder typed',async()=>{await fresh();await type('Cylinder');await clk('top',[0,0,0]);await type('0.3');await type('1');ok(await n()===1,'Cylinder typed '+await hint());});
+// ---------- surfaces from curves, picking curves one by one with plain clicks ----------
+const mkC=async(pts,deg='Curve')=>{await type(deg);for(const q of pts)await type(q.join(','));if(await busy()){await pg.keyboard.press('Enter');await W(80);}const o=await objs();return o[o.length-1].id;};
+await step('Loft',async()=>{await fresh();const a=await mkC([[-1,-1,0],[0,-1,.3],[1,-1,0]]),b=await mkC([[-1,0,0],[0,0,.5],[1,0,0]]),c=await mkC([[-1,1,0],[0,1,.3],[1,1,0]]);
+ await type('SelNone');await type('Loft');for(const id of [a,b,c])await clkObj('top',id);const s=await ev(()=>__t.selObjs.length);await rclk();await W(150);
+ const card=await ev(()=>document.querySelector('#opts').classList.contains('show'));if(card)await pg.click('#oapply');await W(150);
+ const o=await objs();ok(o.some(x=>!x.crv),'Loft by clicking 3 curves (selected '+s+'): '+o.length+' objs, '+await hint());});
+await step('NetworkSrf',async()=>{await fresh();const ids=[];for(const y of [-1,1])ids.push(await mkC([[-1.2,y,0],[0,y,.3],[1.2,y,0]]));for(const x of [-1,1])ids.push(await mkC([[x,-1.2,0],[x,0,.3],[x,1.2,0]]));
+ await type('SelNone');await type('NetworkSrf');for(const id of ids)await clkObj('top',id,.3);await rclk();await W(300);const o=await objs();ok(o.some(x=>!x.crv),'NetworkSrf: '+await hint());});
+await step('EdgeSrf',async()=>{await fresh();const ids=[];const C=[[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]];for(let i=0;i<4;i++)ids.push(await mkC([C[i],C[(i+1)%4]],'Line'));
+ await type('SelNone');await type('EdgeSrf');for(const id of ids)await clkObj('top',id);await rclk();const o=await objs();ok(o.some(x=>!x.crv),'EdgeSrf 4 lines: '+await hint());});
+await step('Revolve',async()=>{await fresh();const a=await mkC([[.5,0,0],[.7,0,.5],[.4,0,1]]);await type('SelNone');await type('Revolve');await clkObj('front',a);await rclk('front');await clk('front',[0,0,0]);await clk('front',[0,0,1]);await pg.keyboard.press('Enter');await W(150);ok((await objs()).some(x=>!x.crv),'Revolve: '+await hint());});
+await step('ExtrudeCrv',async()=>{await fresh();const a=await mkC([[-1,0,0],[0,.5,0],[1,0,0]]);await type('SelNone');await type('ExtrudeCrv');await clkObj('top',a);await rclk();await type('0.5');ok((await objs()).some(x=>!x.crv),'ExtrudeCrv: '+await hint());});
+await step('Sweep1',async()=>{await fresh();const r=await mkC([[0,-1,0],[0,0,.2],[0,1,0]]);const p=await mkC([[-.3,-1,0],[0,-1,.3],[.3,-1,0]]);await type('SelNone');await type('Sweep1');await clkObj('top',r);await clkObj('front',p);await rclk();ok((await objs()).some(x=>!x.crv),'Sweep1 rail then profile: '+await hint());});
+// ---------- surface ops ----------
+const mkP=async(a,b)=>{await type('Plane');await type(a.join(','));await type(b.join(','));const o=await objs();return o[o.length-1].id;};
+await step('MatchSrf',async()=>{await fresh();const a=await mkP([-2,-1,0],[-.1,1,0]);
+ await ev(()=>__t.sel([]));const b=await mkP([0,-1,.2],[2,1,.2]);await type('SelNone');await pg.keyboard.press('Escape');await type('MatchSrf');await clkObj('top',a);await clkObj('top',b);await rclk();await W(100);
+ const card=await ev(()=>document.querySelector('#opts').classList.contains('show'));if(card)await pg.click('#oapply');await W(100);ok(/Raccord/.test(await hint()),'MatchSrf: '+await hint());});
+await step('BlendSrf',async()=>{await fresh();const a=await mkP([-2,-1,0],[-.5,1,0]);const b=await mkP([.5,-1,.3],[2,1,.3]);await type('SelNone');await type('BlendSrf');await clkObj('top',a);await clkObj('top',b);await rclk();ok(await n()===3,'BlendSrf: '+await hint());});
+await step('Trim',async()=>{await fresh();const s=await mkP([-1,-1,0],[1,1,0]);await type('Circle');await type('0,0,0');await type('0.4');const c=(await objs())[1].id;
+ await type('SelNone');await type('Trim');await clkObj('top',c);await rclk();await W(100);const pr=await prompt();await clk('top',[0.05,0.05,0]);await W(150);await rclk();
+ const o=await objs();ok(o[0].trims===1,'Trim circle hole (prompt after curve pick: '+pr+'): '+JSON.stringify(o.map(x=>x.trims))+' '+await hint());});
+await step('Split+Untrim',async()=>{await fresh();const s=await mkP([-1,-1,0],[1,1,0]);const c=await mkC([[0,-1.5,0],[0,1.5,0]],'Line');await type('SelNone');await type('Split');await clkObj('top',s,.2);await rclk();await W(100);
+ if(/courbes/.test(await prompt())){await clkObj('top',c,.1);await rclk();}await W(150);let o=await objs();ok(o.filter(x=>!x.crv).length===2,'Split: '+await hint());
+ await type('SelNone');await type('Untrim');await clkObj('top',o[0].id,.2);await rclk();o=await objs();ok(o[0].trims===0,'Untrim: '+await hint());});
+await step('Join/Explode',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line'),b=await mkC([[1,0,0],[1,1,0]],'Line');await type('SelNone');await type('Join');await clkObj('top',a);await clkObj('top',b);await rclk();
+ let o=await objs();ok(o.length===1,'Join 2 lines by clicks: '+await hint());await type('SelNone');await type('Explode');await clkObj('top',o[0].id,.25);await rclk();o=await objs();ok(o.length===2,'Explode: '+await hint());});
+await step('Rebuild',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0]]);await type('Rebuild');await W();await pg.fill('#o_rbU','8');await pg.click('#oapply');await W();const o=await objs();ok(o[0].cvn===8,'Rebuild to 8 pts: '+o[0].cvn+' '+await hint());});
+await step('InsertKnot',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0],[3,0,0]]);await type('InsertKnot');await W();await pg.click('#oapply');await W();const o=await objs();ok(o[0].cvn===5,'InsertKnot: '+o[0].cvn);});
+// ---------- transforms (preselected by click) ----------
+const box=id=>ev(id=>{const o=__t.objs.find(x=>x.id===id);return o.cv.flat(2).length?(__t.isCrv(o)?o.cv:o.cv.flat()).map(q=>q.slice(0,3)):null},id);
+await step('Move',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('SelNone');await clkObj('top',a);await type('Move');await clk('top',[0,0,0]);await clk('top',[0,1,0]);const c=await box(a);ok(Math.abs(c[0][1]-1)<.06,'Move by clicks: '+JSON.stringify(c[0])+' '+await hint());});
+await step('Copy',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('Copy');await clk('top',[0,0,0]);await clk('top',[0,1,0]);await clk('top',[0,2,0]);await rclk();ok(await n()===3,'Copy twice: '+await n());});
+await step('Rotate',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('Rotate');await clk('top',[0,0,0]);await type('90');const c=await box(a);ok(Math.abs(c[1][1]-1)<.02,'Rotate 90: '+JSON.stringify(c[1]));});
+await step('Scale',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('Scale');await clk('top',[0,0,0]);await type('2');const c=await box(a);ok(Math.abs(c[1][0]-2)<.02,'Scale 2: '+JSON.stringify(c[1]));});
+await step('Mirror',async()=>{await fresh();const a=await mkC([[.5,.5,0],[1,1,0]],'Line');await type('Mirror');await clk('top',[0,-1,0]);await clk('top',[0,1,0]);ok(await n()===2,'Mirror: '+await hint());});
+await step('Dir/SwapUV',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('Dir');let c=await box(a);ok(c[0][0]===1,'Dir reverses');const s=await mkP([0,0,0],[1,2,0]);await type('SwapUV');ok(/chang/.test(await hint()),'SwapUV '+await hint());});
+// ---------- visibility, groups, edit ----------
+await step('Hide/Show/Lock',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line');await type('Hide');let o=await objs();ok(!o[0].vis,'Hide');await type('Show');o=await objs();ok(o[0].vis,'Show');await type('Lock');o=await objs();ok(o[0].lock,'Lock');await type('Unlock');o=await objs();ok(!o[0].lock,'Unlock');});
+await step('Group',async()=>{await fresh();await mkC([[0,0,0],[1,0,0]],'Line');await mkC([[0,1,0],[1,1,0]],'Line');await type('SelAll');await type('Group');let o=await objs();ok(o[0].group&&o[0].group===o[1].group,'Group');
+ await type('SelNone');await clkObj('top',o[0].id);ok(await ev(()=>__t.selObjs.length)===2,'click selects whole group');await type('Ungroup');o=await objs();ok(!o[0].group,'Ungroup');});
+await step('Undo/Redo/Delete/Clipboard',async()=>{await fresh();await mkC([[0,0,0],[1,0,0]],'Line');await type('Delete');ok(await n()===0,'Delete');await pg.keyboard.press('Control+z');await W();ok(await n()===1,'Ctrl+Z');await pg.keyboard.press('Control+y');await W();ok(await n()===0,'Ctrl+Y');
+ await pg.keyboard.press('Control+z');await W();await type('SelAll');await pg.keyboard.press('Control+c');await pg.keyboard.press('Control+v');await W();ok(await n()===2,'Copy/Paste: '+await n());});
+await step('Points',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0]]);await type('PointsOn');ok((await ev(()=>__t.pts())).length===1,'PointsOn');await type('SelPt');ok((await ev(()=>__t.selCV())).length===3,'SelPt');await type('PointsOff');ok((await ev(()=>__t.pts())).length===0,'PointsOff');});
+await step('Analysis',async()=>{await fresh();await mkP([0,0,0],[1,1,0]);await type('Zebra');ok(await ev(()=>__t.analysis())==='zebra','Zebra');await type('CurvatureAnalysis');await pg.keyboard.press('Enter');await W();ok(await ev(()=>__t.analysis())==='gauss','Curvature '+await hint());await type('ZebraOff');ok(await ev(()=>__t.analysis())==='none','Off');});
+await step('CarBase',async()=>{await fresh();await type('CarBase');ok(await n()>3,'CarBase: '+await n());});
+console.log('FAILS',T.fails(),'ERRS',T.errs.length);await T.b.close();})();

@@ -1,0 +1,12 @@
+const L=require('./lib.js');
+(async()=>{const T=await L();const {pg,W,ev,type,ok}=T;await T.fresh();
+await type('Plane');await type('0,0,0');await type('1,1,0');
+await type('Rebuild');await W(200);
+ok(await pg.$eval('#opts h3',e=>!!e.querySelector('svg.ci')),'icon in options panel');
+ok(await pg.$eval('#cmdprompt',e=>!!e.querySelector('svg.ci')),'icon in command line');
+await pg.screenshot({path:__dirname+'/out/I1.png',clip:{x:0,y:40,width:700,height:330}});
+await pg.keyboard.press('Escape');await W(150);
+ok(await pg.$eval('#cmdprompt',e=>!e.querySelector('svg.ci')),'no icon when idle');
+await type('Curve');await W(100);ok(await pg.$eval('#cmdprompt',e=>!!e.querySelector('svg.ci')),'curve icon');
+await pg.screenshot({path:__dirname+'/out/I2.png',clip:{x:0,y:40,width:700,height:60}});
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();

@@ -1,0 +1,10 @@
+const L=require('./lib.js');
+(async()=>{const T=await L();const {pg,W,ev,ok,hint,prompt,clk,rclk,type,n,objs,clkObj,fresh,busy,mid}=T;
+const mkP=async(a,b)=>{await type('Plane');await type(a.join(','));await type(b.join(','));const o=await objs();return o[o.length-1].id;};
+await fresh();const a=await mkP([-2,-1,0],[-.1,1,0]);const b=await mkP([0,-1,.2],[2,1,.2]);
+console.log('sel',await ev(()=>__t.selObjs));await type('MatchSrf');console.log(await prompt(), await ev(()=>__t.selObjs));
+console.log('mid a',await mid(a), await T.P('top',await mid(a)));
+await clkObj('top',a);console.log('after a',await ev(()=>__t.selObjs),await hint(),await prompt());
+await clkObj('top',b);console.log('after b',await ev(()=>__t.selObjs),await hint());
+await pg.screenshot({path:__dirname+'/out/ms.png'});
+await T.b.close();})();
