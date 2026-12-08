@@ -6,8 +6,8 @@ const run=async(cmd)=>{await T.fresh();
   await type('Plane');await type('-1,-1,0');await type('1,1,0');const S=(await objs()).pop().id;
   await ev(id=>{const o=__t.objs.find(o=>o.id===id);o.cv.forEach(r=>r.forEach(q=>q[2]=0.3*q[0]*q[0]+0.1*q[1]));__t.sel([]);},S);
   await ev(()=>{const r=__t.panes.top.el.getBoundingClientRect();const e=new PointerEvent('pointerdown',{clientX:r.right-20,clientY:r.bottom-20,bubbles:true,button:0});});{const [x,y]=await ev(()=>{const r=__t.panes.top.el.getBoundingClientRect();return [r.right-20,r.bottom-20]});await pg.mouse.click(x,y);await W(50);}console.log('active',await ev(()=>__t.active));await type('Circle');await type('0.8,0,1.5');await type('0.5');await W(100);const C=(await objs()).pop().id;
-  if(cmd==='Trim'){await ev(id=>__t.sel([id]),C);await type('Trim');console.log(await T.prompt());await clk('top',[0.8,0,0.3*0.64]);await W(300);console.log(await T.hint());await pg.keyboard.press('Escape');await W(300);}
-  else{await ev(ids=>__t.sel(ids),[S,C]);await type('Split');await W(300);}
+  if(cmd==='Trim'){await ev(id=>__t.sel([id]),C);await type('Trim');console.log(await T.prompt());await clk('persp',[0.8,0,0.3*0.64]);await W(300);console.log(await T.hint());await pg.keyboard.press('Escape');await W(300);}
+  else{{const [x,y]=await ev(()=>{const r=__t.panes.persp.el.getBoundingClientRect();return [r.right-20,r.bottom-20]});await pg.mouse.click(x,y);await W(50);}await ev(ids=>__t.sel(ids),[S,C]);await type('Split');await W(300);}
   console.log(cmd,await T.hint());
   const ids=(await objs()).filter(o=>!o.crv).map(o=>o.id);let bad=0,near=0;
   for(const id of ids){const P=await meshXY(id);let ins=0,out=0;

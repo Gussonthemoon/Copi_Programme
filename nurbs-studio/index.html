@@ -3022,7 +3022,7 @@ defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes 
   const cut = await selectObjs(isCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
   for (;;) {
     const h = await ask('srfpick', 'Cliquez la partie de surface à supprimer (Entrée pour terminer)', {optional: true}); if (!h || h === 'enter') break;
-    const o = h.o, dir = viewDir(h.pane); let done = 0;
+    const o = h.o, dir = h.pane.n; let done = 0; // Rhino: cutting curves go onto the surface along the construction plane normal, in Perspective too
     for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; done++;
       const t = P.closed ? (inPoly(h.uv, P.A) ? {uv: P.A} : {uv: P.A, keep: 'in'}) : {uv: inPoly(h.uv, P.A) ? P.A : P.B}; o.trims = (o.trims || []).concat([t]); }
     if (!done) { hint('Les courbes ne se projettent pas sur cette surface dans la direction de cette vue.', 'err'); continue; }
@@ -3069,7 +3069,7 @@ defCmd('Split', ['Diviser'], 'Divise des surfaces ou des courbes avec des courbe
     if (await ask('sel', 'Sélectionnez les courbes de coupe') === null) return;
     cut = selObjs.map(byId).filter(o => o && isCrv(o) && !tg.includes(o)); }
   if (!need(cut.length, 'Diviser : aucune courbe de coupe.')) return;
-  const dir = viewDir(active), made = [], msg = [], shrunk = []; let nCrv = 0;
+  const dir = active.n, made = [], msg = [], shrunk = []; let nCrv = 0;
   for (const o of tg) {
     if (isSrf(o)) { const A = [], B = [];
       for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; A.push({uv: P.A}); B.push(P.closed ? {uv: P.A, keep: 'in'} : {uv: P.B}); }
