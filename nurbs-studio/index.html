@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atelier NURBS</title>
-<meta name="claude:search" content="Modeleur 3D NURBS dans le navigateur pour la carrosserie automobile, qui se pilote comme Rhino 8 : ligne de commande avec autocomplétion (Curve, Loft, NetworkSrf, Trim, Join, MatchSrf…), souris et raccourcis clavier de Rhino, vues Top, Perspective, Front et Right avec Z vers le haut, chacune avec son mode d’affichage (filaire, ombré, rendu, semi-transparent, rayons X), et calques avec couleurs et matériaux. Surfaces par loft, réseau, révolution, extrusion, balayage et bords ; découpe et division ; points de contrôle et poids ; raccords G0/G1 ; analyse zébrée et de courbure ; plans de fond ; import et export STEP, export IGES et OBJ.">
+<meta name="claude:search" content="Modeleur 3D NURBS dans le navigateur pour la carrosserie automobile, qui se pilote comme Rhino 8 : ligne de commande avec autocomplétion (Curve, Loft, NetworkSrf, Trim, Join, MatchSrf…), souris et raccourcis clavier de Rhino, vues Top, Perspective, Front et Right avec Z vers le haut, chacune avec son mode d’affichage (filaire, ombré, rendu, semi-transparent, rayons X), et calques avec couleurs et matériaux. Surfaces par loft, réseau, révolution, extrusion, balayage et bords ; découpe et division ; points de contrôle et poids ; raccords vivants sans cassure G0/G1/G2 maintenus, bords colorés selon la continuité, symétrie lisse, peigne de courbure ; analyse zébrée et de courbure ; plans de fond ; import et export STEP, export IGES et OBJ.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -263,7 +263,7 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
   </details>
 </aside>
 
-<footer><span id="hint">Prêt.</span><span id="selinfo"></span><button class="b tg" id="snapBtn" title="F9 — aimanter à la grille de 5 cm">Grille</button><button class="b tg" id="orthoBtn" title="F8 — ou Maj maintenu">Ortho</button><button class="b tg on" id="osnapBtn" title="Accrochage aux extrémités et points">Osnap</button><button class="b tg on" id="gumBtn" title="Gumball : flèches X/Y/Z pour déplacer la sélection (commande Gumball)">Gumball</button><span id="coord"></span></footer>
+<footer><span id="hint">Prêt.</span><span id="selinfo"></span><button class="b tg" id="snapBtn" title="F9 — aimanter à la grille de 5 cm">Grille</button><button class="b tg" id="orthoBtn" title="F8 — ou Maj maintenu">Ortho</button><button class="b tg on" id="osnapBtn" title="Accrochage aux extrémités et points">Osnap</button><button class="b tg on" id="contBtn" title="Couleurs des raccords entre surfaces : vert = sans cassure (G2), jaune = tangent (G1), rouge = cassure, magenta = écart (commande Continuity)">Raccords</button><button class="b tg on" id="gumBtn" title="Gumball : flèches X/Y/Z pour déplacer la sélection (commande Gumball)">Gumball</button><span id="coord"></span></footer>
 </div>
 
 <div id="modal"><div>
@@ -1776,10 +1776,10 @@ for (const el of $$('.pane')) {
   panes[id] = {id, el, cam, ctl, n: d.n, e1: d.e1, e2: d.e2, name: d.name, grid: d.grid, bp: d.bp, dm: d.dm};
 }
 // Viewport display settings are kept in this browser (Rhino defaults: parallel views in wireframe, Perspective shaded)
-const VKEY = 'atelier-nurbs-view-v1', view = {curveW: 2, ghost: 0.3, gumball: true};
+const VKEY = 'atelier-nurbs-view-v1', view = {curveW: 2, ghost: 0.3, gumball: true, cont: true};
 try { const v = JSON.parse(localStorage.getItem(VKEY) || 'null');
-  if (v) { if (+v.curveW) view.curveW = clamp(+v.curveW, 1, 6); if (+v.ghost) view.ghost = clamp(+v.ghost, 0.08, 0.9); if (v.gumball === false) view.gumball = false; for (const id in v.dm || {}) if (panes[id] && DM[v.dm[id]]) panes[id].dm = v.dm[id]; } } catch (e) {}
-const saveView = () => { try { localStorage.setItem(VKEY, JSON.stringify({curveW: view.curveW, ghost: view.ghost, gumball: view.gumball, dm: Object.fromEntries(Object.values(panes).map(p => [p.id, p.dm]))})); } catch (e) {} };
+  if (v) { if (+v.curveW) view.curveW = clamp(+v.curveW, 1, 6); if (+v.ghost) view.ghost = clamp(+v.ghost, 0.08, 0.9); if (v.gumball === false) view.gumball = false; if (v.cont === false) view.cont = false; for (const id in v.dm || {}) if (panes[id] && DM[v.dm[id]]) panes[id].dm = v.dm[id]; } } catch (e) {}
+const saveView = () => { try { localStorage.setItem(VKEY, JSON.stringify({curveW: view.curveW, ghost: view.ghost, gumball: view.gumball, cont: view.cont, dm: Object.fromEntries(Object.values(panes).map(p => [p.id, p.dm]))})); } catch (e) {} };
 function applyDM(p) { const c = p.cam.layers; c.disableAll(); [0, p.bp, ...DM[p.dm].ls].forEach(l => c.enable(l)); if (p.dm !== 'render') c.enable(p.grid);
   p.el.querySelector('span').innerHTML = `${esc(p.name)}<em> · ${DM[p.dm].n}</em> ▾`; req(); }
 let active = panes.persp, needs = true;
@@ -1793,7 +1793,9 @@ function resize() {
 }
 new ResizeObserver(resize).observe(vp);
 function loop() {
-  requestAnimationFrame(loop); if (!needs) return; needs = false; gzUpdate();
+  requestAnimationFrame(loop);
+  if (contDirty && view.cont) { if (performance.now() - contT > 150) buildCont(); else needs = true; }
+  if (!needs) return; needs = false; gzUpdate();
   const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
   for (const p of Object.values(panes)) {
     const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
@@ -1817,9 +1819,10 @@ const zebraMat = new T.ShaderMaterial({
 });
 const ptsMat = new T.PointsMaterial({size: 9, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true});
 const hullMat = new T.LineBasicMaterial({color: 0xc0508a, depthTest: false, transparent: true, opacity: 0.55});
+const combMat = new T.LineBasicMaterial({color: 0xff9d3c, depthTest: false, transparent: true, opacity: 0.9});
 const disp = new Map(), SELC = 0x3cc8b4;
 const pickSrfMat = new T.MeshBasicMaterial({side: T.DoubleSide}), pickLineMat = new T.LineBasicMaterial();
-const SHARED = new Set([zebraMat, ptsMat, hullMat, pickSrfMat, pickLineMat]);
+const SHARED = new Set([zebraMat, ptsMat, hullMat, pickSrfMat, pickLineMat, combMat]);
 // Curves are screen-space ribbons: their width in pixels is adjustable and they stay readable in every display mode.
 const fatRes = {value: new T.Vector2(1, 1)}, fatW = {value: view.curveW};
 const FAT_VS = `uniform float width;uniform vec2 resolution;attribute vec3 iA;attribute vec3 iB;
@@ -1976,6 +1979,8 @@ function isoLines(o) {
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
 function refresh(o) {
+  if (o && isSrf(o) && !linking && objs.includes(o)) propagateLinks(o);
+  contDirty = true;
   const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
   groundDirty = true;
   if (!o || !objs.includes(o) || !shown(o)) { req(); return; }
@@ -2007,6 +2012,8 @@ function refresh(o) {
     for (let i = 0; i <= N; i++) P.push(...crvPt(o, a + (b - a) * i / N));
     put(fatLine(P, sel ? SELC : lk ? '#6b7078' : readable(col)), 0).renderOrder = 4;
     const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); put(new T.Line(geo, pickLineMat), L_PICK);
+    const H = combOn.has(o.id) && combLines(o);
+    if (H) { const cg = new T.BufferGeometry(); cg.setAttribute('position', new T.Float32BufferAttribute(H, 3)); put(new T.LineSegments(cg, combMat), 0).renderOrder = 5; }
   }
   if (o.sym) { const gh = body.clone(); gh.scale.y = -1; gh.traverse(x => { x.userData.oid = o.id; x.userData.ghost = true; }); g.add(gh); }
   if (pointsOn.has(o.id)) {
@@ -2114,31 +2121,6 @@ function coons(cs4) {
     q = sub(q, add(add(mul(P00, (1 - si) * (1 - tj)), mul(P10, si * (1 - tj))), add(mul(P01, (1 - si) * tj), mul(P11, si * tj))));
     cv[i].push([...q, 1]); } }
   return {srf: {pu: A.p, pv: C.p, ku: A.k.slice(), kv: C.k.slice(), cv}, gap};
-}
-function edgesOf(s) { const nu = s.cv.length, nv = s.cv[0].length, E = [];
-  E.push({n: nv, dir: 'v', e: k => [0, k], in: k => [1, k]}, {n: nv, dir: 'v', e: k => [nu - 1, k], in: k => [nu - 2, k]});
-  E.push({n: nu, dir: 'u', e: k => [k, 0], in: k => [k, 1]}, {n: nu, dir: 'u', e: k => [k, nv - 1], in: k => [k, nv - 2]});
-  return E; }
-function matchSurf(A, B, g1) {
-  const at = (s, ij) => s.cv[ij[0]][ij[1]];
-  let best = null;
-  for (const ea of edgesOf(A)) for (const eb of edgesOf(B)) for (const rev of [false, true]) {
-    const bi = k => rev ? eb.n - 1 - k : k;
-    const c = dist(at(A, ea.e(0)), at(B, eb.e(bi(0)))) + dist(at(A, ea.e(ea.n - 1)), at(B, eb.e(bi(eb.n - 1))));
-    if (!best || c < best.c) best = {c, ea, eb, rev, bi}; }
-  const {ea, eb, rev, bi} = best;
-  if (ea.n !== eb.n) return `Les bords n'ont pas le même nombre de points (${ea.n} contre ${eb.n}). Utilisez Reconstruire ou Isoparme.`;
-  const degA = ea.dir === 'u' ? A.pu : A.pv, degB = eb.dir === 'u' ? B.pu : B.pv;
-  if (degA !== degB) return `Degrés différents le long du bord (${degA} contre ${degB}). Utilisez Reconstruire.`;
-  const kA = ea.dir === 'u' ? A.ku : A.kv, kk = rev ? kA.slice().reverse().map(x => 1 - x) : kA.slice();
-  if (eb.dir === 'u') B.ku = kk; else B.kv = kk;
-  for (let k = 0; k < ea.n; k++) {
-    const pe = at(A, ea.e(k)), bE = eb.e(bi(k)), bI = eb.in(bi(k)), oldE = B.cv[bE[0]][bE[1]], oldI = B.cv[bI[0]][bI[1]];
-    const L = dist(oldI, oldE);
-    B.cv[bE[0]][bE[1]] = pe.slice();
-    if (g1) { const d = norm(sub(pe, at(A, ea.in(k)))); B.cv[bI[0]][bI[1]] = [...add(pe, mul(d, L)), oldI[3]]; }
-  }
-  return null;
 }
 function carTemplate() { // built Y up (x length, y height, z width), then turned Z up
   // stations: x, roof height, belt height, half width, rocker height
@@ -2281,6 +2263,143 @@ function blendSrf(A, B) {
     R1.push([...add(pa, mul(norm(sub(pa, IA.cv[k])), L)), pa[3]]); R2.push([...add(pb, mul(norm(sub(pb, IB.cv[k])), L)), pb[3]]); });
   return {srf: {pu: 3, pv: EA.p, ku: [0, 0, 0, 0, 1, 1, 1, 1], kv: EA.k.slice(), cv: [EA.cv.map(q => q.slice()), R1, R2, EB.cv.map(q => q.slice())]}, approx, gap: best.d / 3};
 }
+/* =================== CONTINUITY: live edge links (G0 / G1 / G2) and shared-edge analysis =================== */
+// Edges of a surface: 0 = start of U, 1 = end of U, 2 = start of V, 3 = end of V. A link lives on the surface that follows:
+// {ref, er, ef, rev, g}: its edge ef keeps G0, G1 or G2 (g) with edge er of surface ref; point k along ef faces point
+// (rev ? n - 1 - k : k) along er. The rows of control points next to the edge are recomputed whenever either surface changes.
+const EDGE_N = ['début U', 'fin U', 'début V', 'fin V'], G0TOL = 1e-3, G1TOL = Math.PI / 180;
+function edgeRows(s, e) { // rows of control points parallel to edge e, numbered from the edge inward
+  const nu = s.cv.length, nv = s.cv[0].length, alongU = e >= 2, nr = alongU ? nv : nu, end = e === 1 || e === 3;
+  const U = alongU ? s.kv : s.ku, p = alongU ? s.pv : s.pu, h = m => end ? U[nr] - U[nr - m] : U[p + m] - U[p];
+  const ij = (r, k) => alongU ? [k, e === 2 ? r : nv - 1 - r] : [e === 0 ? r : nu - 1 - r, k];
+  return {nr, na: alongU ? nu : nv, p, h1: h(1), h2: h(2), alongU, aU: alongU ? s.ku : s.kv, ap: alongU ? s.pu : s.pv,
+    get: (r, k) => { const [i, j] = ij(r, k); return s.cv[i][j]; }, set: (r, k, q) => { const [i, j] = ij(r, k); s.cv[i][j] = q; }}; }
+const toH = q => [q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]], fromH = h => [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]];
+const hAdd = (a, b) => a.map((x, i) => x + b[i]), hSub = (a, b) => a.map((x, i) => x - b[i]), hMul = (a, f) => a.map(x => x * f);
+const norm01 = k => { const a = k[0], b = k[k.length - 1] - a || 1; return k.map(x => (x - a) / b); };
+const sameK = (a, b) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
+// Makes F's edge follow R's edge with the link's continuity. The derivatives across the edge are matched in homogeneous
+// coordinates, so the result is exact for rational surfaces too; the follower keeps its own tension (the length of its
+// cross tangents), which the user changes by moving its second row. grow: allowed to add rows (when the link is made).
+function applyLink(F, R, l, grow) {
+  const notes = []; let rf = edgeRows(F, l.ef); const rr = edgeRows(R, l.er), opp = F.links?.find(x => x !== l && x.ef === (l.ef ^ 1));
+  let g = l.g;
+  if (grow) { const need = g + 1 + (opp ? opp.g + 2 : g + 1), deg = Math.min(need - 1, Math.max(rf.p, g === 2 ? 3 : g));
+    if (rf.nr < need || rf.p < g) { const nr = Math.max(rf.nr, need), d = Math.min(nr - 1, Math.max(deg, rf.p));
+      Object.assign(F, rf.alongU ? refitSurf(F, F.cv.length, nr, F.pu, d) : refitSurf(F, nr, F.cv[0].length, d, F.pv)); notes.push(`${nr} rangées de points`); rf = edgeRows(F, l.ef); } }
+  const kR = norm01(l.rev ? rr.aU.slice().reverse().map(x => -x) : rr.aU);
+  if (rf.na !== rr.na || rf.ap !== rr.ap || !sameK(norm01(rf.aU), kR)) { // same points, degree and knots along the edge
+    const nu = F.cv.length, nv = F.cv[0].length;
+    Object.assign(F, rf.alongU ? refitSurf(F, rr.na, nv, rr.ap, F.pv) : refitSurf(F, nu, rr.na, F.pu, rr.ap));
+    if (rf.alongU) F.ku = kR.slice(); else F.kv = kR.slice(); rf = edgeRows(F, l.ef); notes.push('bord reconstruit comme la référence'); }
+  g = Math.min(g, rf.nr - 1, rf.p); if (g < l.g) notes.push(`G${g} seulement (pas assez de rangées)`);
+  const n = rf.na, p = rf.p, q = rr.p, ref = [];
+  for (let k = 0; k < n; k++) { const kk = l.rev ? n - 1 - k : k, H0 = toH(rr.get(0, kk)), H1 = toH(rr.get(1, kk)), H2 = rr.nr > 2 ? toH(rr.get(2, kk)) : null;
+    ref.push({H0, d1: hMul(hSub(H1, H0), q / rr.h1), d2: H2 && q > 1 ? hMul(hSub(hMul(hSub(H2, H1), 1 / rr.h2), hMul(hSub(H1, H0), 1 / rr.h1)), q * (q - 1) / rr.h1) : [0, 0, 0, 0]}); }
+  let sF = 0, sR = 0;
+  for (let k = 0; k < n; k++) { sF += len(hSub(toH(rf.get(1, k)), toH(rf.get(0, k))).slice(0, 3)) * p / rf.h1; sR += len(ref[k].d1.slice(0, 3)); }
+  const lam = sR > 1e-12 && sF > 1e-12 ? clamp(sF / sR, 0.05, 20) : 1;
+  for (let k = 0; k < n; k++) { const {H0, d1, d2} = ref[k]; rf.set(0, k, fromH(H0)); if (g < 1) continue;
+    const H1 = hAdd(H0, hMul(d1, -lam * rf.h1 / p)); rf.set(1, k, fromH(H1)); if (g < 2) continue;
+    rf.set(2, k, fromH(hAdd(H1, hMul(hAdd(hMul(d2, lam * lam * rf.h1 / (p * (p - 1))), hMul(hSub(H1, H0), 1 / rf.h1)), rf.h2)))); }
+  return notes;
+}
+// Live symmetry: on a surface mirrored about y = 0, an edge lying on the plane leaves it at right angles, so the two halves
+// meet without a crease (tangent there, hence also curvature continuous by symmetry).
+function symSmooth(s) { if (!s.sym || s.symFree) return;
+  for (let e = 0; e < 4; e++) { const r = edgeRows(s, e); if (r.nr < 2) continue; let on = true; for (let k = 0; k < r.na && on; k++) on = Math.abs(r.get(0, k)[1]) < 1e-6; if (!on) continue;
+    for (let k = 0; k < r.na; k++) { const a = r.get(0, k), b = r.get(1, k); if (Math.abs(b[1]) > 1e-6) r.set(1, k, [a[0], b[1], a[2], b[3]]); } } }
+function enforceLinks(F) {
+  if (F.links) { F.links = F.links.filter(l => { const R = byId(l.ref); return R && R !== F && isSrf(R); }); if (!F.links.length) delete F.links; }
+  for (const l of F.links || []) applyLink(F, byId(l.ref), l, false);
+  symSmooth(F); }
+// Called by refresh(o): o's own links and symmetry, then every surface that follows o, recursively (a loop stops once each is visited)
+let linking = null;
+function propagateLinks(o) { linking = new Set();
+  const go = s => { if (linking.has(s.id)) return; linking.add(s.id); enforceLinks(s);
+    for (const f of objs) if (f !== s && isSrf(f) && f.links?.some(l => l.ref === s.id) && !linking.has(f.id)) { go(f); refresh(f); } };
+  try { go(o); } finally { linking = null; } }
+// After Dir (U reversed) or SwapUV the edge numbers of a surface change: links follow
+function remapEdges(o, map, flip) { for (const f of objs) for (const l of f.links || []) {
+  if (f === o) { if (flip(l.ef)) l.rev = !l.rev; l.ef = map[l.ef]; } if (l.ref === o.id) { if (flip(l.er)) l.rev = !l.rev; l.er = map[l.er]; } } }
+function edgeEnds(s, e) { const r = edgeRows(s, e); return [r.get(0, 0), r.get(0, r.na - 1)]; }
+const isRev = (F, ef, R, er) => { const [a, b] = edgeEnds(F, ef), [c, d] = edgeEnds(R, er); return dist(a, d) + dist(b, c) < dist(a, c) + dist(b, d); };
+function closestEdges(F, R) { let best = null;
+  for (let ef = 0; ef < 4; ef++) for (let er = 0; er < 4; er++) { const [a, b] = edgeEnds(F, ef), [c, d] = edgeEnds(R, er), m = edgePt(F, ef, .5), rev = isRev(F, ef, R, er);
+    const cost = (rev ? dist(a, d) + dist(b, c) : dist(a, c) + dist(b, d)) + nearestOnEdge(R, er, m).d; if (!best || cost < best.cost) best = {ef, er, rev, cost}; }
+  return best; }
+// Shared-edge analysis
+function uvOnEdge(s, e, t) { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
+  return e < 2 ? [e ? u1 : u0, v0 + (v1 - v0) * t] : [u0 + (u1 - u0) * t, e === 2 ? v0 : v1]; }
+const edgePt = (s, e, t) => srfPt(s, ...uvOnEdge(s, e, t));
+function nearestOnEdge(s, e, q) { let bt = 0, bd = Infinity;
+  for (let i = 0; i <= 24; i++) { const d = dist(edgePt(s, e, i / 24), q); if (d < bd) { bd = d; bt = i / 24; } }
+  let a = Math.max(0, bt - 1 / 24), b = Math.min(1, bt + 1 / 24);
+  for (let it = 0; it < 20; it++) { const m1 = a + (b - a) / 3, m2 = b - (b - a) / 3; if (dist(edgePt(s, e, m1), q) < dist(edgePt(s, e, m2), q)) b = m2; else a = m1; }
+  const t = (a + b) / 2; return {t, d: dist(edgePt(s, e, t), q)}; }
+function crossK(s, e, t, nRef) { // normal, inward direction across the edge and normal curvature in that direction
+  const [u, v] = uvOnEdge(s, e, t), r = srfD(s, u, v, 2); let n = cross(r.Su, r.Sv); if (len(n) < 1e-12) return null;
+  n = norm(n); if (nRef && dot(n, nRef) < 0) n = mul(n, -1);
+  let X = norm(cross(n, e < 2 ? r.Sv : r.Su)); const inw = e === 0 ? r.Su : e === 1 ? mul(r.Su, -1) : e === 2 ? r.Sv : mul(r.Sv, -1); if (dot(X, inw) < 0) X = mul(X, -1);
+  const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), det = E * G - F * F || 1e-18, xu = dot(X, r.Su), xv = dot(X, r.Sv), a = (G * xu - F * xv) / det, b = (E * xv - F * xu) / det;
+  return {n, X, k: (dot(r.Suu, n) * a * a + 2 * dot(r.Suv, n) * a * b + dot(r.Svv, n) * b * b) / (E * a * a + 2 * F * a * b + G * b * b || 1e-18)}; }
+const keptOnEdge = (s, e, t) => { const L = loopsOf(s); return !L.length || trimD(L, ...uvOnEdge(s, e, t)) >= 0; };
+// -1 gap, 0 position only (crease), 1 tangent, 2 curvature continuous
+function contLevel(A, ea, B, eb) { let lvl = 2, gap = 0, n = 0;
+  for (let i = 0; i < 9; i++) { const t = 0.05 + 0.9 * i / 8; if (!keptOnEdge(A, ea, t)) continue; const q = edgePt(A, ea, t), m = nearestOnEdge(B, eb, q); gap = Math.max(gap, m.d);
+    const a = crossK(A, ea, t), b = a && crossK(B, eb, m.t, a.n); if (!b) continue; n++;
+    if (dot(a.X, b.X) > 0 || Math.acos(clamp(dot(a.n, b.n), -1, 1)) > G1TOL) { lvl = 0; continue; }
+    if (Math.abs(a.k - b.k) > 0.05 * Math.max(Math.abs(a.k), Math.abs(b.k)) + 0.02) lvl = Math.min(lvl, 1); }
+  return gap > G0TOL ? -1 : lvl; }
+function sharedEdges() {
+  const S = objs.filter(o => isSrf(o) && shown(o)), out = [];
+  const info = S.map(s => [0, 1, 2, 3].map(e => { const P = [0, .25, .5, .75, 1].filter(t => keptOnEdge(s, e, t)).map(t => edgePt(s, e, t)), b = new T.Box3(); let L = 0;
+    P.forEach((q, i) => { b.expandByPoint(new T.Vector3(...q)); if (i) L += dist(q, P[i - 1]); }); return {P, b, L}; }));
+  for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) for (let ea = 0; ea < 4; ea++) for (let eb = 0; eb < 4; eb++) {
+    const A = info[a][ea], B = info[b][eb]; if (A.P.length < 2 || B.P.length < 2 || A.L < 1e-6 || B.L < 1e-6) continue;
+    const tol = Math.max(5 * G0TOL, 0.01 * Math.min(A.L, B.L)); if (!A.b.clone().expandByScalar(tol).intersectsBox(B.b)) continue;
+    const [s1, e1, s2, e2, I] = A.L <= B.L ? [S[a], ea, S[b], eb, A] : [S[b], eb, S[a], ea, B]; // the shorter edge lies on the longer one
+    if (I.P.every(q => nearestOnEdge(s2, e2, q).d < tol)) out.push({A: s1, ea: e1, B: s2, eb: e2, lvl: contLevel(s1, e1, s2, e2)}); }
+  S.forEach((s, i) => { for (const [e1, e2] of [[0, 1], [2, 3]]) { const A = info[i][e1], B = info[i][e2]; // seam of a closed surface (revolution, cylinder)
+    if (A.P.length > 1 && A.L > 1e-6 && A.P.every(q => nearestOnEdge(s, e2, q).d < G0TOL)) out.push({A: s, ea: e1, B: s, eb: e2, lvl: contLevel(s, e1, s, e2)}); } });
+  S.forEach((s, i) => { if (!s.sym) return; for (let e = 0; e < 4; e++) { const I = info[i][e]; if (I.P.length < 2 || I.L < 1e-6 || !I.P.every(q => Math.abs(q[1]) < G0TOL)) continue;
+    let ny = 0; for (let k = 0; k < 9; k++) { const t = 0.05 + 0.9 * k / 8, c = keptOnEdge(s, e, t) && crossK(s, e, t); if (c) ny = Math.max(ny, Math.abs(c.n[1])); }
+    out.push({A: s, ea: e, sym: true, lvl: ny < Math.sin(G1TOL) ? 2 : 0}); } });
+  return out; }
+const CONT_COL = {'-1': '#ff4fd8', 0: '#ff4d4d', 1: '#ffc83d', 2: '#3ddc84'}, CONT_N = {'-1': 'écart', 0: 'cassure (G0)', 1: 'tangent (G1)', 2: 'courbure continue (G2)'};
+const contG = new T.Group(), contW = {value: 4}; let contDirty = true, contT = 0, contInfo = [];
+function edgeLine(s, e, color, mirror) { const P = [];
+  for (let i = 0; i <= 48; i++) { const q = edgePt(s, e, i / 48); P.push(q[0], mirror ? -q[1] : q[1], q[2]); }
+  const m = fatLine(P, color); m.material.uniforms.width = contW; m.material.depthTest = false; m.renderOrder = 7; return m; }
+function buildCont() { contDirty = false; contT = performance.now();
+  for (const c of contG.children.slice()) { contG.remove(c); c.geometry.dispose(); c.material.dispose(); }
+  contInfo = view.cont ? sharedEdges() : [];
+  for (const r of contInfo) { contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl])); if (r.A.sym && !r.sym) contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl], true)); }
+  req(); }
+function toggleCont() { view.cont = !view.cont; saveView(); status(); buildCont();
+  hint(view.cont ? 'Couleurs des raccords : vert = sans cassure (G2), jaune = tangent (G1), rouge = cassure, magenta = écart.' : 'Couleurs des raccords masquées.'); }
+// Edge picking for Raccorder: the edge of the surface under the cursor nearest to it, highlighted while the cursor moves
+const edgeHL = new T.Group(); let edgeHLKey = ''; helpers.add(contG, edgeHL);
+function edgeAt(p, e) { const h = objHit(p, e, o => isSrf(o)) || objHit(p, e, o => isSrf(o), 1 << L_PICKSRF); if (!h || !isSrf(h.o)) return null;
+  const m = ndc(p, e); let best = null;
+  for (let k = 0; k < 4; k++) { let d = Infinity, prev = null;
+    for (let i = 0; i <= 16; i++) { const s = proj(p, edgePt(h.o, k, i / 16), m);
+      if (prev) { const dx = s[0] - prev[0], dy = s[1] - prev[1], L2 = dx * dx + dy * dy || 1e-9, t = clamp(((m.px - prev[0]) * dx + (m.py - prev[1]) * dy) / L2, 0, 1);
+        d = Math.min(d, Math.hypot(prev[0] + dx * t - m.px, prev[1] + dy * t - m.py)); } prev = s; }
+    if (!best || d < best.d) best = {o: h.o, e: k, d}; }
+  return best; }
+function markEdges(list) { const k = list.map(r => r && r.o.id + ':' + r.e + ':' + r.c).join(); if (k === edgeHLKey) return; edgeHLKey = k;
+  for (const c of edgeHL.children.slice()) { edgeHL.remove(c); c.geometry.dispose(); c.material.dispose(); }
+  for (const r of list) if (r) edgeHL.add(edgeLine(r.o, r.e, r.c)); req(); }
+// Curvature comb (Rhino CurvatureGraph): hairs along the curvature normal, outside the bend, with their envelope
+const combOn = new Set();
+function combLines(o) { if (o.p < 2) return null; const [a, b] = dom(o.k, o.p, o.cv.length), N = Math.max(120, o.cv.length * 24), S = [], hh = (b - a) * 1e-4; let Lc = 0, kmax = 0;
+  for (let i = 0; i <= N; i++) { const u = a + (b - a) * i / N, [C, d1] = crvD(o, u, 1), u1 = Math.min(b, u + hh), u0 = Math.max(a, u - hh), d2 = mul(sub(crvD(o, u1, 1)[1], crvD(o, u0, 1)[1]), 1 / (u1 - u0));
+    const l2 = dot(d1, d1), K = l2 > 1e-18 ? mul(cross(cross(d1, d2), d1), 1 / (l2 * l2)) : [0, 0, 0]; S.push({C, K}); kmax = Math.max(kmax, len(K)); if (i) Lc += dist(C, S[i - 1].C); }
+  if (kmax < 1e-9) return null; const f = 0.15 * Lc / kmax, H = [], E = [];
+  S.forEach(({C, K}, i) => { const t = sub(C, mul(K, f)); if (i % 2 === 0) H.push(...C, ...t); E.push(t); });
+  for (let i = 1; i < E.length; i++) H.push(...E[i - 1], ...E[i]);
+  return H; }
 const inPoly = (P, L) => { let inside = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const [xi, yi] = L[i], [xj, yj] = L[j];
   if ((yi > P[1]) !== (yj > P[1]) && P[0] < (xj - xi) * (P[1] - yi) / (yj - yi) + xi) inside = !inside; } return inside; };
 // Trim regions in (u, v) cut by curve c projected along dir. A closed curve gives one loop (A);
@@ -2305,7 +2424,7 @@ function trimPolys(o, c, dir) {
 
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
-  insDir: 'u', insAt: '', g1: 'G1', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  insDir: 'u', insAt: '', g1: 'G1', linkG: 'G2', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
@@ -2325,7 +2444,7 @@ const addMany = (L, msg) => { objs.push(...L); selObjs = L.map(o => o.id); selCV
 const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
 const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
 function cloneObjs(L) { const g = new Map();
-  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
+  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
   return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && shown(o) && !locked(o)).map(o => o.id)])]; };
 const viewDir = p => { if (!p.cam.isPerspectiveCamera) return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
@@ -2501,10 +2620,30 @@ defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendicul
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
   const cs = await selectObjs(isCrv, 'le rail puis le profil', 2); if (!cs) return;
   add1(mkSurf(sweep(cs[1], cs[0]), 'Balayage'), cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); });
-defCmd('MatchSrf', ['Raccord', 'Match'], 'Raccorde le bord d’une surface à une autre (G0/G1)', async () => {
+defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0, G1 ou G2) entre deux bords : il est maintenu quand l’une des surfaces change', async () => {
+  try {
+    const a = await ask('edgepick', 'Cliquez près du bord à raccorder (cette surface s’adaptera)'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]);
+    const b = await ask('edgepick', 'Cliquez près du bord de référence (sur une autre surface, qui ne bouge pas)', {not: a.o, keep: a}); if (!b) return; b.c = '#ffd27a'; markEdges([a, b]);
+    const gs = await getOpt('Continuité', ['G0', 'G1', 'G2'], prefs.linkG); if (!gs) return; prefs.linkG = gs;
+    const F = a.o, l = {ref: b.o.id, er: b.e, ef: a.e, rev: isRev(F, a.e, b.o, b.e), g: +gs[1]};
+    F.links = (F.links || []).filter(x => x.ef !== a.e).concat([l]);
+    const notes = applyLink(F, b.o, l, true); refresh(F);
+    record(`Raccord ${gs} vivant : « ${F.name} » (${EDGE_N[a.e]}) suit « ${b.o.name} » (${EDGE_N[b.e]})${notes.length ? ' · ' + notes.join(', ') : ''}. Déplacez les points : il reste ${gs}.`);
+  } finally { markEdges([]); } });
+defCmd('Unlink', ['Délier', 'Delier'], 'Retire les raccords vivants des surfaces sélectionnées (leur forme reste)', async () => {
+  const L = await selectObjs(isSrf, 'les surfaces à délier'); if (!L) return; let n = 0;
+  for (const f of objs) if (f.links) { const k = f.links.length; f.links = f.links.filter(l => !L.includes(f) && !L.some(o => o.id === l.ref)); n += k - f.links.length; if (!f.links.length) delete f.links; }
+  if (!n) return hint('Unlink : ces surfaces n’ont pas de raccord vivant.', 'err'); refreshAll(); record(`${n} raccord(s) retiré(s) ; la forme est conservée.`); });
+defCmd('MatchSrf', ['Match'], 'Raccord ponctuel (G0/G1/G2) du bord le plus proche, sans le maintenir ensuite', async () => {
   const ss = await selectObjs(isSrf, 'la surface à modifier puis la surface de référence', 2); if (!ss) return;
-  card('MatchSrf', `« ${esc(ss[0].name)} » est modifiée pour rejoindre « ${esc(ss[1].name)} » sur le bord le plus proche.`, [['g1', 'Continuité', 'sel', [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)']]]], () => {
-    const err = matchSurf(ss[1], ss[0], prefs.g1 === 'G1'); if (err) return hint(err, 'err'); closeCard(); refresh(ss[0]); record(`Raccord ${prefs.g1} appliqué.`); }); });
+  card('MatchSrf', `« ${esc(ss[0].name)} » est modifiée pour rejoindre « ${esc(ss[1].name)} » sur le bord le plus proche, une seule fois (Raccorder garde le raccord).`, [['g1', 'Continuité', 'sel', [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)']]]], () => {
+    const [F, R] = ss, c = closestEdges(F, R), notes = applyLink(F, R, {ref: R.id, er: c.er, ef: c.ef, rev: c.rev, g: +prefs.g1[1]}, true);
+    closeCard(); refresh(F); record(`Raccord ${prefs.g1} appliqué${notes.length ? ' · ' + notes.join(', ') : ''}.`); }); });
+defCmd('Continuity', ['Continuité', 'Raccords', 'ShowEdges'], 'Couleurs des bords partagés : vert G2, jaune G1, rouge cassure, magenta écart', () => toggleCont(), {norepeat: true});
+defCmd('CurvatureGraph', ['Peigne', 'PeigneCourbure'], 'Peigne de courbure sur les courbes (lignes tendues, sans bosse)', async () => {
+  const L = await selectObjs(isCrv, 'les courbes'); if (!L) return; L.forEach(o => { combOn.add(o.id); refresh(o); });
+  hint(L.some(o => o.p < 2) ? 'Peigne : une polyligne n’a pas de courbure.' : 'Peigne de courbure : des dents qui varient doucement, sans creux ni retournement, font une ligne tendue.'); });
+defCmd('CurvatureGraphOff', ['PeigneOff'], 'Masque les peignes de courbure', () => { const L = [...combOn]; combOn.clear(); L.forEach(id => { const o = byId(id); if (o) refresh(o); }); hint('Peignes masqués.'); }, {norepeat: true});
 defCmd('BlendSrf', ['Congé', 'Blend'], 'Surface de raccord G1 entre les bords les plus proches de 2 surfaces', async () => {
   const ss = await selectObjs(isSrf, '2 surfaces à raccorder', 2); if (!ss) return;
   const r = blendSrf(ss[0], ss[1]); add1(mkSurf(r.srf, 'Raccord G1'), r.approx ? 'Surface de raccord G1 créée (bords reconstruits pour être compatibles : tangence approchée).' : 'Surface de raccord G1 créée.'); });
@@ -2619,11 +2758,11 @@ defCmd('Scale', ['Échelle', 'Echelle', 'SC'], 'Mise à l’échelle uniforme 3D
   if (!need(Math.abs(f) > 1e-9, 'Facteur nul.')) return; applyX(t, q => add(c, mul(sub(q, c), f))); record(`Mise à l’échelle ×${fmtNum(f)}.`); });
 defCmd('Dir', ['Direction', 'Flip', 'Inverser'], 'Inverse la direction (U pour les surfaces)', async () => {
   const L = await selectObjs(() => true, 'les objets à inverser'); if (!L) return;
-  for (const o of L) { if (isCrv(o)) Object.assign(o, reverseCurve(o)); else { o.cv = o.cv.slice().reverse(); o.ku = o.ku.slice().reverse().map(x => 1 - x); if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [1 - u, v])); } refresh(o); }
+  for (const o of L) { if (isCrv(o)) Object.assign(o, reverseCurve(o)); else { remapEdges(o, [1, 0, 2, 3], e => e >= 2); o.cv = o.cv.slice().reverse(); o.ku = o.ku.slice().reverse().map(x => 1 - x); if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [1 - u, v])); } refresh(o); }
   selCV.clear(); record('Direction inversée.'); });
 defCmd('SwapUV', ['ÉchangerUV'], 'Échange les directions U et V d’une surface', async () => {
   const ss = await selectObjs(isSrf, 'les surfaces'); if (!ss) return;
-  for (const o of ss) { o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [v, u])); refresh(o); }
+  for (const o of ss) { remapEdges(o, [2, 3, 0, 1], () => false); o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [v, u])); refresh(o); }
   selCV.clear(); record('U et V échangés.'); });
 // Surface analysis (zebra, curvature) colours the Shaded and X-ray surfaces
 const setAnalysis = m => { analysis = m; $$('#modeseg .b').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
@@ -2908,6 +3047,7 @@ for (const p of Object.values(panes)) {
     if (draw) { const s = hoverPick(p, e); if (s) { pickPane = p; addDrawPt(s.q); } return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
       return answer(pending.kind === 'point' ? s.q : (pending.measure || (q => dist(pending.from, q)))(s.q)); }
+    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
@@ -2935,6 +3075,7 @@ for (const p of Object.values(panes)) {
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
     if (draw) { const s = hoverPick(p, e); if (s) { draw.hover = s.q; showSnap(s); updDraw(); } return; }
+    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r) r.c = r.o === pending.not ? '#ff4d4d' : '#ffffff'; markEdges([pending.keep, r && r.o !== pending.not ? r : null].filter(Boolean)); return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (!drag && !band && !press && e.buttons === 0) { const g = gzHit(p, e); gzSetHot(g); el.style.cursor = g ? 'pointer' : ''; }
@@ -3116,7 +3257,7 @@ function setView(v) { const ps = $('#panes'); ps.classList.toggle('single', v !=
   $$('#viewseg .b').forEach(b => b.classList.toggle('on', b.dataset.view === v)); resize(); }
 const toggleMax = v => setView(maxed() === v ? 'quad' : v);
 function nextViewport() { const order = ['top', 'persp', 'front', 'right'], v = order[(order.indexOf(active.id) + 1) % 4]; if (maxed()) setView(v); else setActive(panes[v]); hint(`Vue active : ${panes[v].name}.`); }
-function status() { $('#snapBtn').classList.toggle('on', snap); $('#orthoBtn').classList.toggle('on', orthoOn); $('#osnapBtn').classList.toggle('on', osnapOn); $('#gumBtn').classList.toggle('on', view.gumball); }
+function status() { $('#snapBtn').classList.toggle('on', snap); $('#orthoBtn').classList.toggle('on', orthoOn); $('#osnapBtn').classList.toggle('on', osnapOn); $('#gumBtn').classList.toggle('on', view.gumball); $('#contBtn').classList.toggle('on', view.cont); }
 function toggleSnap() { snap = !snap; status(); hint(snap ? 'Aimantation grille 0,05 m activée.' : 'Aimantation grille désactivée.'); }
 function toggleOrtho() { orthoOn = !orthoOn; status(); hint(orthoOn ? 'Ortho activé (Maj maintenu le suspend).' : 'Ortho désactivé (Maj maintenu l’active).'); }
 function toggleOsnap() { osnapOn = !osnapOn; status(); hint(osnapOn ? 'Accrochage aux extrémités et points activé.' : 'Accrochage désactivé.'); }
@@ -3149,7 +3290,8 @@ function props() {
   <div class="row"><label for="pMat">Matériau (Rendu)</label><select id="pMat">${mt === '*' ? '<option value="*">(variés)</option>' : ''}<option value=""${mt === '' ? ' selected' : ''}>Par calque (${lmat})</option>${Object.entries(RMATS).map(([k, n]) => `<option value="${k}"${k === mt ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
   <div class="row"><label for="pRcol">Couleur de rendu</label><button type="button" class="b sm" id="pRreset" title="La couleur de rendu suit la couleur d’affichage">= affichage</button><input type="color" id="pRcol" value="${esc(rmatOf(o).color || dcol(o))}"></div>`;
   if (one) { const rat = (isCrv(o) ? o.cv : o.cv.flat()).some(q => Math.abs(q[3] - 1) > 1e-9), kn = k => k.map(x => +x.toFixed(4)).join('  ');
-    html += `<div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>
+    const lk = isSrf(o) ? (o.links || []).map((l, i) => `<div class="row"><span class="knots" style="flex:1">Bord ${EDGE_N[l.ef]} → « ${esc(byId(l.ref)?.name || '?')} » · G${l.g}</span><button type="button" class="b sm" data-unlink="${i}" title="Retirer ce raccord vivant (la forme reste)">Délier</button></div>`).join('') : '';
+    html += `${lk ? '<div class="knots">Raccords vivants (maintenus) :</div>' + lk : ''}<div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>${isSrf(o) && o.sym ? `<div class="row"><label for="pSymS">Sans cassure au plan de symétrie</label><input type="checkbox" id="pSymS" ${o.symFree ? '' : 'checked'}></div>` : ''}
   ${isCrv(o) ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
   : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Untrim</button></div>` : ''}`}`; }
   el.innerHTML = html;
@@ -3165,7 +3307,9 @@ function props() {
   if (!one) return;
   $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
   if ($('#pUntrim')) $('#pUntrim').onclick = () => { o.trims = []; refresh(o); record('Découpes retirées.'); };
-  $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan.' : 'Symétrie désactivée.'); };
+  $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan' + (isSrf(o) && !o.symFree ? ', et la surface le traverse sans cassure.' : '.') : 'Symétrie désactivée.'); };
+  if ($('#pSymS')) $('#pSymS').onchange = e => { if (e.target.checked) delete o.symFree; else o.symFree = true; refresh(o); record(o.symFree ? 'Pli autorisé au plan de symétrie.' : 'Sans cassure au plan de symétrie : la rangée voisine du plan lui reste perpendiculaire.'); };
+  $$('#props [data-unlink]').forEach(b => b.onclick = () => { o.links.splice(+b.dataset.unlink, 1); if (!o.links.length) delete o.links; refresh(o); record('Raccord retiré ; la forme est conservée.'); });
 }
 /* Layers panel, as in Rhino: check mark = current layer, bulb = on/off, padlock = locked, swatch = layer colour */
 let lySel = null;
@@ -3577,6 +3721,11 @@ function showHelp() {
   + sec('Modes d’affichage (par vue)', [['Filaire · Wireframe', 'Isoparmes et bords seulement, dans la couleur de l’objet'], ['Ombré · Shaded', 'Surfaces ombrées pour modéliser ; les analyses (zébrures, courbure) s’y affichent'],
     ['Rendu · Rendered', 'Matériaux physiques, studio HDR, reflets, ombres portées au sol'], ['Semi-transparent · Ghosted', 'Surfaces transparentes (opacité réglable), arêtes visibles au travers'], ['Rayons X · XRay', 'Surfaces ombrées, toutes les arêtes visibles au travers'],
     ['Courbes', 'Visibles dans tous les modes ; épaisseur réglable dans Affichage'], ['SetDisplayMode', 'Choisit le mode de la vue active ou de toutes les vues']])
+  + sec('Raccords sans cassure', [['Raccorder', 'Cliquez près du bord qui doit s’adapter, puis près du bord de référence, choisissez G0, G1 ou G2 : le raccord est gardé quand vous déplacez des points de l’une ou l’autre surface'],
+    ['Tension', 'Déplacez la 2e rangée de points de la surface qui suit : la tangence reste, seule la « tension » du raccord change'],
+    ['Bouton Raccords (bas d’écran)', 'Bords partagés colorés : vert = sans cassure (G2), jaune = tangent (G1), rouge = cassure (G0), magenta = écart'],
+    ['Symétrie live', 'Une surface posée sur le plan y = 0 le traverse sans cassure (réglable dans Propriétés)'],
+    ['Délier · Unlink', 'Retire un raccord vivant sans changer la forme (aussi dans Propriétés)'], ['Peigne · CurvatureGraph', 'Peigne de courbure des courbes : des dents qui varient doucement font une ligne tendue']])
   + sec('Calques et couleurs', [['Panneau Calques', '✓ calque courant (les nouveaux objets y vont) · ampoule : afficher/masquer · cadenas : verrouiller · pastille : couleur · double-clic : rendre courant'],
     ['+ Calque · + Sous-calque', 'Crée un calque, ou un sous-calque du calque sélectionné ; nom, parent et matériau se règlent sous la liste'],
     ['Supprimer', 'Supprime le calque et ses sous-calques ; leurs objets passent sur le calque courant (Ctrl+Z pour revenir)'],
@@ -3654,6 +3803,11 @@ const IC = (() => {
     revolve: `<path d="M12 3v18" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M12 4c5 2 5 6 2 8s-2 6 1 8" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M5 14a7 2.4 0 1 0 2-3.6" fill="none" stroke="#7fd6ff" stroke-width="1.5"/><path d="M7 8.2l.2 2.4-2.4.3" fill="none" stroke="#7fd6ff" stroke-width="1.5" stroke-linecap="round"/>`,
     extrudecrv: `<path d="M4 18c3-3 6-3 9-1s5 1 7-1V6c-2 2-4 3-7 1S7 5 4 8z" ${SRF}/><path d="M4 18c3-3 6-3 9-1s5 1 7-1" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M12 14V4m-2.5 2.5L12 4l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
     matchsrf: `<path d="M2 17l4-11h6l-2 11z" ${SRF}/><path d="M13 17l2-11h7l-3 11z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M15.5 11.5h-4.5m1.8-1.8L11 11.5l1.8 1.8" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>`,
+    raccorder: `<path d="M2 18l3-12h6l-2 12z" ${SRF}/><path d="M13 18l2-12h7l-3 12z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M11.2 18l2-12" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round"/>`,
+    unlink: `<path d="M9.5 14.5l-2 2a3 3 0 0 1-4.2-4.2l2-2M14.5 9.5l2-2a3 3 0 0 1 4.2 4.2l-2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 6V3M6 9H3M15 18v3M18 15h3" stroke="#e5484d" stroke-width="1.6" stroke-linecap="round"/>`,
+    continuity: `<path d="M3 19c3-9 6-13 9-14" fill="none" stroke="#3ddc84" stroke-width="2.4" stroke-linecap="round"/><path d="M12 5c3 1 5 4 9 14" fill="none" stroke="#ffc83d" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="5" r="2" fill="#fff"/>`,
+    curvaturegraph: `<path d="M3 18C7 8 15 6 21 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M5 14.5l-2-1.5M8 10.6l-2.2-2.4M11.5 8.6l-1.6-3.4M15 7.8l-.6-3.6M18.5 8.3l.4-2.6" stroke="#ff9d3c" stroke-width="1.3" stroke-linecap="round"/><path d="M3 13C4 9 7 5 10 5s6-1.5 9-2.7" fill="none" stroke="#ff9d3c" stroke-width="1" stroke-dasharray="1.5 1.5"/>`,
+    curvaturegraphoff: `<path d="M3 18C7 8 15 6 21 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M8 10.6l-2.2-2.4M15 7.8l-.6-3.6" stroke="#ff9d3c" stroke-width="1.3" stroke-linecap="round"/>${no}`,
     blendsrf: `<path d="M2 18l3-12h4l-2 12z" ${SRF}/><path d="M17 18l2-12h3l-2 12z" ${SRF}/><path d="M9 6c4 0 6 0 10 0l-2 12H7z" fill="#e8913a" stroke="#ffd27a" stroke-width="1.1"/>`,
     trim: '<path d="M2 18.5h9" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13 18.5h9" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1.6 2" opacity=".7"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
     split: '<path d="M2 18.5h9.2" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13.8 18.5H22" stroke="#3fbf6f" stroke-width="2" stroke-linecap="round"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
@@ -3708,7 +3862,7 @@ const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionne
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
-  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', MatchSrf: 'Raccord de surface G0/G1', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Déverrouiller', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
@@ -3724,7 +3878,7 @@ const SIDEBAR = [
   {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
   {t: 'Surfaces par balayage', m: 'Sweep1', f: ['Sweep1', 'Revolve', 'ExtrudeCrv']},
   {t: 'Solides', m: 'Sphere', f: ['Sphere', 'Cylinder']}, {m: 'CarBase'},
-  {t: 'Outils de surface', m: 'MatchSrf', f: ['MatchSrf', 'BlendSrf']},
+  {t: 'Raccords sans cassure', m: 'Raccorder', r: 'Continuity', f: ['Raccorder', 'Unlink', 'Continuity', 'MatchSrf', 'BlendSrf']},
   {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
   0,
   {m: 'Join'}, {m: 'Explode'},
@@ -3736,7 +3890,7 @@ const SIDEBAR = [
   {t: 'Visibilité', m: 'Hide', r: 'Show', f: ['Hide', 'Show']},
   {t: 'Verrouillage', m: 'Lock', r: 'Unlock', f: ['Lock', 'Unlock']},
   0,
-  {t: 'Analyse', m: 'Zebra', r: 'ZebraOff', f: ['Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff']},
+  {t: 'Analyse', m: 'Zebra', r: 'ZebraOff', f: ['Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff', 'CurvatureGraph', 'CurvatureGraphOff', 'Continuity']},
   {t: 'Modes d’affichage', m: 'SetDisplayMode', f: ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay']},
   {t: 'Calques', m: 'Layer', f: ['Layer', 'ChangeLayer', 'SelLayer']}, {m: 'Properties'},
   {t: 'Zoom et vues', m: 'ZoomExtents', r: 'ZoomSelected', f: ['ZoomExtents', 'ZoomSelected', 'MaxViewport', '4View']}, {m: 'Help'},
@@ -3795,7 +3949,7 @@ addEventListener('resize', () => closeFly());
 // Eight directions, numbered like the numeric keypad as in Blender (8 up, 2 down, 4 left, 6 right). The favourites are the
 // user's: Ctrl+click a sidebar tool, or « Modifier » in the pie, to add or remove one. '@display' opens the display-mode pie.
 const PIE_KEY = 'atelier-nurbs-pie-v1', PIE_NUM = [8, 9, 6, 3, 2, 1, 4, 7], PIE_FILL = [6, 2, 4, 0, 7, 1, 5, 3];
-const PIE_DEF = ['Curve', 'Loft', 'Trim', 'Join', '@display', 'Rebuild', 'Mirror', 'PointsOn'];
+const PIE_DEF = ['Curve', 'Loft', 'Trim', 'Join', '@display', 'Raccorder', 'Mirror', 'PointsOn'];
 const DISP_PIE = ['render', 'xray', 'shade', null, 'ghost', null, 'wire', null];
 const favOk = c => c === '@display' || !!cmds[String(c).toLowerCase()];
 let fav = PIE_DEF.slice();
@@ -3887,7 +4041,7 @@ for (const p of Object.values(panes)) { let md = null;
     if (Math.hypot(e.clientX - m.x, e.clientY - m.y) < 5) { setActive(p); openPie('fav', e.clientX, e.clientY, p); } }); }
 defCmd('PieMenu', ['Favoris', 'MenuCirculaire'], 'Menu circulaire des outils favoris (clic molette)', () => { const r = active.el.getBoundingClientRect(); openPie('fav', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
 defCmd('DisplayPie', ['MenuAffichage'], 'Menu circulaire des modes d’affichage', () => { const r = active.el.getBoundingClientRect(); openPie('disp', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
-$('#gumBtn').onclick = toggleGumball; $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
+$('#gumBtn').onclick = toggleGumball; $('#contBtn').onclick = toggleCont; $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
 for (const b of $$('[data-run]')) if (!b.title) b.title = b.dataset.run + ' — ' + (cmds[b.dataset.run.toLowerCase()]?.desc || '');
 $('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
 $('#zd').onchange = e => { zebraMat.uniforms.dir.value = +e.target.value; req(); };
