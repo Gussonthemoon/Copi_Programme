@@ -1656,10 +1656,13 @@ function lsq(Q, t, n, p) {
 function refitCurve(c, n, p) { const m = Math.max(4 * n, 24), [a, b] = dom(c.k, c.p, c.cv.length), t = [], Q = [];
   for (let i = 0; i < m; i++) { t.push(i / (m - 1)); Q.push(crvPt(c, a + (b - a) * i / (m - 1))); }
   return lsq(Q, t, n, p); }
-function refitSurf(s, nu, nv, pu, pv) {
-  const M = Math.max(3 * nu, 20), Nn = Math.max(3 * nv, 20), [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
+function refitSurf(s, nu, nv, pu, pv) { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
+  return fitGrid((a, b) => srfPt(s, u0 + (u1 - u0) * a, v0 + (v1 - v0) * b), nu, nv, pu, pv); }
+// Least-squares surface through F(a, b), a and b in [0, 1]: rows in b first, then their control points across a
+function fitGrid(F, nu, nv, pu, pv) {
+  const M = Math.max(3 * nu, 20), Nn = Math.max(3 * nv, 20);
   const tu = [...Array(M)].map((_, i) => i / (M - 1)), tv = [...Array(Nn)].map((_, j) => j / (Nn - 1));
-  const rowsFit = tu.map(a => lsq(tv.map(b => srfPt(s, u0 + (u1 - u0) * a, v0 + (v1 - v0) * b)), tv, nv, pv));
+  const rowsFit = tu.map(a => lsq(tv.map(b => F(a, b)), tv, nv, pv));
   const cv = [];
   const cols = [...Array(nv)].map((_, j) => lsq(rowsFit.map(r => r.cv[j].slice(0, 3)), tu, nu, pu));
   for (let i = 0; i < nu; i++) { cv.push([]); for (let j = 0; j < nv; j++) cv[i].push(cols[j].cv[i]); }
@@ -1945,7 +1948,7 @@ function projectUV(o, pts, dir) {
   dir = norm(dir); const e1 = norm(Math.abs(dir[0]) < 0.9 ? cross(dir, [1, 0, 0]) : cross(dir, [0, 1, 0])), e2 = cross(dir, e1);
   const g = tessSurface(o, false, true), nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
   const bb = new T.Box3().setFromArray(g.pos), tol = 1e-4 * Math.max(bb.getSize(new T.Vector3()).length(), 1e-6), ng = g.pos.length / 3;
-  let hits = 0;
+  let hits = 0; const on = [];
   const uv = pts.map(P => {
     let bd = Infinity, u = u0, v = v0;
     for (let k = 0; k < ng; k++) { const w = [g.pos[3 * k] - P[0], g.pos[3 * k + 1] - P[1], g.pos[3 * k + 2] - P[2]], a = dot(w, e1), b = dot(w, e2), d = a * a + b * b;
@@ -1956,13 +1959,13 @@ function projectUV(o, pts, dir) {
       const a = dot(r.Su, e1), b = dot(r.Sv, e1), c = dot(r.Su, e2), d = dot(r.Sv, e2), det = a * d - b * c; if (Math.abs(det) < 1e-14) break;
       u = clamp(u - (d * F1 - b * F2) / det, u0, u1); v = clamp(v - (-c * F1 + a * F2) / det, v0, v1);
     }
-    if (res < tol) hits++;
+    on.push(res < tol); if (res < tol) hits++;
     else { const eu = (u1 - u0) * 1e-6, ev = (v1 - v0) * 1e-6;
       if (u <= u0 + eu) u = u0 - 0.03 * (u1 - u0); else if (u >= u1 - eu) u = u1 + 0.03 * (u1 - u0);
       if (v <= v0 + ev) v = v0 - 0.03 * (v1 - v0); else if (v >= v1 - ev) v = v1 + 0.03 * (v1 - v0); }
     return [u, v];
   });
-  return {uv, hits};
+  return {uv, hits, on};
 }
 function sampleClosed(c, n = 160) { const [a, b] = dom(c.k, c.p, c.cv.length), P = []; for (let i = 0; i <= n; i++) P.push(crvPt(c, a + (b - a) * i / n));
   if (dist(P[0], P[n]) < 1e-6) P.pop(); return P; }
@@ -2413,7 +2416,8 @@ function trimPolys(o, c, dir) {
   if (closed) return {closed: true, A: r.uv};
   const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), du = u1 - u0, dv = v1 - v0;
   const F = [u0 - 0.2 * du, v0 - 0.2 * dv, u1 + 0.2 * du, v1 + 0.2 * dv], W = F[2] - F[0], H = F[3] - F[1], per = 2 * (W + H);
-  const uv = r.uv.map(([u, v]) => [clamp(u, F[0], F[2]), clamp(v, F[1], F[3])]), m = uv.length - 1, k = Math.min(3, m);
+  const i0 = r.on.indexOf(true), i1 = r.on.lastIndexOf(true); if (i1 - i0 < 1) return null;
+  const uv = r.uv.slice(i0, i1 + 1).map(([u, v]) => [clamp(u, F[0], F[2]), clamp(v, F[1], F[3])]), m = uv.length - 1, k = Math.min(3, m);
   const exit = (P, Q) => { const d = [P[0] - Q[0], P[1] - Q[1]]; let t = Infinity;
     for (const i of [0, 1]) { if (d[i] > 1e-12) t = Math.min(t, (F[i + 2] - P[i]) / d[i]); else if (d[i] < -1e-12) t = Math.min(t, (F[i] - P[i]) / d[i]); }
     return isFinite(t) ? [clamp(P[0] + d[0] * t, F[0], F[2]), clamp(P[1] + d[1] * t, F[1], F[3])] : P; };
@@ -2660,6 +2664,72 @@ defCmd('CurvatureGraphOff', ['PeigneOff'], 'Masque les peignes de courbure', () 
 defCmd('BlendSrf', ['Congé', 'Blend'], 'Surface de raccord G1 entre les bords les plus proches de 2 surfaces', async () => {
   const ss = await selectObjs(isSrf, '2 surfaces à raccorder', 2); if (!ss) return;
   const r = blendSrf(ss[0], ss[1]); add1(mkSurf(r.srf, 'Raccord G1'), r.approx ? 'Surface de raccord G1 créée (bords reconstruits pour être compatibles : tangence approchée).' : 'Surface de raccord G1 créée.'); });
+/* ---- Trimmed surfaces: keep the control points on the part that remains ----
+   After a cut, the surface is rebuilt on what is left. When every row (or every column) of the kept part is one
+   interval, the kept part is a four-sided patch: it is refitted as an untrimmed surface whose control points cover
+   only it (the cut becomes a real edge). Otherwise (a hole, a corner cut), the surface is cut down exactly to the box
+   around the kept part (knot insertion: same shape) and keeps its trim. */
+const keptAt = (o, u, v) => (o.trims || []).every(t => t.keep === 'in' ? inPoly([u, v], t.uv) : !inPoly([u, v], t.uv));
+function keptSpan(o, fix, alongU, a, b) { const N = 200, at = x => alongU ? keptAt(o, x, fix) : keptAt(o, fix, x), runs = []; let prev = false, st = 0;
+  for (let i = 0; i <= N; i++) { const k = at(a + (b - a) * i / N); if (k && !prev) st = i; if (!k && prev) runs.push([st, i - 1]); prev = k; }
+  if (prev) runs.push([st, N]); if (!runs.length) return null;
+  // one interval; slivers (under 8 % in all) left where a projected cut grazes the border are ignored
+  runs.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0])); if (runs.slice(1).reduce((t, r) => t + r[1] - r[0] + 1, 0) > 0.08 * N) return null;
+  const edge = (i0, i1) => { let lo = a + (b - a) * i0 / N, hi = a + (b - a) * i1 / N; const kl = at(lo); for (let it = 0; it < 40; it++) { const m = (lo + hi) / 2; if (at(m) === kl) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const [s0, e0] = runs[0]; return [s0 === 0 ? a : edge(s0 - 1, s0), e0 === N ? b : edge(e0, e0 + 1)]; }
+// Links on edges whose extent changed no longer hold: drop them (on this surface and on surfaces that follow it)
+function dropLinks(o, changed) { if (!changed.length) return;
+  if (o.links) { o.links = o.links.filter(l => !changed.includes(l.ef)); if (!o.links.length) delete o.links; }
+  for (const F of objs) if (F.links) { F.links = F.links.filter(l => !(l.ref === o.id && changed.includes(l.er))); if (!F.links.length) delete F.links; } }
+function untrimFit(o) {
+  const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), du = u1 - u0, dv = v1 - v0;
+  const box = new T.Box3(); eachCV(o, q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))); const tol = Math.max(5e-5, 2e-4 * box.getSize(new T.Vector3()).length());
+  for (const alongU of [true, false]) {
+    const [a, b, f0, f1] = alongU ? [u0, u1, v0, v1] : [v0, v1, u0, u1], W = b - a, cache = new Map();
+    const span = t => { if (!cache.has(t)) cache.set(t, keptSpan(o, f0 + (f1 - f0) * t, alongU, a, b)); return cache.get(t); };
+    let ok = true, cut = false; for (let j = 0; j <= 48 && ok; j++) { const sp = span(j / 48); if (!sp || sp[1] - sp[0] < 0.02 * W) ok = false; else if (sp[0] > a + 1e-6 * W || sp[1] < b - 1e-6 * W) cut = true; }
+    if (!ok || !cut) continue;
+    // new surface: one direction runs across the kept interval of each row, the other along the rows
+    const F = (x, y) => { const sp = span(alongU ? y : x) || [a, b], w = sp[0] + (sp[1] - sp[0]) * (alongU ? x : y), f = f0 + (f1 - f0) * (alongU ? y : x);
+      return srfPt(o, alongU ? w : f, alongU ? f : w); };
+    let nu = o.cv.length, nv = o.cv[0].length, r = null, dev = 0;
+    for (let tries = 0; tries < 3; tries++) { r = fitGrid(F, nu, nv, o.pu, o.pv); const S = {...o, ...r};
+      dev = 0; const [U0, U1] = dom(r.ku, r.pu, r.cv.length), [V0, V1] = dom(r.kv, r.pv, r.cv[0].length);
+      for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) { const x = i / 16, y = j / 16; dev = Math.max(dev, dist(srfPt(S, U0 + (U1 - U0) * x, V0 + (V1 - V0) * y), F(x, y))); }
+      if (dev <= tol) break; nu = Math.min(40, Math.ceil(nu * 1.5)); nv = Math.min(40, Math.ceil(nv * 1.5)); }
+    const s0 = span(0), s1 = span(1), changed = [];
+    if ([...cache.values()].some(sp => sp[0] > a + 1e-6 * W)) changed.push(alongU ? 0 : 2);
+    if ([...cache.values()].some(sp => sp[1] < b - 1e-6 * W)) changed.push(alongU ? 1 : 3);
+    if (s0[0] > a + 1e-6 * W || s0[1] < b - 1e-6 * W) changed.push(alongU ? 2 : 0);
+    if (s1[0] > a + 1e-6 * W || s1[1] < b - 1e-6 * W) changed.push(alongU ? 3 : 1);
+    dropLinks(o, changed); Object.assign(o, r); o.trims = []; selCV.clear();
+    return {fit: true, dev}; }
+  return null; }
+// Exact restriction of control-point rows to the knot interval [a, b]
+function subDomain(rows, p, U, a, b) { const eq = (x, y) => Math.abs(x - y) < 1e-12;
+  const ins = x => { let m = U.filter(k => eq(k, x)).length; for (; m < p; m++) { let NU; rows = rows.map(P => { const r = insertKnot(P, p, U, x); NU = r.U; return r.P; }); U = NU; } };
+  if (b < U[U.length - 1 - p] - 1e-12) { ins(b); const e = U.findIndex(k => eq(k, b)); rows = rows.map(P => P.slice(0, e)); U = [...U.slice(0, e), ...Array(p + 1).fill(b)]; }
+  if (a > U[p] + 1e-12) { ins(a); const s0 = U.findIndex(k => eq(k, a)); rows = rows.map(P => P.slice(s0 - 1)); U = [...Array(p + 1).fill(a), ...U.slice(s0 + p)]; }
+  return {rows, U}; }
+function shrinkBox(o) {
+  const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), N = 120; let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const u = u0 + (u1 - u0) * i / N, v = v0 + (v1 - v0) * j / N; if (keptAt(o, u, v)) { a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v); } }
+  if (!isFinite(a)) return null; const pu = (u1 - u0) / N, pv = (v1 - v0) / N;
+  a = Math.max(u0, a - pu); b = Math.min(u1, b + pu); c = Math.max(v0, c - pv); d = Math.min(v1, d + pv);
+  if (b - a > 0.97 * (u1 - u0) && d - c > 0.97 * (v1 - v0)) return null;
+  const ru = subDomain(o.cv[0].map((_, j) => o.cv.map(r => r[j])), o.pu, o.ku, a, b), cvU = ru.rows[0].map((_, i) => ru.rows.map(col => col[i]));
+  const rv = subDomain(cvU, o.pv, o.kv, c, d), changed = [];
+  if (a > u0) changed.push(0); if (b < u1) changed.push(1); if (c > v0) changed.push(2); if (d < v1) changed.push(3);
+  dropLinks(o, changed); o.cv = rv.rows; o.ku = ru.U; o.kv = rv.U; selCV.clear(); return {fit: false}; }
+// After a cut: refit the kept four-sided patch, or else shrink to the box around it
+function shrinkTrimmed(o) { if (!o.trims || !o.trims.length) return null; return untrimFit(o) || shrinkBox(o); }
+const shrinkMsg = R => { const f = R.filter(r => r && r.fit), b = R.filter(r => r && !r.fit);
+  return [f.length && `${f.length} partie(s) reconstruite(s) sans découpe, points de contrôle sur la partie restante (écart max ${fx(Math.max(...f.map(r => r.dev)) * 1000, 2)} mm)`,
+    b.length && `${b.length} surface(s) réduite(s) autour de la partie restante (découpe gardée)`].filter(Boolean).join(' ; '); };
+defCmd('ShrinkTrimmedSrf', ['Réduire', 'RéduireDécoupe', 'ShrinkTrimmedSurface'], 'Ramène les points de contrôle d’une surface découpée sur la partie restante', async () => {
+  const L = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!L) return;
+  const R = L.map(o => { const r = shrinkTrimmed(o); refresh(o); return r; }); if (!R.some(Boolean)) return hint('Rien à réduire : la partie restante couvre déjà presque toute la surface.', 'err');
+  refreshAll(); record(shrinkMsg(R) + '.'); });
 defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes (cliquez la partie à supprimer)', async () => {
   const cut = await selectObjs(isCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
   for (;;) {
@@ -2668,7 +2738,7 @@ defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes 
     for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; done++;
       const t = P.closed ? (inPoly(h.uv, P.A) ? {uv: P.A} : {uv: P.A, keep: 'in'}) : {uv: inPoly(h.uv, P.A) ? P.A : P.B}; o.trims = (o.trims || []).concat([t]); }
     if (!done) { hint('Les courbes ne se projettent pas sur cette surface dans la direction de cette vue.', 'err'); continue; }
-    n++; refresh(o); record('Surface ajustée (Untrim pour revenir).'); } });
+    const r = shrinkTrimmed(o); n++; refresh(o); refreshAll(); record(r ? 'Surface ajustée : ' + shrinkMsg([r]) + ' (Ctrl+Z pour revenir).' : 'Surface ajustée (Untrim pour revenir).'); } });
 // Where curve B crosses curve A: knot parameters on A. Real 3D crossings first; when there are none, the crossings
 // seen along `dir` (the active view), as Trim does for surfaces.
 function crvCrossings(A, B, dir) {
@@ -2711,13 +2781,13 @@ defCmd('Split', ['Diviser'], 'Divise des surfaces ou des courbes avec des courbe
     if (await ask('sel', 'Sélectionnez les courbes de coupe') === null) return;
     cut = selObjs.map(byId).filter(o => o && isCrv(o) && !tg.includes(o)); }
   if (!need(cut.length, 'Diviser : aucune courbe de coupe.')) return;
-  const dir = viewDir(active), made = [], msg = []; let nCrv = 0;
+  const dir = viewDir(active), made = [], msg = [], shrunk = []; let nCrv = 0;
   for (const o of tg) {
     if (isSrf(o)) { const A = [], B = [];
       for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; A.push({uv: P.A}); B.push(P.closed ? {uv: P.A, keep: 'in'} : {uv: P.B}); }
       if (!A.length) { msg.push(`${o.name} : les courbes ne se projettent pas dessus dans la direction de la vue`); continue; }
       const [copy] = cloneObjs([o]); copy.name = o.name + ' (partie 2)'; copy.trims = (o.trims || []).concat(B); o.trims = (o.trims || []).concat(A);
-      objs.push(copy); made.push(o.id, copy.id); refresh(o); refresh(copy); continue; }
+      objs.push(copy); made.push(o.id, copy.id); shrunk.push(shrinkTrimmed(o), shrinkTrimmed(copy)); refresh(o); refresh(copy); continue; }
     const [a0, a1] = dom(o.k, o.p, o.cv.length), eps = (a1 - a0) * 1e-6;
     const us = [...new Set(cut.flatMap(c => crvCrossings(o, c, dir)))].filter(u => u > a0 + eps && u < a1 - eps).sort((x, y) => x - y)
       .filter((u, i, L) => !i || u - L[i - 1] > eps);
@@ -2728,7 +2798,7 @@ defCmd('Split', ['Diviser'], 'Divise des surfaces ou des courbes avec des courbe
     parts.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); made.push(n.id); }); }
   if (!made.length) return hint('Diviser : ' + msg.join(' ; ') + '.', 'err');
   selObjs = made; refreshAll(); ui();
-  record(`Divisé : ${made.length} morceau(x)` + (nCrv ? ` (${nCrv} courbe(s) coupée(s) aux intersections)` : '') + (msg.length ? ' · ' + msg.join(' ; ') : '') + '.'); });
+  record(`Divisé : ${made.length} morceau(x)` + (nCrv ? ` (${nCrv} courbe(s) coupée(s) aux intersections)` : '') + (shrunk.some(Boolean) ? ' · ' + shrinkMsg(shrunk) : '') + (msg.length ? ' · ' + msg.join(' ; ') : '') + '.'); });
 defCmd('Untrim', ['AnnulerDécoupe'], 'Retire les découpes des surfaces', async () => {
   const ss = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!ss) return;
   ss.forEach(o => { o.trims = []; refresh(o); }); record('Découpes retirées.'); });
@@ -3845,6 +3915,8 @@ function showHelp() {
   + sec('Scripts et démo', [['Capot · DemoHood', 'Regardez un capot de voiture se modéliser en direct : chaque commande est tapée dans la ligne de commande (Échap arrête)'],
     ['Script · ReadCommandFile', 'Collez une commande, un point x,y,z ou une option par ligne ; « # texte » affiche une légende, « OK » valide le panneau, « Wait 800 » attend'],
     ['SelLast · SélDernier', 'Sélectionne les objets créés par la dernière commande'], ['Symétrie · Symmetry', 'Active ou retire la symétrie live (plan y = 0) des objets sélectionnés']])
+  + sec('Découpe', [['Trim · Split', 'Après une découpe, la surface est refaite sur la partie qui reste : ses points de contrôle ne couvrent plus qu’elle et la coupe devient un vrai bord (écart affiché, Ctrl+Z pour revenir)'],
+    ['Trou, coin coupé', 'La découpe est gardée et la surface est seulement réduite autour de la partie restante (forme exacte)'], ['ShrinkTrimmedSrf', 'Applique la même chose à une surface découpée auparavant']])
   + sec('Masquer et verrouiller', [['Masquer · Hide (Ctrl+H)', 'Masque la sélection'], ['Tout afficher · Show (Ctrl+Alt+H)', 'Fait réapparaître tous les objets masqués'],
     ['Afficher la sélection · ShowSelected', 'Montre les objets masqués le temps de choisir ceux qui reviennent'], ['Isoler · HideUnselected', 'Masque tout sauf la sélection'], ['HideSwap', 'Échange objets masqués et visibles'],
     ['Verrouiller · Lock (Ctrl+L)', 'La sélection reste visible (grisée) mais ne peut plus être touchée ni accrochée'], ['Tout déverrouiller · Unlock (Ctrl+Alt+L)', 'Libère tous les objets'],
@@ -3937,6 +4009,7 @@ const IC = (() => {
     blendsrf: `<path d="M2 18l3-12h4l-2 12z" ${SRF}/><path d="M17 18l2-12h3l-2 12z" ${SRF}/><path d="M9 6c4 0 6 0 10 0l-2 12H7z" fill="#e8913a" stroke="#ffd27a" stroke-width="1.1"/>`,
     trim: '<path d="M2 18.5h9" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13 18.5h9" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1.6 2" opacity=".7"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
     split: '<path d="M2 18.5h9.2" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13.8 18.5H22" stroke="#3fbf6f" stroke-width="2" stroke-linecap="round"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
+    shrinktrimmedsrf: `<path d="M3 18l3-12h15l-3 12z" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M7 16l2-8h7l-2 8z" ${SRF}/>` + '<g fill="#fff" stroke="#15181b" stroke-width=".6"><rect x="5.6" y="14.6" width="2.8" height="2.8"/><rect x="7.6" y="6.6" width="2.8" height="2.8"/><rect x="14.6" y="6.6" width="2.8" height="2.8"/><rect x="12.6" y="14.6" width="2.8" height="2.8"/></g>',
     untrim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><ellipse cx="12" cy="12" rx="3.6" ry="2.6" fill="#1f2328" stroke="#ffd27a" stroke-width="1.2" stroke-dasharray="2 1.5"/>`,
     join: '<path d="M11 5h9v14h-9v-4.2a2.3 2.3 0 1 0 0-4.6z" fill="#cfd6dc" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M3 5h8v4.6a2.3 2.3 0 1 1 0 4.6V19H3z" fill="#3fbf6f" stroke="#1f7a45" stroke-width=".9" stroke-linejoin="round"/><path d="M4.5 6.5h5" stroke="#bde5c4" stroke-width=".9" stroke-linecap="round"/>',
     explode: '<path d="M12 1.5l2.2 6 5.8-3-2.6 6 5.1 1.6-5.3 2 3.6 5.4-6-2.6-1.2 5.6-2.6-5.2-5 3.4 1.4-5.8-5.9-.4 5-3.3-3.8-4.8 6 1.6z" fill="#f08a24" stroke="#ffd27a" stroke-width=".9" stroke-linejoin="round"/><path d="M12 8l1.1 2.8 2.9-.4-1.9 2.2 1.9 2.2-2.9-.4L12 17l-1.1-2.6-2.9.4 1.9-2.2L8 10.4l2.9.4z" fill="#ffe08a"/>',
@@ -3994,7 +4067,7 @@ const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionne
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
-  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0/G1/G2, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
@@ -4014,7 +4087,7 @@ const SIDEBAR = [
   {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
   0,
   {m: 'Join'}, {m: 'Explode'},
-  {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Untrim']}, {m: 'Split'},
+  {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Untrim', 'ShrinkTrimmedSrf']}, {m: 'Split'},
   0,
   {t: 'Transformer', m: 'Move', r: 'Copy', f: ['Move', 'Copy']},
   {t: 'Transformer', m: 'Rotate', f: ['Rotate', 'Scale', 'Mirror']},
