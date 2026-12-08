@@ -2584,7 +2584,10 @@ for (const p of Object.values(panes)) {
   el.addEventListener('contextmenu', e => e.preventDefault());
   el.addEventListener('pointerdown', e => { // right button: rotate (Perspective) or pan; Shift = pan; Ctrl = zoom
     if (e.button === 2) p.ctl.mouseButtons.RIGHT = (e.ctrlKey || e.metaKey) ? T.MOUSE.DOLLY : (e.shiftKey || p.id === 'persp') ? T.MOUSE.ROTATE : T.MOUSE.PAN; }, true);
-  const lab = el.querySelector('span'); lab.addEventListener('dblclick', () => toggleMax(p.id)); lab.title = 'Double-clic : agrandir / réduire';
+  // The viewport title: keep its presses away from the view controls (they capture the pointer, which would retarget the double-click)
+  const lab = el.querySelector('span'); lab.title = 'Double-clic : agrandir / réduire cette vue';
+  lab.addEventListener('pointerdown', e => { e.stopPropagation(); setActive(p); });
+  lab.addEventListener('dblclick', e => { e.preventDefault(); toggleMax(p.id); hint(maxed() ? `Vue ${p.name} agrandie (double-clic sur son nom pour revenir aux 4 vues).` : 'Retour aux 4 vues.'); });
   el.addEventListener('pointerdown', e => {
     setActive(p); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); closeAC();
     if (e.button === 2) { rdown = {x: e.clientX, y: e.clientY}; return; }
