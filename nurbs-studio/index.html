@@ -1799,7 +1799,7 @@ function resize() {
 new ResizeObserver(resize).observe(vp);
 function loop() {
   requestAnimationFrame(loop);
-  if (contDirty && view.cont) { if (performance.now() - contT > 150) buildCont(); else needs = true; }
+  if (contDirty && view.cont) { if (performance.now() - contT > 150) buildCont(); else needs = true; } else if (contJob) stepCont();
   if (!needs) return; needs = false; gzUpdate();
   const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
   for (const p of Object.values(panes)) {
@@ -1873,24 +1873,21 @@ function surfData(o, wantK) {
   return c; }
 function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
 
-// Trim loops live in the surface parameter space (u, v). Signed distance: negative inside a hole.
-const loopsOf = o => (o.trims || []).map(t => { const bb = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [u, v] of t.uv) { bb[0] = Math.min(bb[0], u); bb[1] = Math.min(bb[1], v); bb[2] = Math.max(bb[2], u); bb[3] = Math.max(bb[3], v); }
-  return {uv: t.uv, bb, keepIn: t.keep === 'in'}; });
-function trimD(loops, u, v) {
-  let best = Infinity;
-  for (const L of loops) {
-    const b = L.bb, dx = Math.max(b[0] - u, 0, u - b[2]), dy = Math.max(b[1] - v, 0, v - b[3]); let d;
-    if (dx > 0 || dy > 0) d = L.keepIn ? -Math.hypot(dx, dy) : Math.hypot(dx, dy);
-    else { let inside = false, m = Infinity; const P = L.uv;
-      for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const xi = P[i][0], yi = P[i][1], xj = P[j][0], yj = P[j][1];
-        if ((yi > v) !== (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi) inside = !inside;
-        const ex = xi - xj, ey = yi - yj, l2 = ex * ex + ey * ey || 1e-18, t = clamp(((u - xj) * ex + (v - yj) * ey) / l2, 0, 1);
-        m = Math.min(m, Math.hypot(u - xj - t * ex, v - yj - t * ey)); }
-      d = (inside !== L.keepIn) ? -m : m; }
-    if (d < best) best = d;
-  }
-  return best;
+// Trim loops live in the surface parameter space (u, v). Each loop's edges are filed in horizontal bands, so the
+// inside test at (u, v) only crosses the edges of v's band (big STEP contours have hundreds of points).
+const loopsOf = o => (o.trims || []).map(t => { const P = t.uv, n = P.length, bb = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [u, v] of P) { bb[0] = Math.min(bb[0], u); bb[1] = Math.min(bb[1], v); bb[2] = Math.max(bb[2], u); bb[3] = Math.max(bb[3], v); }
+  const NB = clamp(n >> 2, 1, 256), h = (bb[3] - bb[1]) / NB || 1, band = y => clamp(Math.floor((y - bb[1]) / h), 0, NB - 1), bands = Array.from({length: NB}, () => []);
+  for (let i = 0, j = n - 1; i < n; j = i++) { const a = band(Math.min(P[i][1], P[j][1])), b = band(Math.max(P[i][1], P[j][1])); for (let k = a; k <= b; k++) bands[k].push(i); }
+  return {uv: P, bb, keepIn: t.keep === 'in', bands, band}; });
+// Is (u, v) kept: inside every outer loop and outside every hole
+function trimKeep(loops, u, v) {
+  for (const L of loops) { const b = L.bb; let inside = false;
+    if (u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3]) { const P = L.uv, n = P.length;
+      for (const i of L.bands[L.band(v)]) { const j = i ? i - 1 : n - 1, xi = P[i][0], yi = P[i][1], xj = P[j][0], yj = P[j][1];
+        if ((yi > v) !== (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi) inside = !inside; } }
+    if (inside !== L.keepIn) return false; }
+  return true;
 }
 function tessSurface(o, wantK, noTrim) {
   const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
@@ -1911,19 +1908,19 @@ function tessSurface(o, wantK, noTrim) {
     return {pos, nor, kv, uv, idx, RU, RV};
   }
   // Clip every grid cell against the trim field (marching squares style), sharing the new edge vertices.
-  const loops = loopsOf(o), ng = pos.length / 3, D = new Float64Array(ng), cache = new Map();
-  for (let k = 0; k < ng; k++) D[k] = trimD(loops, uv[2 * k], uv[2 * k + 1]);
+  const loops = loopsOf(o), ng = pos.length / 3, D = new Uint8Array(ng), cache = new Map();
+  for (let k = 0; k < ng; k++) D[k] = trimKeep(loops, uv[2 * k], uv[2 * k + 1]) ? 1 : 0;
   const mid = (a, b) => { const kk = a < b ? a + '_' + b : b + '_' + a; let r = cache.get(kk);
     if (r === undefined) { let lo = 0, hi = 1; const ua = uv[2 * a], va = uv[2 * a + 1], du = uv[2 * b] - ua, dv = uv[2 * b + 1] - va;
-      for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if ((trimD(loops, ua + du * m, va + dv * m) >= 0) === (D[a] >= 0)) lo = m; else hi = m; }
+      for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (trimKeep(loops, ua + du * m, va + dv * m) === !!D[a]) lo = m; else hi = m; }
       const t = (lo + hi) / 2; r = vert(uv[2 * a] + (uv[2 * b] - uv[2 * a]) * t, uv[2 * a + 1] + (uv[2 * b + 1] - uv[2 * a + 1]) * t); cache.set(kk, r); }
     return r; };
   for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) {
-    const a = i * (RV + 1) + j, b = a + RV + 1, c = [a, b, b + 1, a + 1], n = c.filter(k => D[k] >= 0).length;
+    const a = i * (RV + 1) + j, b = a + RV + 1, c = [a, b, b + 1, a + 1], n = c.filter(k => D[k]).length;
     if (n === 4) { idx.push(a, b, a + 1, b, b + 1, a + 1); continue; }
     if (n === 0) continue;
     const poly = [];
-    for (let q = 0; q < 4; q++) { const k = c[q], k2 = c[(q + 1) % 4]; if (D[k] >= 0) poly.push(k); if ((D[k] >= 0) !== (D[k2] >= 0)) poly.push(mid(k, k2)); }
+    for (let q = 0; q < 4; q++) { const k = c[q], k2 = c[(q + 1) % 4]; if (D[k]) poly.push(k); if (D[k] !== D[k2]) poly.push(mid(k, k2)); }
     for (let t = 1; t < poly.length - 1; t++) idx.push(poly[0], poly[t], poly[t + 1]);
   }
   // Boundary edges of the trimmed mesh (outer border and hole borders), directed as in their triangle.
@@ -1977,7 +1974,7 @@ function kColors(kv) {
 }
 function isoLines(o) {
   const nu = o.cv.length, nv = o.cv[0].length, P = [], [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48, L = loopsOf(o), keep = (u, v) => !L.length || trimD(L, u, v) >= 0;
+  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48, L = loopsOf(o), keep = (u, v) => !L.length || trimKeep(L, u, v);
   for (const u of uk) for (let j = 0; j < SEG; j++) { const va = v0 + (v1 - v0) * j / SEG, vb = v0 + (v1 - v0) * (j + 1) / SEG; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
   for (const v of vk) for (let i = 0; i < SEG; i++) { const ua = u0 + (u1 - u0) * i / SEG, ub = u0 + (u1 - u0) * (i + 1) / SEG; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
   return P;
@@ -2349,8 +2346,8 @@ function uvOnEdge(s, e, t) { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0,
   return e < 2 ? [e ? u1 : u0, v0 + (v1 - v0) * t] : [u0 + (u1 - u0) * t, e === 2 ? v0 : v1]; }
 const edgePt = (s, e, t) => srfPt(s, ...uvOnEdge(s, e, t));
 const uvAt = (s, a, b) => { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length); return [u0 + (u1 - u0) * a, v0 + (v1 - v0) * b]; };
-function nearestOnEdge(s, e, q) { let bt = 0, bd = Infinity;
-  for (let i = 0; i <= 24; i++) { const d = dist(edgePt(s, e, i / 24), q); if (d < bd) { bd = d; bt = i / 24; } }
+function nearestOnEdge(s, e, q, Q) { let bt = 0, bd = Infinity; // Q: the edge's 25 samples, when already known
+  for (let i = 0; i <= 24; i++) { const d = dist(Q ? Q[i] : edgePt(s, e, i / 24), q); if (d < bd) { bd = d; bt = i / 24; } }
   let a = Math.max(0, bt - 1 / 24), b = Math.min(1, bt + 1 / 24);
   for (let it = 0; it < 20; it++) { const m1 = a + (b - a) / 3, m2 = b - (b - a) / 3; if (dist(edgePt(s, e, m1), q) < dist(edgePt(s, e, m2), q)) b = m2; else a = m1; }
   const t = (a + b) / 2; return {t, d: dist(edgePt(s, e, t), q)}; }
@@ -2360,37 +2357,61 @@ function crossK(s, e, t, nRef) { // normal, inward direction across the edge and
   let X = norm(cross(n, e < 2 ? r.Sv : r.Su)); const inw = e === 0 ? r.Su : e === 1 ? mul(r.Su, -1) : e === 2 ? r.Sv : mul(r.Sv, -1); if (dot(X, inw) < 0) X = mul(X, -1);
   const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), det = E * G - F * F || 1e-18, xu = dot(X, r.Su), xv = dot(X, r.Sv), a = (G * xu - F * xv) / det, b = (E * xv - F * xu) / det;
   return {n, X, k: (dot(r.Suu, n) * a * a + 2 * dot(r.Suv, n) * a * b + dot(r.Svv, n) * b * b) / (E * a * a + 2 * F * a * b + G * b * b || 1e-18)}; }
-const keptOnEdge = (s, e, t) => { const L = loopsOf(s); return !L.length || trimD(L, ...uvOnEdge(s, e, t)) >= 0; };
+const keptOnEdge = (s, e, t) => { const L = loopsOf(s); return !L.length || trimKeep(L, ...uvOnEdge(s, e, t)); };
 // -1 gap, 0 position only (crease), 1 tangent, 2 curvature continuous
-function contLevel(A, ea, B, eb) { let lvl = 2, gap = 0, n = 0;
-  for (let i = 0; i < 9; i++) { const t = 0.05 + 0.9 * i / 8; if (!keptOnEdge(A, ea, t)) continue; const q = edgePt(A, ea, t), m = nearestOnEdge(B, eb, q); gap = Math.max(gap, m.d);
+function contLevel(A, ea, B, eb, QB) { let lvl = 2, gap = 0, n = 0;
+  for (let i = 0; i < 9; i++) { const t = 0.05 + 0.9 * i / 8; if (!keptOnEdge(A, ea, t)) continue; const q = edgePt(A, ea, t), m = nearestOnEdge(B, eb, q, QB); gap = Math.max(gap, m.d);
     const a = crossK(A, ea, t), b = a && crossK(B, eb, m.t, a.n); if (!b) continue; n++;
     if (dot(a.X, b.X) > 0 || Math.acos(clamp(dot(a.n, b.n), -1, 1)) > G1TOL) { lvl = 0; continue; }
     if (Math.abs(a.k - b.k) > 0.05 * Math.max(Math.abs(a.k), Math.abs(b.k)) + 0.02) lvl = Math.min(lvl, 1); }
   return gap > G0TOL ? -1 : lvl; }
-function sharedEdges() {
-  const S = objs.filter(o => isSrf(o) && shown(o)), out = [];
-  const info = S.map(s => [0, 1, 2, 3].map(e => { const P = [0, .25, .5, .75, 1].filter(t => keptOnEdge(s, e, t)).map(t => edgePt(s, e, t)), b = new T.Box3(); let L = 0;
-    P.forEach((q, i) => { b.expandByPoint(new T.Vector3(...q)); if (i) L += dist(q, P[i - 1]); }); return {P, b, L}; }));
-  for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) for (let ea = 0; ea < 4; ea++) for (let eb = 0; eb < 4; eb++) {
-    const A = info[a][ea], B = info[b][eb]; if (A.P.length < 2 || B.P.length < 2 || A.L < 1e-6 || B.L < 1e-6) continue;
+// Shared edges are cached against each surface's tessellation entry, which is replaced whenever its geometry or trims
+// change: after an edit only the pairs of the edited surface are measured again. The work runs in slices across frames.
+const edgeInfo = new WeakMap(), contSelf = new WeakMap(), contPair = new Map(), geomTag = s => tcache.get(s.id) || null;
+function edgeSamples(s) { const tag = geomTag(s); let I = tag && edgeInfo.get(tag); if (I) return I;
+  I = [0, 1, 2, 3].map(e => { const Q = [], P = [], b = new T.Box3(); let L = 0;
+    for (let i = 0; i <= 24; i++) Q.push(edgePt(s, e, i / 24));
+    for (const i of [0, 6, 12, 18, 24]) if (keptOnEdge(s, e, i / 24)) P.push(Q[i]);
+    P.forEach((q, i) => { b.expandByPoint(new T.Vector3(...q)); if (i) L += dist(q, P[i - 1]); }); return {P, Q, b, L}; });
+  if (tag) edgeInfo.set(tag, I); return I; }
+function pairEdges(Sa, Sb, Ia, Ib) { const out = [];
+  for (let ea = 0; ea < 4; ea++) for (let eb = 0; eb < 4; eb++) {
+    const A = Ia[ea], B = Ib[eb]; if (A.P.length < 2 || B.P.length < 2 || A.L < 1e-6 || B.L < 1e-6) continue;
     const tol = Math.max(5 * G0TOL, 0.01 * Math.min(A.L, B.L)); if (!A.b.clone().expandByScalar(tol).intersectsBox(B.b)) continue;
-    const [s1, e1, s2, e2, I] = A.L <= B.L ? [S[a], ea, S[b], eb, A] : [S[b], eb, S[a], ea, B]; // the shorter edge lies on the longer one
-    if (I.P.every(q => nearestOnEdge(s2, e2, q).d < tol)) out.push({A: s1, ea: e1, B: s2, eb: e2, lvl: contLevel(s1, e1, s2, e2)}); }
-  S.forEach((s, i) => { for (const [e1, e2] of [[0, 1], [2, 3]]) { const A = info[i][e1], B = info[i][e2]; // seam of a closed surface (revolution, cylinder)
-    if (A.P.length > 1 && A.L > 1e-6 && A.P.every(q => nearestOnEdge(s, e2, q).d < G0TOL)) out.push({A: s, ea: e1, B: s, eb: e2, lvl: contLevel(s, e1, s, e2)}); } });
+    const [s1, e1, s2, e2, I, J] = A.L <= B.L ? [Sa, ea, Sb, eb, A, B] : [Sb, eb, Sa, ea, B, A]; // the shorter edge lies on the longer one
+    if (I.P.every(q => nearestOnEdge(s2, e2, q, J.Q).d < tol)) out.push({A: s1, ea: e1, B: s2, eb: e2, lvl: contLevel(s1, e1, s2, e2, J.Q)}); }
+  return out; }
+function seamEdges(s, I) { const out = []; // seam of a closed surface (revolution, cylinder)
+  for (const [e1, e2] of [[0, 1], [2, 3]]) { const A = I[e1];
+    if (A.P.length > 1 && A.L > 1e-6 && A.P.every(q => nearestOnEdge(s, e2, q, I[e2].Q).d < G0TOL)) out.push({A: s, ea: e1, B: s, eb: e2, lvl: contLevel(s, e1, s, e2, I[e2].Q)}); }
+  return out; }
+function* sharedEdges() {
+  const S = objs.filter(o => isSrf(o) && shown(o)), out = [], used = new Set(); let t0 = performance.now();
+  const slice = () => performance.now() - t0 > 25;
+  const info = [], box = [];
+  for (const s of S) { const I = edgeSamples(s), b = new T.Box3(); let m = 0; I.forEach(x => { b.union(x.b); m = Math.max(m, x.L); });
+    info.push(I); box.push(b.expandByScalar(Math.max(5 * G0TOL, 0.01 * m))); if (slice()) { yield; t0 = performance.now(); } }
+  for (let a = 0; a < S.length; a++) for (let b = a + 1; b < S.length; b++) { if (!box[a].intersectsBox(box[b])) continue;
+    const key = S[a].id + '|' + S[b].id, ta = geomTag(S[a]), tb = geomTag(S[b]); let c = contPair.get(key); used.add(key);
+    if (!c || !ta || !tb || c.ta !== ta || c.tb !== tb) { c = {ta, tb, r: pairEdges(S[a], S[b], info[a], info[b])}; contPair.set(key, c); if (slice()) { yield; t0 = performance.now(); } }
+    const cur = x => x.id === S[a].id ? S[a] : S[b]; out.push(...c.r.map(x => ({...x, A: cur(x.A), B: cur(x.B)}))); } // undo rebuilds objects: point at today's
+  for (const k of [...contPair.keys()]) if (!used.has(k)) contPair.delete(k);
+  S.forEach((s, i) => { const tag = geomTag(s); let r = tag && contSelf.get(tag); if (!r) { r = seamEdges(s, info[i]); if (tag) contSelf.set(tag, r); } out.push(...r.map(x => ({...x, A: s, B: s}))); });
   S.forEach((s, i) => { if (!s.sym) return; for (let e = 0; e < 4; e++) { const I = info[i][e]; if (I.P.length < 2 || I.L < 1e-6 || !I.P.every(q => Math.abs(q[1]) < G0TOL)) continue;
     let ny = 0; for (let k = 0; k < 9; k++) { const t = 0.05 + 0.9 * k / 8, c = keptOnEdge(s, e, t) && crossK(s, e, t); if (c) ny = Math.max(ny, Math.abs(c.n[1])); }
     out.push({A: s, ea: e, sym: true, lvl: ny < Math.sin(G1TOL) ? 2 : 0}); } });
   return out; }
 const CONT_COL = {'-1': '#ff4fd8', 0: '#ff4d4d', 1: '#ffc83d', 2: '#3ddc84'}, CONT_N = {'-1': 'écart', 0: 'cassure (G0)', 1: 'tangent (G1)', 2: 'courbure continue (G2)'};
-const contG = new T.Group(), contW = {value: 4}; let contDirty = true, contT = 0, contInfo = [];
+const contG = new T.Group(), contW = {value: 4}; let contDirty = true, contT = 0, contInfo = [], contJob = null;
 function edgeLine(s, e, color, mirror) { const P = [];
   for (let i = 0; i <= 48; i++) { const q = edgePt(s, e, i / 48); P.push(q[0], mirror ? -q[1] : q[1], q[2]); }
   const m = fatLine(P, color); m.material.uniforms.width = contW; m.material.depthTest = false; m.renderOrder = 7; return m; }
-function buildCont() { contDirty = false; contT = performance.now();
+// Starts measuring the shared edges (the lines shown so far stay until the new ones are ready); sync: all at once
+function buildCont(sync) { contDirty = false; contT = performance.now(); contJob = view.cont ? sharedEdges() : null;
+  if (!contJob) return showCont([]); if (sync) { let r; while (!(r = contJob.next()).done); contJob = null; showCont(r.value); } else stepCont(); }
+function stepCont() { const r = contJob.next(); if (r.done) { contJob = null; showCont(r.value); } else req(); }
+function showCont(list) { contInfo = list;
   for (const c of contG.children.slice()) { contG.remove(c); c.geometry.dispose(); c.material.dispose(); }
-  contInfo = view.cont ? sharedEdges() : [];
   for (const r of contInfo) { contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl])); if (r.A.sym && !r.sym) contG.add(edgeLine(r.A, r.ea, CONT_COL[r.lvl], true)); }
   req(); }
 function toggleCont() { view.cont = !view.cont; saveView(); status(); buildCont();
@@ -3130,7 +3151,7 @@ GZ_AX.forEach((a, k) => {
   gz.add(g, sq); });
 { const m = gzMat(0xf2f4f6), ball = new T.Mesh(new T.SphereGeometry(.06, 16, 12), m); gz.add(ball); gzParts.push({type: 'free', obj: ball, mat: m, base: 0xf2f4f6}); }
 gz.traverse(x => { x.renderOrder = 40; });
-let gzC = null, gzHot = null; const gzScale = {};
+let gzC = null, gzHot = null; const gzScale = {}, gzBox = new WeakMap();
 function gzCenter() {
   if (selCV.size) { let s = [0, 0, 0], n = 0; for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o || !shown(o)) continue; s = add(s, getCV(o, i, j).slice(0, 3)); n++; } return n ? mul(s, 1 / n) : null; }
   const L = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); if (!L.length) return null;
@@ -3138,7 +3159,11 @@ function gzCenter() {
   // centre of what is shown (a trimmed surface: its kept part), not of the control points
   const put = q => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); } };
   L.forEach(o => { if (isCrv(o)) { for (let i = 0; i <= 64; i++) put(crvAt(o, i / 64)); return; }
-    const g = tessSurface(o, false), P = g.pos; for (const k of g.idx) put([P[3 * k], P[3 * k + 1], P[3 * k + 2]]); });
+    const c = tcache.get(o.id); let B = c && gzBox.get(c); // the displayed tessellation's box, measured once per geometry
+    if (!B) { const g = c ? c.t : tessSurface(o, false), P = g.pos; B = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+      for (const k of g.idx) for (let i = 0; i < 3; i++) { B[0][i] = Math.min(B[0][i], P[3 * k + i]); B[1][i] = Math.max(B[1][i], P[3 * k + i]); }
+      if (c) gzBox.set(c, B); }
+    if (isFinite(B[0][0])) { put(B[0]); put(B[1]); } });
   return isFinite(lo[0]) ? mul(add(lo, hi), .5) : null; }
 function gzUpdate() { gzC = view.gumball && !draw && !pending && !curCmd && !band ? gzCenter() : null; gz.visible = !!gzC; if (gzC) gz.position.set(...gzC); }
 // world units per pixel at the gizmo, per view, so that it keeps a constant size on screen
@@ -3290,7 +3315,7 @@ function syncDM() { $('#dmlab').textContent = `Mode de la vue ${active.name}`; $
 function sampleObj(o, ghost) { const P = [];
   if (isCrv(o)) for (let i = 0; i <= 40; i++) P.push(crvAt(o, i / 40));
   else { const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), L = loopsOf(o);
-    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) { const u = u0 + (u1 - u0) * i / 12, v = v0 + (v1 - v0) * j / 12; if (!L.length || trimD(L, u, v) >= 0) P.push(srfPt(o, u, v)); } }
+    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) { const u = u0 + (u1 - u0) * i / 12, v = v0 + (v1 - v0) * j / 12; if (!L.length || trimKeep(L, u, v)) P.push(srfPt(o, u, v)); } }
   return ghost && o.sym ? P.concat(P.map(q => [q[0], -q[1], q[2]])) : P; }
 const collecting = () => pending && pending.kind === 'sel';
 const selCount = () => hint(`${selObjs.length} objet(s) choisi(s) · cliquez-en d’autres, puis Entrée ou clic droit pour valider (Ctrl+clic : retirer).`);
@@ -4030,10 +4055,14 @@ function showHelp() {
 }
 $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const mode2 = fileMode; fileMode = 'open';
   hint(`Lecture de ${f.name}…`);
-  f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(t => {
+  f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(async t => {
     if (/\.(step|stp)$/i.test(f.name) || /^\s*ISO-10303-21/.test(t)) { try {
       const r = fromSTEP(t, prefs.stepUp === 'Z');
       if (!r.objs.length) return hint('Aucune géométrie prise en charge dans ce fichier.' + (Object.keys(r.skipped).length ? ' Types ignorés : ' + Object.keys(r.skipped).join(', ') : ''), 'err');
+      // Tessellate in slices with pauses, so a big file never freezes the page; the display then reuses this cache
+      const S = r.objs.filter(isSrf), wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false;
+      for (let i = 0, t0 = performance.now(); i < S.length; i++) { surfData(S[i], wantK);
+        if (performance.now() - t0 > 100) { hint(`Affichage de ${f.name} : surface ${i + 1} sur ${S.length}…`); await new Promise(res => setTimeout(res, 0)); t0 = performance.now(); } }
       if (mode2 === 'open') { objs = []; pointsOn.clear(); layers = []; adoptLayers([]); }
       const tally = new Map(); // a new layer takes the most frequent colour of its objects
       for (const o of r.objs) if (o.stepLayer && o.stepColor) { const t = tally.get(o.stepLayer) || new Map(); t.set(o.stepColor, (t.get(o.stepColor) || 0) + 1); tally.set(o.stepLayer, t); }
