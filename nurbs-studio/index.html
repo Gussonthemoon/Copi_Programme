@@ -2348,8 +2348,11 @@ const getPoint = (prompt, o) => ask('point', prompt, o), getNumber = (prompt, o)
 async function selectObjs(filter, what, min = 1) {
   const pick = () => selObjs.map(byId).filter(o => o && shown(o) && !locked(o) && filter(o));
   let L = pick(); if (L.length >= min) return L;
+  // Too few preselected (often just the object created last): start from an empty selection, so that the order of the
+  // clicks is the order of the objects (Loft sections, Sweep rail then profile, MatchSrf target then reference)
+  if (selObjs.length) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); }
   for (;;) { if (await ask('sel', 'Sélectionnez ' + what) === null) return null; L = pick(); if (L.length >= min) return L;
-    hint(`Il faut au moins ${min} ${what.replace(/^(les|la|le|l’|une?|des) /, '')}.`, 'err'); }
+    hint(`Sélectionnez ${what} : ${L.length} sur ${min} au minimum.`, 'err'); }
 }
 // CVs if some are selected, otherwise objects
 async function xformTargets(what) { if (selCV.size) return {cvs: true}; const L = await selectObjs(() => true, what); return L && {objs: L}; }
@@ -2496,7 +2499,7 @@ defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendicul
   const d = await getNumber(`Distance d’extrusion (selon la normale de ${cp.name})`, {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), cp.n) || dist(q, base)}); if (d === null) return;
   if (!need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d; addMany(cs.map(c => mkSurf(extrude(c, mul(cp.n, d)), 'Extrusion')), 'Extrusion créée.'); });
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
-  const cs = await selectObjs(isCrv, 'le rail puis le profil (Maj+clic)', 2); if (!cs) return;
+  const cs = await selectObjs(isCrv, 'le rail puis le profil', 2); if (!cs) return;
   add1(mkSurf(sweep(cs[1], cs[0]), 'Balayage'), cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); });
 defCmd('MatchSrf', ['Raccord', 'Match'], 'Raccorde le bord d’une surface à une autre (G0/G1)', async () => {
   const ss = await selectObjs(isSrf, 'la surface à modifier puis la surface de référence', 2); if (!ss) return;
@@ -2876,7 +2879,10 @@ function sampleObj(o, ghost) { const P = [];
   else { const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), L = loopsOf(o);
     for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) { const u = u0 + (u1 - u0) * i / 12, v = v0 + (v1 - v0) * j / 12; if (!L.length || trimD(L, u, v) >= 0) P.push(srfPt(o, u, v)); } }
   return ghost && o.sym ? P.concat(P.map(q => [q[0], -q[1], q[2]])) : P; }
+const collecting = () => pending && pending.kind === 'sel';
+const selCount = () => hint(`${selObjs.length} objet(s) choisi(s) · cliquez-en d’autres, puis Entrée ou clic droit pour valider (Ctrl+clic : retirer).`);
 function selectIds(ids, e) { ids = withGroups(ids);
+  if (collecting() && !(e.ctrlKey || e.metaKey)) e = {shiftKey: true};
   if (e.ctrlKey || e.metaKey) selObjs = selObjs.filter(x => !ids.includes(x)); else if (e.shiftKey) selObjs = [...new Set([...selObjs, ...ids])]; else selObjs = ids;
   if (!e.shiftKey && !(e.ctrlKey || e.metaKey)) selCV.clear(); }
 
@@ -2906,7 +2912,7 @@ for (const p of Object.values(panes)) {
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
       const o = objAt(p, e); if (!o) return; const c = cvAt(p, e, o); if (!c) return; pointsOn.add(o.id); const k = key(o.id, c.i, c.j); selCV.has(k) ? selCV.delete(k) : selCV.add(k); refresh(o); ui(); return; }
-    if (!ctrl && !e.shiftKey) { const g = gzHit(p, e); if (g && gzStart(p, e, g)) return; }
+    if (!ctrl && !e.shiftKey && !pending) { const g = gzHit(p, e); if (g && gzStart(p, e, g)) return; }
     const hit = cvAt(p, e);
     if (hit) {
       const k = key(hit.o.id, hit.i, hit.j);
@@ -2917,8 +2923,11 @@ for (const p of Object.values(panes)) {
       drag = {kind: 'cv', p, n: [dir.x, dir.y, dir.z], start: q.slice(0, 3), orig, moved: false, ex: e.clientX, ey: e.clientY};
       el.setPointerCapture(e.pointerId); new Set([...selCV].map(s => +s.split('|')[0])).forEach(id => refresh(byId(id))); ui(); return;
     }
-    const h = objHit(p, e);
-    if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey}; el.setPointerCapture(e.pointerId);
+    // In Wireframe a surface shows only its edges and isocurves: a click inside it still picks it (soft hit), but a drag
+    // from there draws a selection window instead of moving the surface
+    let h = objHit(p, e), soft = false;
+    if (!h) { h = objHit(p, e, o => isSrf(o), 1 << L_PICKSRF); soft = !!h; }
+    if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey, soft}; el.setPointerCapture(e.pointerId);
       press.t = setTimeout(() => { if (!press) return; band = {p, x: press.x, y: press.y, r: el.getBoundingClientRect()}; press = null; ptBand(); }, HOLD_MS); return; }
     band = {p, x: e.clientX, y: e.clientY, r: el.getBoundingClientRect()}; el.setPointerCapture(e.pointerId);
     band.t = setTimeout(() => { if (band && !band.moved) ptBand(); }, HOLD_MS);
@@ -2929,6 +2938,8 @@ for (const p of Object.values(panes)) {
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (!drag && !band && !press && e.buttons === 0) { const g = gzHit(p, e); gzSetHot(g); el.style.cursor = g ? 'pointer' : ''; }
+    if (press && press.p === p && press.soft && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // drag from inside a wireframe surface: window
+      clearTimeout(press.t); band = {p, x: press.x, y: press.y, r: el.getBoundingClientRect(), moved: true}; press = null; }
     if (press && press.p === p && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // start dragging objects
       clearTimeout(press.t);
       if (!selObjs.includes(press.o.id)) selectIds([press.o.id], e.shiftKey ? e : {});
@@ -2963,11 +2974,11 @@ for (const p of Object.values(panes)) {
         moved.forEach(o => { o.cv = d.orig.get(o.id); refresh(o); }); objs.push(...copies); selObjs = copies.map(o => o.id); objs.forEach(refresh); record(`${copies.length} objet(s) copié(s).`); }
       else record(d.kind === 'obj' ? 'Objet(s) déplacé(s).' : 'Points déplacés.');
       return; }
-    if (press) { const pr = press; press = null; clearTimeout(pr.t); selectIds([pr.o.id], e); objs.forEach(refresh); ui(); return; }
+    if (press) { const pr = press; press = null; clearTimeout(pr.t); selectIds([pr.o.id], e); objs.forEach(refresh); ui(); if (collecting()) selCount(); return; }
     if (!band) return; const b = band; band = null; clearTimeout(b.t); $('#band').style.display = 'none'; $('#band').classList.remove('pts'); el.style.cursor = '';
     const ctrl = e.ctrlKey || e.metaKey;
     if (b.pts && Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) return hint('Fenêtre de points : maintenez puis glissez pour entourer des points de contrôle.');
-    if (Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) { if (!e.shiftKey && !ctrl) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); } return; }
+    if (Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) { if (!e.shiftKey && !ctrl && !collecting()) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); } return; }
     const m = {w: b.r.width, h: b.r.height}, x0 = Math.min(b.x, e.clientX) - b.r.left, x1 = Math.max(b.x, e.clientX) - b.r.left, y0 = Math.min(b.y, e.clientY) - b.r.top, y1 = Math.max(b.y, e.clientY) - b.r.top;
     const inside = q => { const s = proj(p, q, m); return s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1 && s[2] < 1; }, crossing = e.clientX < b.x;
     const keys = []; for (const id of pointsOn) { const o = byId(id); if (o && shown(o) && !locked(o)) eachCV(o, (q, i, j) => inside(q) && keys.push(key(id, i, j))); }
@@ -2976,7 +2987,7 @@ for (const p of Object.values(panes)) {
     if (b.pts && !keys.length) { hint('Aucun point de contrôle dans la fenêtre.'); objs.forEach(refresh); ui(); return; }
     if (keys.length) { if (!e.shiftKey && !ctrl) selCV.clear(); keys.forEach(k => ctrl ? selCV.delete(k) : selCV.add(k)); hint(`${selCV.size} point(s) sélectionné(s).`); }
     else { const ids = objs.filter(o => shown(o) && !locked(o) && (crossing ? sampleObj(o, true).some(inside) : sampleObj(o).every(inside))).map(o => o.id);
-      selectIds(ids, e); hint(`${crossing ? 'Sélection croisée' : 'Fenêtre'} : ${selObjs.length} objet(s) sélectionné(s).`); }
+      selectIds(ids, e); if (collecting()) selCount(); else hint(`${crossing ? 'Sélection croisée' : 'Fenêtre'} : ${selObjs.length} objet(s) sélectionné(s).`); }
     objs.forEach(refresh); ui();
   });
 }
