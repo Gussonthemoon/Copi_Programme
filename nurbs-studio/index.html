@@ -131,6 +131,7 @@ summary{cursor:pointer;font-size:11px;font-weight:600;color:var(--mut);padding:6
     <button class="b" data-tool="extrude">Extrusion</button>
     <button class="b" data-tool="sweep">Balayage</button>
     <button class="b" data-tool="match">Raccord G0/G1</button>
+    <button class="b" data-tool="trim">Ajuster (trim)</button>
   </div>
   <h2>Édition</h2>
   <div class="tools">
@@ -1672,20 +1673,103 @@ const hullMat = new T.LineBasicMaterial({color: 0xc0508a, depthTest: false, tran
 const disp = new Map();
 function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
 
-function tessSurface(o, wantK) {
+// Trim loops live in the surface parameter space (u, v). Signed distance: negative inside a hole.
+const loopsOf = o => (o.trims || []).map(t => { const bb = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [u, v] of t.uv) { bb[0] = Math.min(bb[0], u); bb[1] = Math.min(bb[1], v); bb[2] = Math.max(bb[2], u); bb[3] = Math.max(bb[3], v); }
+  return {uv: t.uv, bb}; });
+function trimD(loops, u, v) {
+  let best = Infinity;
+  for (const L of loops) {
+    const b = L.bb, dx = Math.max(b[0] - u, 0, u - b[2]), dy = Math.max(b[1] - v, 0, v - b[3]); let d;
+    if (dx > 0 || dy > 0) d = Math.hypot(dx, dy);
+    else { let inside = false, m = Infinity; const P = L.uv;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const xi = P[i][0], yi = P[i][1], xj = P[j][0], yj = P[j][1];
+        if ((yi > v) !== (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi) inside = !inside;
+        const ex = xi - xj, ey = yi - yj, l2 = ex * ex + ey * ey || 1e-18, t = clamp(((u - xj) * ex + (v - yj) * ey) / l2, 0, 1);
+        m = Math.min(m, Math.hypot(u - xj - t * ex, v - yj - t * ey)); }
+      d = inside ? -m : m; }
+    if (d < best) best = d;
+  }
+  return best;
+}
+function tessSurface(o, wantK, noTrim) {
   const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-  const RU = resFor(nu, o.pu), RV = resFor(nv, o.pv), pos = [], nor = [], kv = [], idx = [];
-  for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) {
-    const u = u0 + (u1 - u0) * i / RU, v = v0 + (v1 - v0) * j / RV, r = srfD(o, u, v, wantK ? 2 : 1);
-    let n = cross(r.Su, r.Sv);
-    if (len(n) < 1e-10) { const uu = u + (i < RU / 2 ? 1 : -1) * 2e-3 * (u1 - u0), vv = v + (j < RV / 2 ? 1 : -1) * 2e-3 * (v1 - v0), r2 = srfD(o, uu, vv, 1); n = cross(r2.Su, r2.Sv); }
-    n = norm(n); pos.push(...r.S); nor.push(...n);
+  const trimmed = !noTrim && o.trims && o.trims.length;
+  const RU = trimmed ? Math.max(60, Math.round(resFor(nu, o.pu) * 1.6)) : resFor(nu, o.pu), RV = trimmed ? Math.max(60, Math.round(resFor(nv, o.pv) * 1.6)) : resFor(nv, o.pv);
+  const pos = [], nor = [], kv = [], uv = [], idx = [];
+  const vert = (u, v) => {
+    const r = srfD(o, u, v, wantK ? 2 : 1); let n = cross(r.Su, r.Sv);
+    if (len(n) < 1e-10) { const uu = u + (u < (u0 + u1) / 2 ? 1 : -1) * 2e-3 * (u1 - u0), vv = v + (v < (v0 + v1) / 2 ? 1 : -1) * 2e-3 * (v1 - v0), r2 = srfD(o, uu, vv, 1); n = cross(r2.Su, r2.Sv); }
+    n = norm(n); pos.push(...r.S); nor.push(...n); uv.push(u, v);
     if (wantK) { const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), L = dot(r.Suu, n), M = dot(r.Suv, n), N = dot(r.Svv, n), den = E * G - F * F || 1e-12;
       kv.push(wantK === 'gauss' ? (L * N - M * M) / den : (E * N - 2 * F * M + G * L) / (2 * den)); }
+    return pos.length / 3 - 1;
+  };
+  for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) vert(u0 + (u1 - u0) * i / RU, v0 + (v1 - v0) * j / RV);
+  if (!trimmed) {
+    for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) { const a = i * (RV + 1) + j, b = a + RV + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    return {pos, nor, kv, uv, idx, RU, RV};
   }
-  for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) { const a = i * (RV + 1) + j, b = a + RV + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
-  return {pos, nor, kv, idx, RU, RV};
+  // Clip every grid cell against the trim field (marching squares style), sharing the new edge vertices.
+  const loops = loopsOf(o), ng = pos.length / 3, D = new Float64Array(ng), cache = new Map();
+  for (let k = 0; k < ng; k++) D[k] = trimD(loops, uv[2 * k], uv[2 * k + 1]);
+  const mid = (a, b) => { const kk = a < b ? a + '_' + b : b + '_' + a; let r = cache.get(kk);
+    if (r === undefined) { let lo = 0, hi = 1; const ua = uv[2 * a], va = uv[2 * a + 1], du = uv[2 * b] - ua, dv = uv[2 * b + 1] - va;
+      for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if ((trimD(loops, ua + du * m, va + dv * m) >= 0) === (D[a] >= 0)) lo = m; else hi = m; }
+      const t = (lo + hi) / 2; r = vert(uv[2 * a] + (uv[2 * b] - uv[2 * a]) * t, uv[2 * a + 1] + (uv[2 * b + 1] - uv[2 * a + 1]) * t); cache.set(kk, r); }
+    return r; };
+  for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) {
+    const a = i * (RV + 1) + j, b = a + RV + 1, c = [a, b, b + 1, a + 1], n = c.filter(k => D[k] >= 0).length;
+    if (n === 4) { idx.push(a, b, a + 1, b, b + 1, a + 1); continue; }
+    if (n === 0) continue;
+    const poly = [];
+    for (let q = 0; q < 4; q++) { const k = c[q], k2 = c[(q + 1) % 4]; if (D[k] >= 0) poly.push(k); if ((D[k] >= 0) !== (D[k2] >= 0)) poly.push(mid(k, k2)); }
+    for (let t = 1; t < poly.length - 1; t++) idx.push(poly[0], poly[t], poly[t + 1]);
+  }
+  // Boundary edges of the trimmed mesh (outer border and hole borders), directed as in their triangle.
+  const cnt = new Map(), ek = (x, y) => x < y ? x + '_' + y : y + '_' + x;
+  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) { const k = ek(idx[t + e], idx[t + (e + 1) % 3]); cnt.set(k, (cnt.get(k) || 0) + 1); }
+  const bnd = [];
+  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) { const x = idx[t + e], y = idx[t + (e + 1) % 3]; if (cnt.get(ek(x, y)) === 1) bnd.push([x, y]); }
+  return {pos, nor, kv, uv, idx, RU, RV, bnd};
 }
+// Closed boundary loops in (u, v): outer loop first, counter-clockwise; holes clockwise.
+function trimLoops(o) {
+  const t = tessSurface(o, false), next = new Map(); t.bnd.forEach(([a, b]) => next.set(a, b));
+  const seen = new Set(), loops = [];
+  for (const [a] of t.bnd) { if (seen.has(a)) continue; const L = []; let k = a, guard = 0;
+    while (!seen.has(k) && next.has(k) && guard++ < 1e5) { seen.add(k); L.push([t.uv[2 * k], t.uv[2 * k + 1]]); k = next.get(k); }
+    if (k === a && L.length > 2) loops.push(L); }
+  const area = L => { let s = 0; for (let i = 0, j = L.length - 1; i < L.length; j = i++) s += (L[j][0] - L[i][0]) * (L[j][1] + L[i][1]); return s / 2; };
+  loops.sort((x, y) => Math.abs(area(y)) - Math.abs(area(x)));
+  return loops.map((L, i) => { const ccw = area(L) > 0; const M = (i === 0) === ccw ? L : L.slice().reverse(); return [...M, M[0]]; });
+}
+// Project points along a direction onto a surface: returns their (u, v). Points that miss land just outside the edge.
+function projectUV(o, pts, dir) {
+  dir = norm(dir); const e1 = norm(Math.abs(dir[0]) < 0.9 ? cross(dir, [1, 0, 0]) : cross(dir, [0, 1, 0])), e2 = cross(dir, e1);
+  const g = tessSurface(o, false, true), nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
+  const bb = new T.Box3().setFromArray(g.pos), tol = 1e-4 * Math.max(bb.getSize(new T.Vector3()).length(), 1e-6), ng = g.pos.length / 3;
+  let hits = 0;
+  const uv = pts.map(P => {
+    let bd = Infinity, u = u0, v = v0;
+    for (let k = 0; k < ng; k++) { const w = [g.pos[3 * k] - P[0], g.pos[3 * k + 1] - P[1], g.pos[3 * k + 2] - P[2]], a = dot(w, e1), b = dot(w, e2), d = a * a + b * b;
+      if (d < bd) { bd = d; u = g.uv[2 * k]; v = g.uv[2 * k + 1]; } }
+    let res = Infinity;
+    for (let it = 0; it < 30; it++) {
+      const r = srfD(o, u, v, 1), w = sub(r.S, P), F1 = dot(w, e1), F2 = dot(w, e2); res = Math.hypot(F1, F2); if (res < 1e-10) break;
+      const a = dot(r.Su, e1), b = dot(r.Sv, e1), c = dot(r.Su, e2), d = dot(r.Sv, e2), det = a * d - b * c; if (Math.abs(det) < 1e-14) break;
+      u = clamp(u - (d * F1 - b * F2) / det, u0, u1); v = clamp(v - (-c * F1 + a * F2) / det, v0, v1);
+    }
+    if (res < tol) hits++;
+    else { const eu = (u1 - u0) * 1e-6, ev = (v1 - v0) * 1e-6;
+      if (u <= u0 + eu) u = u0 - 0.03 * (u1 - u0); else if (u >= u1 - eu) u = u1 + 0.03 * (u1 - u0);
+      if (v <= v0 + ev) v = v0 - 0.03 * (v1 - v0); else if (v >= v1 - ev) v = v1 + 0.03 * (v1 - v0); }
+    return [u, v];
+  });
+  return {uv, hits};
+}
+function sampleClosed(c, n = 160) { const [a, b] = dom(c.k, c.p, c.cv.length), P = []; for (let i = 0; i <= n; i++) P.push(crvPt(c, a + (b - a) * i / n));
+  if (dist(P[0], P[n]) < 1e-6) P.pop(); return P; }
 function kColors(kv) {
   const abs = kv.map(Math.abs).filter(isFinite).sort((a, b) => a - b), s = (abs[Math.floor(abs.length * 0.9)] || 1) * Math.pow(10, -kScale) || 1, c = new T.Color(), out = [];
   for (const k of kv) { const t = clamp((isFinite(k) ? k : 0) / s, -1, 1); c.setHSL((1 - (t + 1) / 2) * 0.68, 0.85, 0.52); out.push(c.r, c.g, c.b); }
@@ -1693,9 +1777,9 @@ function kColors(kv) {
 }
 function isoLines(o) {
   const nu = o.cv.length, nv = o.cv[0].length, P = [], [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48;
-  for (const u of uk) for (let j = 0; j < SEG; j++) P.push(...srfPt(o, u, v0 + (v1 - v0) * j / SEG), ...srfPt(o, u, v0 + (v1 - v0) * (j + 1) / SEG));
-  for (const v of vk) for (let i = 0; i < SEG; i++) P.push(...srfPt(o, u0 + (u1 - u0) * i / SEG, v), ...srfPt(o, u0 + (u1 - u0) * (i + 1) / SEG, v));
+  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48, L = loopsOf(o), keep = (u, v) => !L.length || trimD(L, u, v) >= 0;
+  for (const u of uk) for (let j = 0; j < SEG; j++) { const va = v0 + (v1 - v0) * j / SEG, vb = v0 + (v1 - v0) * (j + 1) / SEG; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
+  for (const v of vk) for (let i = 0; i < SEG; i++) { const ua = u0 + (u1 - u0) * i / SEG, ub = u0 + (u1 - u0) * (i + 1) / SEG; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
   return P;
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && x.material !== zebraMat && x.material !== ptsMat && x.material !== hullMat) x.material.dispose(); }); }
@@ -1704,8 +1788,9 @@ function refresh(o) {
   if (!o || !objs.includes(o) || !o.vis) { req(); return; }
   const g = new T.Group(), sel = selObjs.includes(o.id), body = new T.Group(); g.add(body); g.userData.oid = o.id;
   if (o.type === 'surface') {
+    const trimmed = o.trims && o.trims.length, wantK = mode === 'gauss' || mode === 'mean' ? mode : false, t = mode !== 'wire' || trimmed ? tessSurface(o, wantK) : null;
     if (mode !== 'wire') {
-      const wantK = mode === 'gauss' || mode === 'mean' ? mode : false, t = tessSurface(o, wantK), geo = new T.BufferGeometry();
+      const geo = new T.BufferGeometry();
       geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setIndex(t.idx);
       let mat;
       if (mode === 'zebra') mat = zebraMat;
@@ -1713,6 +1798,9 @@ function refresh(o) {
       else mat = new T.MeshPhysicalMaterial({color: o.color, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, side: T.DoubleSide, emissive: sel ? 0x0d3a33 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
       const m = new T.Mesh(geo, mat); m.userData.oid = o.id; body.add(m);
     }
+    if (trimmed) { const B = []; t.bnd.forEach(([a, b]) => { const P = t.pos; B.push(P[3 * a], P[3 * a + 1], P[3 * a + 2], P[3 * b], P[3 * b + 1], P[3 * b + 2]); });
+      const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(B, 3));
+      const l = new T.LineSegments(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : 0x0b0d0f})); l.userData.oid = o.id; body.add(l); }
     if (showIso || mode === 'wire' || sel) { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(isoLines(o), 3));
       const l = new T.LineSegments(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : mode === 'wire' ? 0xb8c0ca : 0x15181b, transparent: true, opacity: sel ? 1 : 0.6})); l.userData.oid = o.id; body.add(l); }
   } else {
@@ -1863,6 +1951,11 @@ function carTemplate() {
     return {p: 3, k: knotsClamped(8, 3), cv: zy.map(([z, y]) => [x, y, z, 1])};
   });
   const out = [], body = mkSurf(loft(secs, true, 3), 'Caisse (demi)'); body.sym = true; body.color = '#b8302c'; out.push(body);
+  body.trims = [];
+  for (const [x, nm] of [[-1.38, 'avant'], [1.38, 'arrière']]) { // wheel arches: circle drawn in side plane, projected along Z
+    const c = circle(0.43, 'XY'); c.cv = c.cv.map(q => [q[0] + x, q[1] + 0.36, 1.05, q[3]]);
+    const arch = mkCurve(c, `Passage de roue ${nm}`); arch.color = '#7fd6ff'; out.push(arch);
+    body.trims.push({uv: projectUV(body, sampleClosed(c), [0, 0, 1]).uv}); }
   for (const [x, nm] of [[-1.38, 'avant'], [1.38, 'arrière']]) for (const z of [0.83, -0.83]) {
     const c = [x, 0.34, z], s = Math.sign(z), prof = [[0, .06], [.17, .06], [.21, .1], [.3, .115], [.34, .07], [.34, -.07], [.3, -.115], [.21, -.1]];
     const pc = {p: 3, k: knotsClamped(prof.length, 3), cv: prof.map(([r, a]) => [c[0], c[1] + r, c[2] + a * s, 1])};
@@ -1873,7 +1966,7 @@ function carTemplate() {
 
 /* =================== TOOLS =================== */
 const prefs = {curveType: 'cv', curveDeg: 3, circleR: 0.5, circlePl: 'XZ', planeSize: 2, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1,
-  loftMode: 'through', loftDeg: 3, revAxis: 'Y', revAng: 360, extDir: 'Y', extDist: 0.5, insDir: 'u', insAt: '', mirPl: 'Z', g1: 'G1', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  loftMode: 'through', loftDeg: 3, revAxis: 'Y', revAng: 360, extDir: 'Y', extDist: 0.5, insDir: 'u', insAt: '', mirPl: 'Z', g1: 'G1', cX: 0, cY: 0, cZ: 0, trimDir: 'view', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
 const opts = $('#opts');
 function card(title, desc, fields, apply, label = 'Appliquer') {
   opts.innerHTML = `<h3>${title}</h3><p>${desc}</p>` + fields.map(f => `<div class="row"><label for="o_${f[0]}">${f[1]}</label>${
@@ -1889,8 +1982,16 @@ const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
 const TOOLS = {
   curve() { card('Courbe', 'Cliquez dans une vue pour poser les points. Entrée termine, Retour arrière retire le dernier, Échap annule. Les extrémités et points visibles aimantent.',
     [['curveType', 'Type', 'sel', [['cv', 'Points de contrôle'], ['ep', 'Points de passage']]], ['curveDeg', 'Degré', 'sel', [[1, '1'], [2, '2'], [3, '3'], [5, '5']]]], null); startDraw(); },
-  circle() { card('Cercle NURBS', 'Cercle rationnel exact : 9 points, degré 2, poids √2/2.', [['circleR', 'Rayon', 'number'], ['circlePl', 'Plan', 'sel', [['XZ', 'XZ (sol)'], ['XY', 'XY (côté)'], ['YZ', 'YZ (face)']]]],
-    () => add1(mkCurve(circle(prefs.circleR, prefs.circlePl), 'Cercle'), 'Cercle créé.')); },
+  circle() { card('Cercle NURBS', 'Cercle rationnel exact : 9 points, degré 2, poids √2/2. Pour un passage de roue : plan XY, centre = centre de la roue.', [['circleR', 'Rayon', 'number'], ['circlePl', 'Plan', 'sel', [['XZ', 'XZ (sol)'], ['XY', 'XY (côté)'], ['YZ', 'YZ (face)']]], ['cX', 'Centre X', 'number'], ['cY', 'Centre Y', 'number'], ['cZ', 'Centre Z', 'number']],
+    () => { const c = circle(prefs.circleR, prefs.circlePl); c.cv = c.cv.map(q => [q[0] + prefs.cX, q[1] + prefs.cY, q[2] + prefs.cZ, q[3]]); add1(mkCurve(c, 'Cercle'), 'Cercle créé.'); }); },
+  trim() { card('Ajuster (trim)', 'Sélectionnez une surface et une ou plusieurs courbes fermées. Chaque courbe est projetée sur la surface et l’intérieur est découpé. Passage de roue : cercle dessiné de côté, projection Z.',
+    [['trimDir', 'Projection', 'sel', [['view', 'Normale de la vue active'], ['Z', 'Z (vue de côté)'], ['Y', 'Y (vue de dessus)'], ['X', 'X (vue de face)']]]], () => {
+      const s = surfs()[0], cs = curves(); if (!need(s && cs.length && surfs().length === 1, 'Ajuster : sélectionnez une surface et au moins une courbe fermée.')) return;
+      const dir = prefs.trimDir === 'view' ? active.n : AX[prefs.trimDir]; let open = 0, added = 0;
+      for (const c of cs) { const pts = sampleClosed(c); if (dist(crvPt(c, 0), crvPt(c, 1)) > 1e-6) open++;
+        const r = projectUV(s, pts, dir); if (!r.hits) continue; s.trims = (s.trims || []).concat([{uv: r.uv}]); added++; }
+      if (!added) return hint('Aucune courbe ne se projette sur la surface dans cette direction.', 'err');
+      selObjs = [s.id]; objs.forEach(refresh); record(`${added} découpe(s) appliquée(s)` + (open ? ` (${open} courbe(s) ouverte(s), fermée(s) automatiquement).` : '.')); }); },
   plane() { card('Plan', 'Surface plane à densifier puis sculpter.', [['planeSize', 'Taille', 'number'], ['planeN', 'Points par côté', 'number'], ['planeDeg', 'Degré', 'number']], () => {
     const n = clamp(Math.round(prefs.planeN), 2, 30), p = clamp(Math.round(prefs.planeDeg), 1, Math.min(7, n - 1)), S = prefs.planeSize, cv = [];
     for (let i = 0; i < n; i++) { cv.push([]); for (let j = 0; j < n; j++) cv[i].push([(i / (n - 1) - .5) * S, 0, (j / (n - 1) - .5) * S, 1]); }
@@ -1954,10 +2055,10 @@ const TOOLS = {
           refresh(o); }
         selCV.clear(); record('Reconstruit.'); }); },
   reverse() { const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Inverser : sélectionnez un objet.')) return;
-    for (const o of sel) { if (o.type === 'curve') Object.assign(o, reverseCurve(o)); else { o.cv = o.cv.slice().reverse(); o.ku = o.ku.slice().reverse().map(x => 1 - x); } refresh(o); }
+    for (const o of sel) { if (o.type === 'curve') Object.assign(o, reverseCurve(o)); else { o.cv = o.cv.slice().reverse(); o.ku = o.ku.slice().reverse().map(x => 1 - x); if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [1 - u, v])); } refresh(o); }
     selCV.clear(); record('Direction inversée (U pour les surfaces).'); },
   swapuv() { const ss = surfs(); if (!need(ss.length, 'Échanger U/V : sélectionnez une surface.')) return;
-    for (const o of ss) { o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; refresh(o); }
+    for (const o of ss) { o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [v, u])); refresh(o); }
     selCV.clear(); record('U et V échangés.'); },
   mirror() { card('Miroir', 'Crée une copie symétrique. Pour une carrosserie, préférez la case Symétrie des propriétés (copie live).', [['mirPl', 'Plan', 'sel', [['Z', 'XY (z = 0)'], ['X', 'YZ (x = 0)'], ['Y', 'XZ (y = 0)']]]], () => {
       const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Miroir : sélectionnez un objet.')) return;
@@ -2150,9 +2251,10 @@ function props() {
   <div class="row"><label for="pCol">Couleur</label><input type="color" id="pCol" value="${esc(o.color)}"></div>
   <div class="row"><label for="pSym">Symétrie live (z = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>
   ${o.type === 'curve' ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
-  : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>`}`;
+  : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Retirer les découpes</button></div>` : ''}`}`;
   $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
   $('#pCol').onchange = e => { o.color = e.target.value; refresh(o); record(); };
+  if ($('#pUntrim')) $('#pUntrim').onclick = () => { o.trims = []; refresh(o); record('Découpes retirées.'); };
   $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur z = 0 restent sur le plan.' : 'Symétrie désactivée.'); };
 }
 function cvPanel() {
@@ -2199,22 +2301,27 @@ function toIGES() {
   const pack = (tokens, w) => { const out = []; let cur = ''; tokens.forEach((t, i) => { const s = t + (i === tokens.length - 1 ? ';' : ','); if (cur && cur.length + s.length > w) { out.push(cur); cur = ''; } cur += s; }); if (cur) out.push(cur); return out; };
   const d = new Date(), ds = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
   let maxc = 1; list.forEach(o => (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(q => maxc = Math.max(maxc, ...q.slice(0, 3).map(Math.abs))));
-  const S = ['Atelier NURBS - export IGES 5.3 (entites 126 et 128)'];
+  const S = ['Atelier NURBS - export IGES 5.3 (entites 126, 128, 142, 144)'];
   const G = pack([Hs(','), Hs(';'), Hs('atelier-nurbs'), Hs('export.igs'), Hs('Atelier NURBS'), Hs('1.0'), '32', '38', '6', '308', '15', Hs('atelier-nurbs'), '1.0', '6', Hs('M'), '1', '0.001', Hs(ds), '1.0E-6', f(maxc * 2), '', '', '11', '0', Hs(ds)], 72);
-  const D = [], P = [];
-  list.forEach((o, n) => {
-    let tok;
-    if (o.type === 'curve') { const pts = o.cv, poly = pts.every(q => q[3] === 1) ? 1 : 0, [a, b] = dom(o.k, o.p, pts.length);
-      tok = ['126', pts.length - 1, o.p, 0, 0, poly, 0, ...o.k.map(f), ...pts.map(q => f(q[3])), ...pts.flatMap(q => q.slice(0, 3).map(f)), f(a), f(b), '0.0', '0.0', '1.0']; }
-    else { const nu = o.cv.length, nv = o.cv[0].length, ord = []; for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) ord.push(o.cv[i][j]);
-      const poly = ord.every(q => q[3] === 1) ? 1 : 0, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-      tok = ['128', nu - 1, nv - 1, o.pu, o.pv, 0, 0, poly, 0, 0, ...o.ku.map(f), ...o.kv.map(f), ...ord.map(q => f(q[3])), ...ord.flatMap(q => q.slice(0, 3).map(f)), f(u0), f(u1), f(v0), f(v1)]; }
-    const lines = pack(tok.map(String), 64), de = 2 * n + 1, pStart = P.length + 1;
+  const D = [], P = [], F = v => String(v).padStart(8); let cnt = 0;
+  const ent = (type, tok, status, label) => { const de = 2 * cnt + 1; cnt++; const lines = pack(tok.map(String), 64), pStart = P.length + 1;
     lines.forEach(l => P.push(l.padEnd(64) + String(de).padStart(8) + 'P' + pad7(P.length + 1)));
-    const F = v => String(v).padStart(8), type = o.type === 'curve' ? 126 : 128;
-    D.push(F(type) + F(pStart) + F(0) + F(0) + F(0) + F(0) + F(0) + F(0) + '00000000' + 'D' + pad7(de));
-    D.push(F(type) + F(0) + F(0) + F(lines.length) + F(0) + ' '.repeat(16) + (o.type === 'curve' ? 'CURVE' : 'SURFACE').padStart(8) + F(n + 1) + 'D' + pad7(de + 1));
-  });
+    D.push(F(type) + F(pStart) + F(0) + F(0) + F(0) + F(0) + F(0) + F(0) + status + 'D' + pad7(de));
+    D.push(F(type) + F(0) + F(0) + F(lines.length) + F(0) + ' '.repeat(16) + label.padStart(8) + F(cnt) + 'D' + pad7(de + 1));
+    return de; };
+  for (const o of list) {
+    if (o.type === 'curve') { const pts = o.cv, poly = pts.every(q => q[3] === 1) ? 1 : 0, [a, b] = dom(o.k, o.p, pts.length);
+      ent(126, ['126', pts.length - 1, o.p, 0, 0, poly, 0, ...o.k.map(f), ...pts.map(q => f(q[3])), ...pts.flatMap(q => q.slice(0, 3).map(f)), f(a), f(b), '0.0', '0.0', '1.0'], '00000000', 'CURVE'); continue; }
+    const nu = o.cv.length, nv = o.cv[0].length, ord = []; for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) ord.push(o.cv[i][j]);
+    const poly = ord.every(q => q[3] === 1) ? 1 : 0, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), trimmed = o.trims && o.trims.length;
+    const sde = ent(128, ['128', nu - 1, nv - 1, o.pu, o.pv, 0, 0, poly, 0, 0, ...o.ku.map(f), ...o.kv.map(f), ...ord.map(q => f(q[3])), ...ord.flatMap(q => q.slice(0, 3).map(f)), f(u0), f(u1), f(v0), f(v1)], trimmed ? '00010000' : '00000000', 'SURFACE');
+    if (!trimmed) continue;
+    const loops = trimLoops(o); if (!loops.length) continue;
+    const crv = loops.map(L => { const n = L.length, kn = [0, ...L.map((_, i) => i / (n - 1)), 1];
+      const pde = ent(126, ['126', n - 1, 1, 1, 1, 1, 0, ...kn.map(f), ...L.map(() => '1.0'), ...L.flatMap(q => [f(q[0]), f(q[1]), '0.0']), '0.0', '1.0', '0.0', '0.0', '1.0'], '00010500', 'UVCURVE');
+      return ent(142, ['142', 1, sde, pde, 0, 1], '00010000', 'CRVONSRF'); });
+    ent(144, ['144', sde, 1, crv.length - 1, crv[0], ...crv.slice(1)], '00000000', 'TRIMSRF');
+  }
   const out = [...S.map((l, i) => l.padEnd(72) + 'S' + pad7(i + 1)), ...G.map((l, i) => l.padEnd(72) + 'G' + pad7(i + 1)), ...D, ...P,
     ('S' + pad7(S.length) + 'G' + pad7(G.length) + 'D' + pad7(D.length) + 'P' + pad7(P.length)).padEnd(72) + 'T0000001'];
   return out.join('\n') + '\n';
@@ -2245,7 +2352,7 @@ const CMD = {
   new() { objs = []; selObjs = []; selCV.clear(); pointsOn.clear(); refreshAll(); record('Nouvelle scène (Annuler pour revenir).'); },
   open() { $('#fileIn').click(); },
   save() { modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts), rechargeable avec Ouvrir. La scène est aussi sauvegardée automatiquement dans ce navigateur.', JSON.stringify({app: 'atelier-nurbs', v: 1, objs, nextId}), 'scene-nurbs.json', 'application/json'); },
-  iges() { modal('Export IGES', 'NURBS exactes (courbes 126, surfaces 128), unités en mètres, symétries incluses. Lisible par Rhino, Alias, Fusion, CATIA, FreeCAD.', toIGES(), 'modele.igs', 'model/iges'); },
+  iges() { modal('Export IGES', 'NURBS exactes (courbes 126, surfaces 128, surfaces ajustées 144), unités en mètres, symétries incluses. Lisible par Rhino, Alias, Fusion, CATIA, FreeCAD.', toIGES(), 'modele.igs', 'model/iges'); },
   obj() { modal('Export OBJ', 'Maillage tessellé avec normales, à la qualité d’affichage courante. Symétries incluses.', toOBJ(), 'modele.obj', 'text/plain'); },
   undo, redo, frame,
   help() { $('#mt').textContent = 'Raccourcis et souris'; $('#mp').textContent = 'Clic gauche sélectionne ou déplace, clic droit tourne (perspective) ou déplace la vue (orthos), molette zoome.';
