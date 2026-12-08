@@ -2669,16 +2669,66 @@ defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes 
       const t = P.closed ? (inPoly(h.uv, P.A) ? {uv: P.A} : {uv: P.A, keep: 'in'}) : {uv: inPoly(h.uv, P.A) ? P.A : P.B}; o.trims = (o.trims || []).concat([t]); }
     if (!done) { hint('Les courbes ne se projettent pas sur cette surface dans la direction de cette vue.', 'err'); continue; }
     n++; refresh(o); record('Surface ajustée (Untrim pour revenir).'); } });
-defCmd('Split', ['Diviser'], 'Divise une surface en deux avec des courbes', async () => {
-  const ss = await selectObjs(isSrf, 'la surface à diviser'); if (!ss) return; const s = ss[0];
-  let cut = selObjs.map(byId).filter(o => o && isCrv(o));
-  if (!cut.length) { selObjs = [s.id]; objs.forEach(refresh); ui(); if (await ask('sel', 'Sélectionnez les courbes de coupe') === null) return; cut = selObjs.map(byId).filter(o => o && isCrv(o)); }
+// Where curve B crosses curve A: knot parameters on A. Real 3D crossings first; when there are none, the crossings
+// seen along `dir` (the active view), as Trim does for surfaces.
+function crvCrossings(A, B, dir) {
+  const N = 160, [a0, a1] = dom(A.k, A.p, A.cv.length), [b0, b1] = dom(B.k, B.p, B.cv.length);
+  const ua = i => a0 + (a1 - a0) * i / N, ub = i => b0 + (b1 - b0) * i / N, PA = [], PB = [];
+  for (let i = 0; i <= N; i++) { PA.push(crvPt(A, ua(i))); PB.push(crvPt(B, ub(i))); }
+  const box = new T.Box3(); [...PA, ...PB].forEach(q => box.expandByPoint(new T.Vector3(...q)));
+  const tol = Math.max(1e-5, 1e-4 * box.getSize(new T.Vector3()).length());
+  for (const d of dir ? [null, norm(dir)] : [null]) {
+    const fl = q => d ? sub(q, mul(d, dot(q, d))) : q, FA = PA.map(fl), FB = PB.map(fl), out = [];
+    const gap = (s, t) => sub(fl(crvPt(A, s)), fl(crvPt(B, t)));
+    for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
+      const r = segSeg(FA[i], FA[i + 1], FB[k], FB[k + 1]); if (r.d > 2 * (dist(FA[i], FA[i + 1]) + dist(FB[k], FB[k + 1])) + tol) continue;
+      // Gauss-Newton on the gap, from the crossing of the two polyline segments
+      let s = ua(i + r.s), t = ub(k + r.t); const hs = (a1 - a0) * 1e-6, ht = (b1 - b0) * 1e-6;
+      for (let it = 0; it < 30; it++) { const g = gap(s, t), Js = mul(sub(gap(s + hs, t), g), 1 / hs), Jt = mul(sub(gap(s, t + ht), g), 1 / ht);
+        const A11 = dot(Js, Js), A12 = dot(Js, Jt), A22 = dot(Jt, Jt), b1_ = -dot(Js, g), b2 = dot(Jt, g) * -1, det = A11 * A22 - A12 * A12; if (Math.abs(det) < 1e-30) break;
+        const ds = (b1_ * A22 - A12 * b2) / det, dt = (A11 * b2 - A12 * b1_) / det; s = clamp(s + ds, a0, a1); t = clamp(t + dt, b0, b1); if (Math.abs(ds) < 1e-12 && Math.abs(dt) < 1e-12) break; }
+      if (len(gap(s, t)) < tol && !out.some(x => Math.abs(x - s) < (a1 - a0) * 1e-5)) out.push(s); }
+    if (out.length) return out.sort((x, y) => x - y); }
+  return []; }
+// Closest points of segments PQ and RS: parameters s, t in [0, 1] (in units of each segment) and distance
+function segSeg(P, Q, Rr, S) { const u = sub(Q, P), v = sub(S, Rr), w = sub(P, Rr), a = dot(u, u), b = dot(u, v), c = dot(v, v), d = dot(u, w), e = dot(v, w), D = a * c - b * b;
+  let s = D > 1e-20 ? clamp((b * e - c * d) / D, 0, 1) : 0, t = c > 1e-20 ? clamp((b * s + e) / c, 0, 1) : 0; s = a > 1e-20 ? clamp((b * t - d) / a, 0, 1) : 0;
+  return {s, t, d: dist(add(P, mul(u, s)), add(Rr, mul(v, t)))}; }
+// Cut a curve at knot parameters (exact: knots inserted up to the degree, then the control points shared out)
+function splitCrvAt(c, us) {
+  let cur = {p: c.p, k: c.k.slice(), cv: c.cv.map(q => q.slice())}; const out = [], p = c.p;
+  for (const u of us) { let m = cur.k.filter(x => Math.abs(x - u) < 1e-12).length;
+    for (; m < p; m++) { const r = insertKnot(cur.cv, p, cur.k, u); cur = {p, cv: r.P, k: r.U}; }
+    const s0 = cur.k.findIndex(x => Math.abs(x - u) < 1e-12), U = Array(p + 1).fill(u);
+    out.push({p, cv: cur.cv.slice(0, s0), k: [...cur.k.slice(0, s0), ...U]}); cur = {p, cv: cur.cv.slice(s0 - 1), k: [...U, ...cur.k.slice(s0 + p)]}; }
+  out.push(cur);
+  return out.map(q => { const a = q.k[0], b = q.k[q.k.length - 1]; return {...q, k: q.k.map(x => (x - a) / (b - a || 1))}; }); }
+defCmd('Split', ['Diviser'], 'Divise des surfaces ou des courbes avec des courbes de coupe', async () => {
+  const pre = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); let tg, cut;
+  if (pre.some(isSrf) && pre.some(isCrv)) { tg = pre.filter(isSrf); cut = pre.filter(isCrv); }  // surface + its cutting curves preselected
+  else { tg = await selectObjs(() => true, 'les objets à diviser (surfaces ou courbes)'); if (!tg) return;
+    selObjs = []; selCV.clear(); objs.forEach(refresh); ui();
+    if (await ask('sel', 'Sélectionnez les courbes de coupe') === null) return;
+    cut = selObjs.map(byId).filter(o => o && isCrv(o) && !tg.includes(o)); }
   if (!need(cut.length, 'Diviser : aucune courbe de coupe.')) return;
-  const dir = viewDir(active), A = [], B = [];
-  for (const c of cut) { const P = trimPolys(s, c, dir); if (!P) continue; A.push({uv: P.A}); B.push(P.closed ? {uv: P.A, keep: 'in'} : {uv: P.B}); }
-  if (!need(A.length, 'Les courbes ne se projettent pas sur la surface dans la direction de la vue active.')) return;
-  const [copy] = cloneObjs([s]); copy.name = s.name + ' (partie 2)'; copy.trims = (s.trims || []).concat(B); s.trims = (s.trims || []).concat(A);
-  objs.push(copy); selObjs = [s.id, copy.id]; refresh(s); refresh(copy); record('Surface divisée en 2 parties.'); });
+  const dir = viewDir(active), made = [], msg = []; let nCrv = 0;
+  for (const o of tg) {
+    if (isSrf(o)) { const A = [], B = [];
+      for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; A.push({uv: P.A}); B.push(P.closed ? {uv: P.A, keep: 'in'} : {uv: P.B}); }
+      if (!A.length) { msg.push(`${o.name} : les courbes ne se projettent pas dessus dans la direction de la vue`); continue; }
+      const [copy] = cloneObjs([o]); copy.name = o.name + ' (partie 2)'; copy.trims = (o.trims || []).concat(B); o.trims = (o.trims || []).concat(A);
+      objs.push(copy); made.push(o.id, copy.id); refresh(o); refresh(copy); continue; }
+    const [a0, a1] = dom(o.k, o.p, o.cv.length), eps = (a1 - a0) * 1e-6;
+    const us = [...new Set(cut.flatMap(c => crvCrossings(o, c, dir)))].filter(u => u > a0 + eps && u < a1 - eps).sort((x, y) => x - y)
+      .filter((u, i, L) => !i || u - L[i - 1] > eps);
+    if (!us.length) { msg.push(`${o.name} : aucune intersection avec les courbes de coupe`); continue; }
+    let parts = splitCrvAt(o, us);
+    if (dist(crvAt(o, 0), crvAt(o, 1)) < 1e-9 && parts.length > 2) { const r = joinCurves([parts[parts.length - 1], parts[0]], 1e-6); if (r) parts = [r.c, ...parts.slice(1, -1)]; } // closed: the seam is not a cut
+    objs = objs.filter(x => x !== o); nCrv++;
+    parts.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); made.push(n.id); }); }
+  if (!made.length) return hint('Diviser : ' + msg.join(' ; ') + '.', 'err');
+  selObjs = made; refreshAll(); ui();
+  record(`Divisé : ${made.length} morceau(x)` + (nCrv ? ` (${nCrv} courbe(s) coupée(s) aux intersections)` : '') + (msg.length ? ' · ' + msg.join(' ; ') : '') + '.'); });
 defCmd('Untrim', ['AnnulerDécoupe'], 'Retire les découpes des surfaces', async () => {
   const ss = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!ss) return;
   ss.forEach(o => { o.trims = []; refresh(o); }); record('Découpes retirées.'); });
