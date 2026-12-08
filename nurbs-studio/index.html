@@ -1983,6 +1983,7 @@ function isoLines(o) {
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
 function refresh(o) {
+  if (o && isCrv(o) && objs.includes(o)) updateHistory(o);
   if (o && isSrf(o) && !linking && objs.includes(o)) propagateLinks(o);
   contDirty = true;
   const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
@@ -2322,7 +2323,7 @@ function enforceLinks(F) {
 let linking = null;
 function propagateLinks(o) { linking = new Set();
   const go = s => { if (linking.has(s.id)) return; linking.add(s.id); enforceLinks(s);
-    for (const f of objs) if (f !== s && isSrf(f) && f.links?.some(l => l.ref === s.id) && !linking.has(f.id)) { go(f); refresh(f); } };
+    for (const f of objs) if (f !== s && isSrf(f) && f.links?.some(l => l.ref === s.id) && !linking.has(f.id)) { go(f); refresh(f); histSettle(f); } };
   try { go(o); } finally { linking = null; } }
 // After Dir (U reversed) or SwapUV the edge numbers of a surface change: links follow
 function remapEdges(o, map, flip) { for (const f of objs) for (const l of f.links || []) {
@@ -2429,6 +2430,37 @@ function trimPolys(o, c, dir) {
   return {closed: false, A: [...line, ...walk(e, s, true)], B: [...line, ...walk(e, s, false)]};
 }
 
+/* =================== CONSTRUCTION HISTORY ===================
+   A surface built from curves remembers them (o.hist: operation, curve ids, options) and is rebuilt whenever one of
+   them changes: move a control point of a section or a rail and the surface follows. History ends when the surface
+   itself is edited directly (its shape no longer matches the last build) or when one of its curves is deleted. */
+const HIST = {
+  loft: (cs, h) => loft(cs, h.through, h.deg),
+  edge2: cs => loft(cs, false, 1),
+  edge4: cs => coons(cs).srf,
+  network: cs => { const r = networkSrf(cs); return r.err ? null : r.srf; },
+  revolve: ([c], h) => revolve(c, h.a, h.d, h.ang),
+  extrude: ([c], h) => extrude(c, h.v),
+  sweep1: ([rail, prof]) => sweep(prof, rail)};
+const HIST_N = {loft: 'Loft', edge2: 'EdgeSrf', edge4: 'EdgeSrf', network: 'NetworkSrf', revolve: 'Revolve', extrude: 'ExtrudeCrv', sweep1: 'Sweep1'};
+const numSig = L => { let h = 7; for (const x of L) h = (Math.imul(h, 31) + Math.round(x * 1e7)) | 0; return h; };
+const crvSig = c => numSig([c.p, ...c.k, ...c.cv.flat()]), srfSig = o => numSig([o.pu, o.pv, ...o.ku, ...o.kv, ...o.cv.flat(2), (o.trims || []).length]);
+function setHist(o, op, cs, opt = {}) { o.hist = {op, ids: cs.map(c => c.id), opt, in: cs.map(crvSig), out: srfSig(o)}; }
+const histSettle = o => { if (o && o.hist) o.hist.out = srfSig(o); };   // a change the history accepts (symmetry, a live link)
+let histBusy = false;
+function updateHistory(c) {
+  if (histBusy) return; const sig = crvSig(c);
+  for (const o of objs) { const h = o.hist; if (!h || !isSrf(o)) continue; const i = h.ids.indexOf(c.id); if (i < 0 || h.in[i] === sig) continue;
+    const cs = h.ids.map(byId); if (cs.some(x => !x || !isCrv(x))) { delete o.hist; continue; }
+    let r = null; try { r = HIST[h.op](cs, h.opt); } catch (e) { r = null; }
+    if (srfSig(o) !== h.out) { // edited since the last build: history ends, unless it was moved together with its curves (same result)
+      const same = r && r.cv && r.cv.length === o.cv.length && r.cv[0].length === o.cv[0].length && r.cv.every((row, i) => row.every((q, j) => dist(q, o.cv[i][j]) < 1e-7));
+      if (!same) { delete o.hist; hint(`Historique de « ${o.name} » arrêté : la surface a été modifiée directement.`); continue; } }
+    h.in = cs.map(crvSig); if (!r || !r.cv) { hint(`Historique de « ${o.name} » : la surface ne peut pas être refaite avec ces courbes (elle garde sa forme).`, 'err'); continue; }
+    const n0 = o.cv.length + 'x' + o.cv[0].length; Object.assign(o, {pu: r.pu, pv: r.pv, ku: r.ku, kv: r.kv, cv: r.cv});
+    if (n0 !== o.cv.length + 'x' + o.cv[0].length) for (const k of [...selCV]) if (k.startsWith(o.id + '|')) selCV.delete(k);
+    histBusy = true; try { refresh(o); } finally { histBusy = false; } h.out = srfSig(o); } }
+
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
   insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
@@ -2453,7 +2485,7 @@ const addMany = (L, msg) => { lastIds = L.map(o => o.id); objs.push(...L); selOb
 const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
 const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
 function cloneObjs(L) { const g = new Map();
-  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
+  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; delete c.hist; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
   return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && shown(o) && !locked(o)).map(o => o.id)])]; };
 const viewDir = p => { if (!p.cam.isPerspectiveCamera) return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
@@ -2613,30 +2645,31 @@ defCmd('CarBase', ['BaseVoiture', 'Voiture'], 'Ajoute la base de voiture d’exe
 defCmd('Loft', ['Lissage'], 'Surface passant par des courbes de section', async () => {
   const cs = await selectObjs(isCrv, 'les courbes de section dans l’ordre', 2); if (!cs) return;
   card('Loft', `${cs.length} courbes. Les directions sont alignées automatiquement.`, [['loftMode', 'Style', 'sel', [['through', 'Normal (passe par les courbes)'], ['loose', 'Lâche (courbes = points de contrôle)']]], ['loftDeg', 'Degré transversal', 'number']], () => {
-    closeCard(); add1(mkSurf(loft(cs, prefs.loftMode === 'through', clamp(Math.round(prefs.loftDeg), 1, 5)), 'Loft'), 'Loft créé.'); }); });
+    closeCard(); const h = {through: prefs.loftMode === 'through', deg: clamp(Math.round(prefs.loftDeg), 1, 5)}, o = mkSurf(HIST.loft(cs, h), 'Loft');
+    add1(o, 'Loft créé (historique : il suit ses courbes).'); setHist(o, 'loft', cs, h); }); });
 defCmd('NetworkSrf', ['Réseau', 'Reseau'], 'Surface à partir d’un réseau de courbes croisées (Gordon)', async () => {
   const cs = await selectObjs(isCrv, 'les courbes du réseau (2 directions)', 4); if (!cs) return;
   hint('Calcul de la surface de réseau…'); await new Promise(r => setTimeout(r, 20));
   const r = networkSrf(cs); if (r.err) return hint('NetworkSrf : ' + r.err + '.', 'err');
-  add1(mkSurf(r.srf, 'Surface de réseau'), `Surface de réseau créée (${r.nu} × ${r.nv} courbes, écart max aux courbes ${fx(r.dev * 1000, 2)} mm).`); });
+  const o = mkSurf(r.srf, 'Surface de réseau'); add1(o, `Surface de réseau créée (${r.nu} × ${r.nv} courbes, écart max aux courbes ${fx(r.dev * 1000, 2)} mm).`); setHist(o, 'network', cs); });
 defCmd('EdgeSrf', ['Bords', 'SurfaceBords'], 'Surface à partir de 2 ou 4 courbes de bord', async () => {
   const cs = await selectObjs(isCrv, '2 ou 4 courbes de bord', 2); if (!cs) return;
-  if (cs.length === 2) return add1(mkSurf(loft(cs, false, 1), 'Surface de bords'), 'Surface réglée entre 2 bords créée.');
+  if (cs.length === 2) { const o = mkSurf(HIST.edge2(cs), 'Surface de bords'); add1(o, 'Surface réglée entre 2 bords créée.'); return setHist(o, 'edge2', cs); }
   if (!need(cs.length === 4, cs.length === 3 ? 'EdgeSrf à 3 bords non pris en charge : ajoutez un 4e bord ou utilisez NetworkSrf.' : 'EdgeSrf : sélectionnez 2 ou 4 courbes.')) return;
-  const {srf, gap} = coons(cs); add1(mkSurf(srf, 'Surface de bords'), gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} m : accrochez les extrémités.` : 'Surface de bords créée.'); });
+  const {srf, gap} = coons(cs), o = mkSurf(srf, 'Surface de bords'); add1(o, gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} m : accrochez les extrémités.` : 'Surface de bords créée.'); setHist(o, 'edge4', cs); });
 defCmd('Revolve', ['Révolution', 'Revolution'], 'Révolution d’une courbe autour d’un axe', async () => {
   const cs = await selectObjs(isCrv, 'les courbes à révolutionner'); if (!cs) return;
   const a = await getPoint('Début de l’axe de révolution'); if (!a) return;
   const b = await getPoint('Fin de l’axe de révolution', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe de longueur nulle.')) return;
   const ang = await getNumber('Angle de révolution (°)', {def: prefs.revAng}); if (ang === null) return; prefs.revAng = clamp(Math.abs(ang), 1, 360);
-  addMany(cs.map(c => mkSurf(revolve(c, a, sub(b, a), prefs.revAng), 'Révolution')), 'Révolution créée.'); });
+  const h = {a, d: sub(b, a), ang: prefs.revAng}, L = cs.map(c => mkSurf(HIST.revolve([c], h), 'Révolution')); addMany(L, 'Révolution créée.'); L.forEach((o, i) => setHist(o, 'revolve', [cs[i]], h)); });
 defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendiculairement au plan de la vue', async () => {
   const cs = await selectObjs(isCrv, 'les courbes à extruder'); if (!cs) return; const cp = active, base = crvAt(cs[0], 0);
   const d = await getNumber(`Distance d’extrusion (selon la normale de ${cp.name})`, {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), cp.n) || dist(q, base)}); if (d === null) return;
-  if (!need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d; addMany(cs.map(c => mkSurf(extrude(c, mul(cp.n, d)), 'Extrusion')), 'Extrusion créée.'); });
+  if (!need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d; const h = {v: mul(cp.n, d)}, L = cs.map(c => mkSurf(HIST.extrude([c], h), 'Extrusion')); addMany(L, 'Extrusion créée.'); L.forEach((o, i) => setHist(o, 'extrude', [cs[i]], h)); });
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
   const cs = await selectObjs(isCrv, 'le rail puis le profil', 2); if (!cs) return;
-  add1(mkSurf(sweep(cs[1], cs[0]), 'Balayage'), cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); });
+  const o = mkSurf(HIST.sweep1([cs[0], cs[1]]), 'Balayage'); add1(o, cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); setHist(o, 'sweep1', [cs[0], cs[1]]); });
 defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0, G1 ou G2) entre deux bords : il est maintenu quand l’une des surfaces change', async () => {
   try {
     const a = await ask('edgepick', 'Cliquez près du bord à raccorder (cette surface s’adaptera)'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]);
@@ -2644,9 +2677,12 @@ defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure
     const gs = await getOpt('Continuité', ['G0', 'G1', 'G2'], prefs.linkG); if (!gs) return; prefs.linkG = gs;
     const F = a.o, l = {ref: b.o.id, er: b.e, ef: a.e, rev: isRev(F, a.e, b.o, b.e), g: +gs[1]};
     F.links = (F.links || []).filter(x => x.ef !== a.e).concat([l]);
-    const notes = applyLink(F, b.o, l, true); refresh(F);
+    const notes = applyLink(F, b.o, l, true); refresh(F); histSettle(F); // the live link is kept on top of the history
     record(`Raccord ${gs} vivant : « ${F.name} » (${EDGE_N[a.e]}) suit « ${b.o.name} » (${EDGE_N[b.e]})${notes.length ? ' · ' + notes.join(', ') : ''}. Déplacez les points : il reste ${gs}.`);
   } finally { markEdges([]); } });
+defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes', async () => {
+  const L = await selectObjs(o => isSrf(o) && !!o.hist, 'les surfaces dont arrêter l’historique'); if (!L) return;
+  L.forEach(o => delete o.hist); ui(); record(`Historique arrêté sur ${L.length} surface(s).`); });
 defCmd('Unlink', ['Délier', 'Delier'], 'Retire les raccords vivants des surfaces sélectionnées (leur forme reste)', async () => {
   const L = await selectObjs(isSrf, 'les surfaces à délier'); if (!L) return; let n = 0;
   for (const f of objs) if (f.links) { const k = f.links.length; f.links = f.links.filter(l => !L.includes(f) && !L.some(o => o.id === l.ref)); n += k - f.links.length; if (!f.links.length) delete f.links; }
@@ -2831,7 +2867,7 @@ function explodeCrv(c) {
   out.push(cur);
   return out.map(s => { const a = s.k[0], b = s.k[s.k.length - 1]; return {...s, k: s.k.map(x => (x - a) / (b - a || 1))}; }); }
 // The mirror half of a live-symmetry object, as a plain copy (same CV order, y negated).
-function symHalf(o) { const c = JSON.parse(JSON.stringify(o)), f = q => [q[0], -q[1], q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); c.sym = false; return c; }
+function symHalf(o) { const c = JSON.parse(JSON.stringify(o)), f = q => [q[0], -q[1], q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); c.sym = false; delete c.hist; return c; }
 defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare en éléments indépendants : courbes jointes en morceaux, surfaces jointes, et moitiés en symétrie live', async () => {
   const L = await selectObjs(() => true, 'les objets à exploser'); if (!L) return;
   let nc = 0, np = 0, ns = 0, nm = 0; const out = [], mir = new Map();
@@ -3506,6 +3542,8 @@ function props() {
   <div class="row"><label for="pRcol">Couleur de rendu</label><button type="button" class="b sm" id="pRreset" title="La couleur de rendu suit la couleur d’affichage">= affichage</button><input type="color" id="pRcol" value="${esc(rmatOf(o).color || dcol(o))}"></div>`;
   if (one) { const rat = (isCrv(o) ? o.cv : o.cv.flat()).some(q => Math.abs(q[3] - 1) > 1e-9), kn = k => k.map(x => +x.toFixed(4)).join('  ');
     const lk = isSrf(o) ? (o.links || []).map((l, i) => `<div class="row"><span class="knots" style="flex:1">Bord ${EDGE_N[l.ef]} → « ${esc(byId(l.ref)?.name || '?')} » · G${l.g}</span><button type="button" class="b sm" data-unlink="${i}" title="Retirer ce raccord vivant (la forme reste)">Délier</button></div>`).join('') : '';
+    if (isSrf(o) && o.hist) { const names = o.hist.ids.map(byId).filter(Boolean).map(c => esc(c.name));
+      html += `<div class="knots">Historique : ${HIST_N[o.hist.op]} de ${names.length} courbe(s) (${names.join(', ')}) — la surface suit leurs changements.</div><button type="button" class="b" id="pHistOff" style="margin:2px 0 6px">Arrêter l’historique</button>`; }
     html += `${lk ? '<div class="knots">Raccords vivants (maintenus) :</div>' + lk : ''}<div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>${isSrf(o) && o.sym ? `<div class="row"><label for="pSymS">Sans cassure au plan de symétrie</label><input type="checkbox" id="pSymS" ${o.symFree ? '' : 'checked'}></div>` : ''}
   ${isCrv(o) ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
   : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Untrim</button></div>` : ''}`}`; }
@@ -3522,8 +3560,9 @@ function props() {
   if (!one) return;
   $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
   if ($('#pUntrim')) $('#pUntrim').onclick = () => { o.trims = []; refresh(o); record('Découpes retirées.'); };
-  $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan' + (isSrf(o) && !o.symFree ? ', et la surface le traverse sans cassure.' : '.') : 'Symétrie désactivée.'); };
-  if ($('#pSymS')) $('#pSymS').onchange = e => { if (e.target.checked) delete o.symFree; else o.symFree = true; refresh(o); record(o.symFree ? 'Pli autorisé au plan de symétrie.' : 'Sans cassure au plan de symétrie : la rangée voisine du plan lui reste perpendiculaire.'); };
+  if ($('#pHistOff')) $('#pHistOff').onclick = () => { delete o.hist; ui(); record('Historique arrêté : la surface ne suit plus ses courbes.'); };
+  $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); histSettle(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan' + (isSrf(o) && !o.symFree ? ', et la surface le traverse sans cassure.' : '.') : 'Symétrie désactivée.'); };
+  if ($('#pSymS')) $('#pSymS').onchange = e => { if (e.target.checked) delete o.symFree; else o.symFree = true; refresh(o); histSettle(o); record(o.symFree ? 'Pli autorisé au plan de symétrie.' : 'Sans cassure au plan de symétrie : la rangée voisine du plan lui reste perpendiculaire.'); };
   $$('#props [data-unlink]').forEach(b => b.onclick = () => { o.links.splice(+b.dataset.unlink, 1); if (!o.links.length) delete o.links; refresh(o); record('Raccord retiré ; la forme est conservée.'); });
 }
 /* Layers panel, as in Rhino: check mark = current layer, bulb = on/off, padlock = locked, swatch = layer colour */
@@ -3945,7 +3984,7 @@ function showHelp() {
     ['Script · ReadCommandFile', 'Collez une commande, un point x,y,z ou une option par ligne ; « # texte » affiche une légende, « OK » valide le panneau, « Wait 800 » attend'],
     ['SelLast · SélDernier', 'Sélectionne les objets créés par la dernière commande'], ['Symétrie · Symmetry', 'Active ou retire la symétrie live (plan y = 0) des objets sélectionnés']])
   + sec('Découpe', [['Trim · Split', 'Après une découpe, la surface est refaite sur la partie qui reste : ses points de contrôle ne couvrent plus qu’elle et la coupe devient un vrai bord (écart affiché, Ctrl+Z pour revenir)'],
-    ['Trou, coin coupé', 'La découpe est gardée et la surface est seulement réduite autour de la partie restante (forme exacte)'], ['ShrinkTrimmedSrf', 'Applique la même chose à une surface découpée auparavant'], ['Densifier · Refine', 'Multiplie les points de contrôle (chaque intervalle en 2, 3 ou 4) sans changer la forme ; Rebuild pour en enlever']])
+    ['Trou, coin coupé', 'La découpe est gardée et la surface est seulement réduite autour de la partie restante (forme exacte)'], ['ShrinkTrimmedSrf', 'Applique la même chose à une surface découpée auparavant'], ['Historique', 'Une surface faite avec Loft, EdgeSrf, NetworkSrf, Revolve, ExtrudeCrv ou Sweep1 suit ses courbes : déplacez un point de contrôle d’une courbe, la surface se refait (Propriétés : Arrêter l’historique)'], ['Densifier · Refine', 'Multiplie les points de contrôle (chaque intervalle en 2, 3 ou 4) sans changer la forme ; Rebuild pour en enlever']])
   + sec('Masquer et verrouiller', [['Masquer · Hide (Ctrl+H)', 'Masque la sélection'], ['Tout afficher · Show (Ctrl+Alt+H)', 'Fait réapparaître tous les objets masqués'],
     ['Afficher la sélection · ShowSelected', 'Montre les objets masqués le temps de choisir ceux qui reviennent'], ['Isoler · HideUnselected', 'Masque tout sauf la sélection'], ['HideSwap', 'Échange objets masqués et visibles'],
     ['Verrouiller · Lock (Ctrl+L)', 'La sélection reste visible (grisée) mais ne peut plus être touchée ni accrochée'], ['Tout déverrouiller · Unlock (Ctrl+Alt+L)', 'Libère tous les objets'],
@@ -4308,7 +4347,7 @@ defCmd('ReadCommandFile', ['Script', 'Macro', 'LireScript'], 'Joue un script de 
 defCmd('SelLast', ['SélDernier', 'SelDernier'], 'Sélectionne les objets créés par la dernière commande', () => selWhere(o => lastIds.includes(o.id)), {norepeat: true});
 defCmd('Symmetry', ['Symétrie', 'Sym'], 'Symétrie live par rapport au plan y = 0 (on/off) sur les objets sélectionnés', async () => {
   const L = await selectObjs(() => true, 'les objets'); if (!L) return; const on = !L.every(o => o.sym);
-  L.forEach(o => { o.sym = on; refresh(o); }); record(on ? `Symétrie live sur ${L.length} objet(s) : la moitié miroir suit, sans cassure au plan.` : 'Symétrie retirée.'); });
+  L.forEach(o => { o.sym = on; refresh(o); histSettle(o); }); record(on ? `Symétrie live sur ${L.length} objet(s) : la moitié miroir suit, sans cassure au plan.` : 'Symétrie retirée.'); });
 // Built-in demo: the car hood from a photo, modelled live with ordinary commands (the script types them).
 const HOOD_SCRIPT = "# Capot (méthode « surfaceur ») : peu de points de contrôle, deux surfaces propres\nNew\n4View\n# 1. Panneau central (le bossage) : 5 sections de 4 points de contrôle, de l’arrière vers le bord avant\nCurve\n0.6200,0.0000,0.0850\n0.6200,0.0833,0.0844\n0.6200,0.1667,0.0825\n0.6200,0.2500,0.0793\nEnter\nCurve\n0.2200,0.0000,0.0680\n0.2200,0.0883,0.0673\n0.2200,0.1767,0.0651\n0.2200,0.2650,0.0614\nEnter\nCurve\n-0.2000,0.0000,0.0300\n-0.2000,0.0950,0.0291\n-0.2000,0.1900,0.0264\n-0.2000,0.2850,0.0218\nEnter\nCurve\n-0.4800,0.0000,-0.0120\n-0.4785,0.1000,-0.0131\n-0.4739,0.2000,-0.0164\n-0.4662,0.3000,-0.0219\nEnter\nCurve\n-0.5800,0.0000,-0.0750\n-0.5780,0.1017,-0.0762\n-0.5718,0.2033,-0.0798\n-0.5616,0.3050,-0.0858\nEnter\nZoomExtents\n# Lissage lâche : les sections servent de points de contrôle, la surface reste tendue\nSelCrv\nLoft\nSet loftMode loose\nOK\nSelLast\nSymmetry\n# La symétrie live garde le milieu sans pli (bord vert au plan y = 0)\nSelCrv\nHide\n# 2. Panneau latéral : du bossage jusqu’à l’aile, 7 points par section\nCurve\n0.6200,0.2500,0.0793\n0.6200,0.2950,0.0776\n0.6200,0.3400,0.0304\n0.6200,0.4600,0.0237\n0.6200,0.5880,0.0111\n0.6200,0.6840,-0.0298\n0.6200,0.7400,-0.0770\nEnter\nCurve\n0.2200,0.2650,0.0614\n0.2200,0.3100,0.0595\n0.2200,0.3550,0.0142\n0.2200,0.4675,0.0075\n0.2200,0.5875,-0.0053\n0.2200,0.6775,-0.0468\n0.2200,0.7300,-0.0920\nEnter\nCurve\n-0.2000,0.2850,0.0218\n-0.2000,0.3300,0.0197\n-0.2000,0.3750,-0.0101\n-0.2000,0.4740,-0.0166\n-0.2000,0.5796,-0.0304\n-0.2000,0.6588,-0.0722\n-0.2000,0.7050,-0.1140\nEnter\nCurve\n-0.4662,0.3000,-0.0219\n-0.4617,0.3450,-0.0243\n-0.4566,0.3900,-0.0337\n-0.4453,0.4755,-0.0398\n-0.4307,0.5667,-0.0554\n-0.4180,0.6351,-0.0967\n-0.4100,0.6750,-0.1350\nEnter\nCurve\n-0.5616,0.3050,-0.0858\n-0.5557,0.3500,-0.0885\n-0.5491,0.3950,-0.0952\n-0.5357,0.4730,-0.1011\n-0.5187,0.5562,-0.1180\n-0.5042,0.6186,-0.1587\n-0.4950,0.6550,-0.1950\nEnter\nSelCrv\nLoft\nSet loftMode loose\nOK\nSelLast\nSymmetry\nSelCrv\nHide\n# 3. Raccorder : le panneau latéral suit le bossage en G1 le long de l’arête de style (raccord maintenu)\nSelNone\nRaccorder\n-0.2000,0.3150,0.0178\n-0.2000,0.2550,0.0228\nG1\n# Bord jaune = G1 voulu : la ligne de style accroche la lumière, sans cassure\n# 4. Apprêt gris mat, comme la pièce de la photo (Propriétés)\nSelSrf\nSet pCol #8a9096\nSet pMat matte\nSet pRcol #7a8086\nSelNone\n# 5. Contrôle : Perspective, zébrures\nPerspective\nZoomExtents\nZebra\n# Zébrures : bandes continues = surfaces sans ondulation\nWait 2500\nZebraOff\nRendered\n# Rendu\nWait 300\n";
 defCmd('DemoHood', ['Capot', 'DémoCapot', 'DemoCapot'], 'Démo : modélise un capot de voiture en direct, commande par commande (Échap arrête)', () => {
