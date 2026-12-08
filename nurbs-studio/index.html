@@ -84,6 +84,8 @@ h2:first-child{margin-top:2px}
 .pane span{position:absolute;left:8px;top:6px;font-size:12px;font-weight:600;color:#c7ccd3;background:#0008;padding:2px 7px;border-radius:4px;cursor:pointer;user-select:none}
 #band{position:absolute;border:1px solid var(--acc);background:#3cc8b41a;pointer-events:none;display:none}
 #band.cross{border:1px dashed #6fdc8c;background:#6fdc8c14}
+#band.pts{border:1.5px solid #ffd27a;background:#ffd27a1c;box-shadow:0 0 0 1px #0006}
+#band.pts.cross{border-style:dashed}
 footer{grid-column:1/-1;display:flex;gap:16px;align-items:center;padding:0 10px;background:var(--pan);border-top:1px solid var(--line);color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden}
 #hint{flex:1;overflow:hidden;text-overflow:ellipsis}#hint.err{color:var(--warn)}#hint.ok{color:var(--acc)}
 #coord{font-variant-numeric:tabular-nums}
@@ -2652,6 +2654,10 @@ defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un 
 
 /* =================== INTERACTION =================== */
 let snap = false; const STEP = 0.05;
+const HOLD_MS = 350; // long press in a view: point-selection window (also over objects)
+function ptBand() { band.pts = true; const p = band.p, b = $('#band'), vr = vp.getBoundingClientRect();
+  b.className = 'pts'; Object.assign(b.style, {display: 'block', left: band.x - vr.left - 3 + 'px', top: band.y - vr.top - 3 + 'px', width: '6px', height: '6px'});
+  p.el.style.cursor = 'crosshair'; hint('Fenêtre de points : glissez pour entourer les points de contrôle (Maj : ajouter, Ctrl : retirer).'); }
 let drag = null, band = null, press = null, draw = null, rdown = null, clip = null, fileMode = 'open';
 const ray = new T.Raycaster();
 function ndc(p, e) { const r = p.el.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1, px: e.clientX - r.left, py: e.clientY - r.top, w: r.width, h: r.height}; }
@@ -2772,8 +2778,10 @@ for (const p of Object.values(panes)) {
       el.setPointerCapture(e.pointerId); new Set([...selCV].map(s => +s.split('|')[0])).forEach(id => refresh(byId(id))); ui(); return;
     }
     const h = objHit(p, e);
-    if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey}; el.setPointerCapture(e.pointerId); return; }
+    if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey}; el.setPointerCapture(e.pointerId);
+      press.t = setTimeout(() => { if (!press) return; band = {p, x: press.x, y: press.y, r: el.getBoundingClientRect()}; press = null; ptBand(); }, HOLD_MS); return; }
     band = {p, x: e.clientX, y: e.clientY, r: el.getBoundingClientRect()}; el.setPointerCapture(e.pointerId);
+    band.t = setTimeout(() => { if (band && !band.moved) ptBand(); }, HOLD_MS);
   });
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
@@ -2781,6 +2789,7 @@ for (const p of Object.values(panes)) {
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (press && press.p === p && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // start dragging objects
+      clearTimeout(press.t);
       if (!selObjs.includes(press.o.id)) selectIds([press.o.id], e.shiftKey ? e : {});
       const L = selObjs.map(byId).filter(o => o && !locked(o)), dir = new T.Vector3(); p.cam.getWorldDirection(dir);
       drag = {kind: 'obj', p, n: [dir.x, dir.y, dir.z], start: press.pt, orig: new Map(L.map(o => [o.id, JSON.parse(JSON.stringify(o.cv))])), alt: press.alt, moved: true};
@@ -2800,8 +2809,9 @@ for (const p of Object.values(panes)) {
         if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); }
       touched.forEach(refresh); cvPanel(); return;
     }
-    if (band && band.p === p) { const b = $('#band'), vr = vp.getBoundingClientRect(), x0 = Math.min(band.x, e.clientX), y0 = Math.min(band.y, e.clientY);
-      b.classList.toggle('cross', e.clientX < band.x);
+    if (band && band.p === p) { if (!band.moved && Math.hypot(e.clientX - band.x, e.clientY - band.y) > 4) { band.moved = true; if (!band.pts) clearTimeout(band.t); }
+      const b = $('#band'), vr = vp.getBoundingClientRect(), x0 = Math.min(band.x, e.clientX), y0 = Math.min(band.y, e.clientY);
+      b.classList.toggle('cross', e.clientX < band.x); b.classList.toggle('pts', !!band.pts);
       Object.assign(b.style, {display: 'block', left: x0 - vr.left + 'px', top: y0 - vr.top + 'px', width: Math.abs(e.clientX - band.x) + 'px', height: Math.abs(e.clientY - band.y) + 'px'}); }
   });
   el.addEventListener('pointerup', e => {
@@ -2812,13 +2822,17 @@ for (const p of Object.values(panes)) {
         moved.forEach(o => { o.cv = d.orig.get(o.id); refresh(o); }); objs.push(...copies); selObjs = copies.map(o => o.id); objs.forEach(refresh); record(`${copies.length} objet(s) copié(s).`); }
       else record(d.kind === 'obj' ? 'Objet(s) déplacé(s).' : 'Points déplacés.');
       return; }
-    if (press) { const pr = press; press = null; selectIds([pr.o.id], e); objs.forEach(refresh); ui(); return; }
-    if (!band) return; const b = band; band = null; $('#band').style.display = 'none';
+    if (press) { const pr = press; press = null; clearTimeout(pr.t); selectIds([pr.o.id], e); objs.forEach(refresh); ui(); return; }
+    if (!band) return; const b = band; band = null; clearTimeout(b.t); $('#band').style.display = 'none'; $('#band').classList.remove('pts'); el.style.cursor = '';
     const ctrl = e.ctrlKey || e.metaKey;
+    if (b.pts && Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) return hint('Fenêtre de points : maintenez puis glissez pour entourer des points de contrôle.');
     if (Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) { if (!e.shiftKey && !ctrl) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); } return; }
     const m = {w: b.r.width, h: b.r.height}, x0 = Math.min(b.x, e.clientX) - b.r.left, x1 = Math.max(b.x, e.clientX) - b.r.left, y0 = Math.min(b.y, e.clientY) - b.r.top, y1 = Math.max(b.y, e.clientY) - b.r.top;
     const inside = q => { const s = proj(p, q, m); return s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1 && s[2] < 1; }, crossing = e.clientX < b.x;
     const keys = []; for (const id of pointsOn) { const o = byId(id); if (o && shown(o) && !locked(o)) eachCV(o, (q, i, j) => inside(q) && keys.push(key(id, i, j))); }
+    if (b.pts && !keys.length) // long-press window: pick the points of any visible object, and show them
+      for (const o of objs) if (shown(o) && !locked(o)) { const n = keys.length; eachCV(o, (q, i, j) => inside(q) && keys.push(key(o.id, i, j))); if (keys.length > n) pointsOn.add(o.id); }
+    if (b.pts && !keys.length) { hint('Aucun point de contrôle dans la fenêtre.'); objs.forEach(refresh); ui(); return; }
     if (keys.length) { if (!e.shiftKey && !ctrl) selCV.clear(); keys.forEach(k => ctrl ? selCV.delete(k) : selCV.add(k)); hint(`${selCV.size} point(s) sélectionné(s).`); }
     else { const ids = objs.filter(o => shown(o) && !locked(o) && (crossing ? sampleObj(o, true).some(inside) : sampleObj(o).every(inside))).map(o => o.id);
       selectIds(ids, e); hint(`${crossing ? 'Sélection croisée' : 'Fenêtre'} : ${selObjs.length} objet(s) sélectionné(s).`); }
@@ -3400,7 +3414,7 @@ function showHelp() {
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
     ['Molette', 'Zoom'], ['Clic droit simple', 'Entrée : termine l’étape, sinon répète la dernière commande'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
-    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'],
+    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
