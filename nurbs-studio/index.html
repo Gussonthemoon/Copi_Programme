@@ -2701,17 +2701,24 @@ function explodeCrv(c) {
     cur = {p, cv: cv.slice(s - 1 + (m - p)), k: [...U, ...k.slice(s + m)]}; }
   out.push(cur);
   return out.map(s => { const a = s.k[0], b = s.k[s.k.length - 1]; return {...s, k: s.k.map(x => (x - a) / (b - a || 1))}; }); }
-defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare une courbe jointe ou une polyligne en morceaux, et libère les surfaces jointes', async () => {
-  const L = await selectObjs(o => isSrf(o) ? !!o.group : true, 'les objets à exploser'); if (!L) return;
-  let nc = 0, np = 0, ns = 0; const out = [];
-  for (const o of L) {
-    if (isCrv(o)) { const parts = explodeCrv(o); if (parts.length < 2) { out.push(o.id); continue; }
-      objs = objs.filter(x => x !== o); nc++; np += parts.length;
-      parts.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); out.push(n.id); }); }
-    else if (o.group) { delete o.group; ns++; out.push(o.id); } }
-  if (!nc && !ns) return hint('Explode : rien à exploser (courbe d’un seul tenant, sans angle ; surface non jointe).', 'err');
+// The mirror half of a live-symmetry object, as a plain copy (same CV order, y negated).
+function symHalf(o) { const c = JSON.parse(JSON.stringify(o)), f = q => [q[0], -q[1], q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); c.sym = false; return c; }
+defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare en éléments indépendants : courbes jointes en morceaux, surfaces jointes, et moitiés en symétrie live', async () => {
+  const L = await selectObjs(() => true, 'les objets à exploser'); if (!L) return;
+  let nc = 0, np = 0, ns = 0, nm = 0; const out = [], mir = new Map();
+  // 1. live symmetry: the mirror half becomes a real object
+  for (const o of L) if (o.sym) { const c = symHalf(o); c.id = nextId++; c.name = o.name + ' (miroir)'; delete c.group; delete c.links; o.sym = false; objs.push(c); mir.set(o.id, c); nm++; }
+  // 2. live links between the exploded pieces are released, so that each piece moves on its own
+  const parts = [...L, ...mir.values()], ids = new Set(parts.map(o => o.id)); let nl = 0;
+  for (const o of parts) if (o.links) { const k = o.links.filter(l => !ids.has(l.ref)); nl += o.links.length - k.length; if (k.length) o.links = k; else delete o.links; }
+  for (const o of parts) {
+    if (isCrv(o)) { const P = explodeCrv(o); if (P.length < 2) { out.push(o.id); continue; }
+      objs = objs.filter(x => x !== o); nc++; np += P.length;
+      P.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); out.push(n.id); }); }
+    else { if (o.group) { delete o.group; ns++; } out.push(o.id); } }
+  if (!nc && !ns && !nm && !nl) return hint('Explode : rien à exploser. Ces objets sont déjà indépendants (courbe sans angle, surface ni jointe ni en symétrie live).', 'err');
   selObjs = out; refreshAll(); ui();
-  record([nc && `${nc} courbe(s) explosée(s) en ${np} morceaux`, ns && `${ns} surface(s) libérée(s)`].filter(Boolean).join(' ; ') + '.'); });
+  record([nm && `${nm} moitié(s) miroir devenue(s) indépendante(s)`, nc && `${nc} courbe(s) explosée(s) en ${np} morceaux`, ns && `${ns} surface(s) libérée(s)`, nl && `${nl} raccord(s) vivant(s) retiré(s)`].filter(Boolean).join(' ; ') + ' : chaque élément se déplace seul.'); });
 defCmd('Rebuild', ['Reconstruire'], 'Reconstruit avec un autre nombre de points et degré', async () => {
   const L = await selectObjs(() => true, 'les objets à reconstruire'); if (!L) return; const o = L[0];
   if (isCrv(o)) { prefs.rbU = o.cv.length; prefs.rbPU = o.p; } else { prefs.rbU = o.cv.length; prefs.rbV = o.cv[0].length; prefs.rbPU = o.pu; prefs.rbPV = o.pv; }
@@ -3408,7 +3415,7 @@ $('#bpbox').addEventListener('change', e => { const t = e.target;
 /* =================== EXPORT =================== */
 function expandSym() { const out = [];
   for (const o of objs) { if (!shown(o)) continue; out.push(o);
-    if (o.sym) { const c = JSON.parse(JSON.stringify(o)); c.name += ' sym'; const f = q => [q[0], -q[1], q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); out.push(c); } }
+    if (o.sym) { const c = symHalf(o); c.name += ' sym'; out.push(c); } }
   return out; }
 function toIGES() {
   const list = expandSym(), f = x => { if (Math.abs(x) < 1e-14) x = 0; return Number.isInteger(x) ? x.toFixed(1) : x.toPrecision(14).replace('e', 'E').replace(/(\.\d*?)0+(E|$)/, '$1$2').replace(/\.(E|$)/, '.0$1'); };
