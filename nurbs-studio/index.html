@@ -86,6 +86,32 @@ h2:first-child{margin-top:2px}
 #band.cross{border:1px dashed #6fdc8c;background:#6fdc8c14}
 #band.pts{border:1.5px solid #ffd27a;background:#ffd27a1c;box-shadow:0 0 0 1px #0006}
 #band.pts.cross{border-style:dashed}
+#pie{position:fixed;inset:0;z-index:40;outline:none;animation:pieIn .09s ease-out}
+@keyframes pieIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+#pie .pring{position:absolute;width:60px;height:60px;transform:translate(-50%,-50%);pointer-events:none}
+#pie .pring svg{width:60px;height:60px}
+#pie .trk{fill:none;stroke:#2a2e34;stroke-width:7}
+#pie .arc{fill:none;stroke:#7fa8e6;stroke-width:7;opacity:0;transition:opacity .08s}
+#pie .ptt{position:absolute;transform:translate(-50%,-62px);color:#aab3bd;font-size:12.5px;white-space:nowrap;pointer-events:none;text-shadow:0 1px 3px #000}
+#pie .pi{position:absolute;display:flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;min-height:32px;background:#1c1f23f2;border:1px solid #3a4048;border-radius:6px;color:#e8ecf0;font-size:13px;white-space:nowrap;cursor:pointer;box-shadow:0 6px 18px #0009}
+#pie .pi svg{width:20px;height:20px;flex:none}
+#pie .pi kbd{margin-left:12px;color:#8a949e;font:12px ui-monospace,Menlo,Consolas,monospace}
+#pie .pi.hot,#pie .pi:focus-visible{background:#4772b3;border-color:#86aee8;color:#fff;outline:none}
+#pie .pi.hot kbd{color:#dce7f7}
+#pie .pi.cur{box-shadow:inset 0 0 0 1.5px var(--acc),0 6px 18px #0009}
+#pie .pi.empty{border-style:dashed;color:#8a949e;background:#1c1f23d0}
+#pie .pi .x{font-style:normal;margin-left:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:#ff9a9a;background:#ffffff0f}
+#pie .pi .x:hover{background:#e5484d;color:#fff}
+#pie .ped{position:absolute;transform:translate(-50%,40px);display:flex;gap:6px}
+#pie .ped button{background:#1c1f23f2;border:1px solid #3a4048;border-radius:5px;color:#c7ccd3;font-size:11.5px;padding:3px 9px;cursor:pointer;min-height:26px}
+#pie .ped button:hover{border-color:#86aee8;color:#fff}#pie .ped button.on{background:var(--acc2);border-color:var(--acc);color:#fff}
+#pie .ppk{position:absolute;transform:translate(-50%,72px);width:280px;background:var(--pan);border:1px solid var(--acc);border-radius:8px;padding:6px;box-shadow:0 12px 30px #000b;z-index:2}
+#pie .ppk input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:5px 8px}
+#pie .ppk .pl{margin-top:4px;max-height:260px;overflow-y:auto}
+#pie .ppk .pl button{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;border-radius:4px;color:var(--ink);padding:5px 6px;font-size:12.5px;cursor:pointer;text-align:left}
+#pie .ppk .pl button svg{width:18px;height:18px;flex:none}#pie .ppk .pl em{margin-left:auto;font-style:normal;color:var(--mut);font-size:11.5px}
+#pie .ppk .pl button.on,#pie .ppk .pl button:hover{background:var(--acc2)}
+#pie .ppk p{margin:6px;color:var(--mut);font-size:12px}
 #gzin{position:absolute;z-index:6;background:var(--pan);border:1px solid var(--acc);border-radius:6px;padding:5px 7px;box-shadow:0 8px 22px #000a;display:flex;flex-direction:column;gap:3px}
 #gzin label{font-size:11px;color:var(--mut)}#gzin input{width:140px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:3px 6px;font-variant-numeric:tabular-nums}
 footer{grid-column:1/-1;display:flex;gap:16px;align-items:center;padding:0 10px;background:var(--pan);border-top:1px solid var(--line);color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden}
@@ -2512,6 +2538,28 @@ defCmd('Join', ['Joindre'], 'Joint des courbes bout à bout (surfaces : groupée
   if (ss.length >= 2) { const g = nextGroup(); ss.forEach(o => o.group = g); selObjs.push(...ss.map(o => o.id)); msg.push(`${ss.length} surfaces groupées (pas de polysurface dans l’atelier)`); }
   if (!msg.length) return hint('Join : sélectionnez au moins 2 courbes (ou 2 surfaces).', 'err');
   refreshAll(); record(msg.join(' ; ') + '.'); });
+// Explode (Rhino): a curve is cut where it has a kink, i.e. at interior knots of multiplicity >= degree (joined curves,
+// polyline segments); joined surfaces (kept as a group here) are released.
+function explodeCrv(c) {
+  const out = []; let cur = {p: c.p, k: c.k.slice(), cv: c.cv.map(q => q.slice())};
+  for (;;) { const {p, k, cv} = cur, n = cv.length - 1; let s = -1, m = 0;
+    for (let i = p + 1; i <= n; ) { let j = i; while (j + 1 <= n && k[j + 1] === k[i]) j++; if (j - i + 1 >= p) { s = i; m = Math.min(j - i + 1, p + 1); break; } i = j + 1; }
+    if (s < 0) break; const u = k[s], U = Array(p + 1).fill(u);
+    out.push({p, cv: cv.slice(0, s), k: [...k.slice(0, s), ...U]});
+    cur = {p, cv: cv.slice(s - 1 + (m - p)), k: [...U, ...k.slice(s + m)]}; }
+  out.push(cur);
+  return out.map(s => { const a = s.k[0], b = s.k[s.k.length - 1]; return {...s, k: s.k.map(x => (x - a) / (b - a || 1))}; }); }
+defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare une courbe jointe ou une polyligne en morceaux, et libère les surfaces jointes', async () => {
+  const L = await selectObjs(o => isSrf(o) ? !!o.group : true, 'les objets à exploser'); if (!L) return;
+  let nc = 0, np = 0, ns = 0; const out = [];
+  for (const o of L) {
+    if (isCrv(o)) { const parts = explodeCrv(o); if (parts.length < 2) { out.push(o.id); continue; }
+      objs = objs.filter(x => x !== o); nc++; np += parts.length;
+      parts.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); out.push(n.id); }); }
+    else if (o.group) { delete o.group; ns++; out.push(o.id); } }
+  if (!nc && !ns) return hint('Explode : rien à exploser (courbe d’un seul tenant, sans angle ; surface non jointe).', 'err');
+  selObjs = out; refreshAll(); ui();
+  record([nc && `${nc} courbe(s) explosée(s) en ${np} morceaux`, ns && `${ns} surface(s) libérée(s)`].filter(Boolean).join(' ; ') + '.'); });
 defCmd('Rebuild', ['Reconstruire'], 'Reconstruit avec un autre nombre de points et degré', async () => {
   const L = await selectObjs(() => true, 'les objets à reconstruire'); if (!L) return; const o = L[0];
   if (isCrv(o)) { prefs.rbU = o.cv.length; prefs.rbPU = o.p; } else { prefs.rbU = o.cv.length; prefs.rbV = o.cv[0].length; prefs.rbPU = o.pu; prefs.rbPV = o.pv; }
@@ -3505,7 +3553,7 @@ function showHelp() {
   $('#mx').hidden = true; $('#mcopy').hidden = $('#mdl').hidden = true; const k = $('#mk'); k.hidden = false;
   const sec = (t, rows) => `<h4>${t}</h4>` + rows.map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join('');
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
-    ['Molette', 'Zoom'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
+    ['Molette', 'Zoom'], ['Clic molette', 'Menu circulaire des favoris (comme Blender) : visez un outil et cliquez, ou tapez son chiffre (8 haut, 2 bas, 4 gauche, 6 droite) · maintenir la molette, viser, relâcher · « Modes d’affichage » ouvre le menu des modes'], ['Favoris : ajouter / retirer', 'Ctrl+clic sur un outil de la barre latérale, ou « ✎ Modifier » dans le menu (✕ retire, + ajoute, clic remplace)'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
@@ -3596,10 +3644,14 @@ const IC = (() => {
     extrudecrv: `<path d="M4 18c3-3 6-3 9-1s5 1 7-1V6c-2 2-4 3-7 1S7 5 4 8z" ${SRF}/><path d="M4 18c3-3 6-3 9-1s5 1 7-1" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M12 14V4m-2.5 2.5L12 4l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
     matchsrf: `<path d="M2 17l4-11h6l-2 11z" ${SRF}/><path d="M13 17l2-11h7l-3 11z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M15.5 11.5h-4.5m1.8-1.8L11 11.5l1.8 1.8" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>`,
     blendsrf: `<path d="M2 18l3-12h4l-2 12z" ${SRF}/><path d="M17 18l2-12h3l-2 12z" ${SRF}/><path d="M9 6c4 0 6 0 10 0l-2 12H7z" fill="#e8913a" stroke="#ffd27a" stroke-width="1.1"/>`,
-    trim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><path d="M11 6c-2 4 2 8 0 12" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M11 6h10l-3 12h-7c2-4-2-8 0-12z" fill="#1f2328" stroke="#9cc8f2" stroke-width="1" stroke-dasharray="2 1.5"/>`,
-    split: `<path d="M3 18l3-12h6c-2 4 2 8 0 12z" ${SRF}/><path d="M13 18c2-4-2-8 0-12h8l-3 12z" fill="#5fae6e" stroke="#bde5c4" stroke-width="1.1"/>`,
+    trim: '<path d="M2 18.5h9" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13 18.5h9" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1.6 2" opacity=".7"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
+    split: '<path d="M2 18.5h9.2" stroke="#7fd6ff" stroke-width="2" stroke-linecap="round"/><path d="M13.8 18.5H22" stroke="#3fbf6f" stroke-width="2" stroke-linecap="round"/><path d="M9 2.5h8l-2.6 12.5h-3.6z" fill="#d7dde3" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M10.8 15h3.6l-1.8 4.5z" fill="#9fb3c4" stroke="#6b7580" stroke-width=".8" stroke-linejoin="round"/><path d="M11 3.5l1 10" stroke="#fff" stroke-width=".9" opacity=".8"/>',
     untrim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><ellipse cx="12" cy="12" rx="3.6" ry="2.6" fill="#1f2328" stroke="#ffd27a" stroke-width="1.2" stroke-dasharray="2 1.5"/>`,
-    join: `<path d="M3 15c3-6 6-6 9-3" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round"/><path d="M12 12c3 3 6 3 9-4" fill="none" stroke="#7fd6ff" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="2.2" fill="#3fbf8f" stroke="#fff" stroke-width=".8"/>`,
+    join: '<path d="M11 5h9v14h-9v-4.2a2.3 2.3 0 1 0 0-4.6z" fill="#cfd6dc" stroke="#6b7580" stroke-width=".9" stroke-linejoin="round"/><path d="M3 5h8v4.6a2.3 2.3 0 1 1 0 4.6V19H3z" fill="#3fbf6f" stroke="#1f7a45" stroke-width=".9" stroke-linejoin="round"/><path d="M4.5 6.5h5" stroke="#bde5c4" stroke-width=".9" stroke-linecap="round"/>',
+    explode: '<path d="M12 1.5l2.2 6 5.8-3-2.6 6 5.1 1.6-5.3 2 3.6 5.4-6-2.6-1.2 5.6-2.6-5.2-5 3.4 1.4-5.8-5.9-.4 5-3.3-3.8-4.8 6 1.6z" fill="#f08a24" stroke="#ffd27a" stroke-width=".9" stroke-linejoin="round"/><path d="M12 8l1.1 2.8 2.9-.4-1.9 2.2 1.9 2.2-2.9-.4L12 17l-1.1-2.6-2.9.4 1.9-2.2L8 10.4l2.9.4z" fill="#ffe08a"/>',
+    cmd: '<rect x="2.5" y="4.5" width="19" height="15" rx="2" fill="#2a2f35" stroke="currentColor" stroke-width="1.3"/><path d="M6 10l3 2.5L6 15M11 15.5h6" fill="none" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    undo: '<path d="M8 6L3.5 10.5 8 15" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 10.5h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    redo: '<path d="M16 6l4.5 4.5L16 15" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 10.5H10a6 6 0 0 0 0 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     dir: `<path d="M3 17C7 7 13 7 19 9" ${L}/><path d="M15.5 5.5L20 9l-4.5 3" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
     rebuild: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + pts([[3, 17], [6, 10.6], [9, 10.5], [12, 13], [15, 14.6], [18, 12], [21, 7]]),
     insertknot: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><path d="M13.5 6l-3 12" stroke="#ffd27a" stroke-width="1.8"/>` + pts([[13.5, 6], [12, 12], [10.5, 18]]),
@@ -3643,7 +3695,7 @@ IC.pointson = IC.points;
 IC['!esc'] = IC.select;
 const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
-  Join: 'Joindre', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
+  Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
   Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', MatchSrf: 'Raccord de surface G0/G1', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
@@ -3657,14 +3709,15 @@ const SIDEBAR = [
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
   {m: 'Circle'}, {m: 'Plane'},
-  {t: 'Outils de courbe', m: 'Join', f: ['Join', 'Dir']},
-  {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
   0,
   {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
   {t: 'Surfaces par balayage', m: 'Sweep1', f: ['Sweep1', 'Revolve', 'ExtrudeCrv']},
   {t: 'Solides', m: 'Sphere', f: ['Sphere', 'Cylinder']}, {m: 'CarBase'},
   {t: 'Outils de surface', m: 'MatchSrf', f: ['MatchSrf', 'BlendSrf']},
-  {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Split', 'Untrim']},
+  {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
+  0,
+  {m: 'Join'}, {m: 'Explode'},
+  {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Untrim']}, {m: 'Split'},
   0,
   {t: 'Transformer', m: 'Move', r: 'Copy', f: ['Move', 'Copy']},
   {t: 'Transformer', m: 'Rotate', f: ['Rotate', 'Scale', 'Mirror']},
@@ -3677,7 +3730,7 @@ const SIDEBAR = [
   {t: 'Calques', m: 'Layer', f: ['Layer', 'ChangeLayer', 'SelLayer']}, {m: 'Properties'},
   {t: 'Zoom et vues', m: 'ZoomExtents', r: 'ZoomSelected', f: ['ZoomExtents', 'ZoomSelected', 'MaxViewport', '4View']}, {m: 'Help'},
 ];
-const icon = c => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[c.toLowerCase()] || IC.help}</svg>`;
+const icon = c => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[c.toLowerCase()] || IC.cmd}</svg>`;
 const tlbl = c => TLBL[c] || cmds[c.toLowerCase()]?.name || c;
 const tdesc = c => c === '!esc' ? 'Termine la commande en cours (Échap)' : cmds[c.toLowerCase()]?.desc || '';
 const runTool = c => { if (c === '!esc') { escape(); return; } runCmd(c); };
@@ -3685,11 +3738,11 @@ const sbar = $('#sbar'), fly = $('#fly');
 let flyFrom = null;
 sbar.innerHTML = SIDEBAR.map((s, i) => !s ? '<span class="sep" role="separator"></span>' :
   `<button type="button" class="tb${s.f ? ' fly' : ''}" data-sb="${i}" aria-label="${esc(tlbl(s.m))}"${s.f ? ' aria-haspopup="true" aria-expanded="false"' : ''} title="${esc(
-    `${tlbl(s.m)}${s.m === '!esc' ? '' : ' (' + (cmds[s.m.toLowerCase()]?.name || s.m) + ')'}\nClic gauche : ${tdesc(s.m)}` + (s.r ? `\nClic droit : ${tlbl(s.r)}` : '') + (s.f ? `\n${s.r ? 'Maintenir' : 'Clic droit, maintenir'} ou ◢ : ${s.t}` : ''))}">${icon(s.m)}</button>`).join('');
+    `${tlbl(s.m)}${s.m === '!esc' ? '' : ' (' + (cmds[s.m.toLowerCase()]?.name || s.m) + ')'}\nClic gauche : ${tdesc(s.m)}` + (s.r ? `\nClic droit : ${tlbl(s.r)}` : '') + (s.f ? `\n${s.r ? 'Maintenir' : 'Clic droit, maintenir'} ou ◢ : ${s.t}` : '') + (s.m === '!esc' ? '' : '\nCtrl+clic : ajouter aux favoris (clic molette) ou les en retirer'))}">${icon(s.m)}</button>`).join('');
 function openFly(b, focus) {
   const s = SIDEBAR[+b.dataset.sb]; if (!s?.f) return;
   closeFly(); flyFrom = b; b.classList.add('open'); b.setAttribute('aria-expanded', 'true');
-  fly.innerHTML = `<div class="ft">${esc(s.t)}</div><div class="fi">` + s.f.map(c => `<button type="button" class="tb" data-ft="${esc(c)}" aria-label="${esc(tlbl(c))}" title="${esc(tlbl(c) + ' — ' + tdesc(c))}">${icon(c)}</button>`).join('') + `</div><div class="fc" aria-live="polite"></div>`;
+  fly.innerHTML = `<div class="ft">${esc(s.t)}</div><div class="fi">` + s.f.map(c => `<button type="button" class="tb" data-ft="${esc(c)}" aria-label="${esc(tlbl(c))}" title="${esc(tlbl(c) + ' — ' + tdesc(c) + '\nCtrl+clic : favoris (clic molette)')}">${icon(c)}</button>`).join('') + `</div><div class="fc" aria-live="polite"></div>`;
   fly.hidden = false; const r = b.getBoundingClientRect(), w = fly.offsetWidth, h = fly.offsetHeight;
   fly.style.left = Math.min(r.right + 4, innerWidth - w - 4) + 'px'; fly.style.top = Math.max(4, Math.min(r.top - 4, innerHeight - h - 4)) + 'px';
   capFly(fly.querySelector('[data-ft]')); if (focus) fly.querySelector('[data-ft]').focus();
@@ -3705,6 +3758,7 @@ sbar.addEventListener('pointerup', unhold); sbar.addEventListener('pointerleave'
 sbar.addEventListener('click', e => {
   const b = e.target.closest('[data-sb]'); if (!b) return; const s = SIDEBAR[+b.dataset.sb];
   if (held) { held = false; return; }
+  if ((e.ctrlKey || e.metaKey) && s.m !== '!esc') { b.blur(); return toggleFav(s.m); }
   const r = b.getBoundingClientRect();
   if (s.f && e.detail && e.clientX > r.right - 11 && e.clientY > r.bottom - 11) return flyFrom === b ? closeFly() : openFly(b);
   closeFly(); b.blur(); runTool(s.m); });
@@ -3716,7 +3770,7 @@ sbar.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight' && SIDEBAR[+b.dataset.sb].f) { e.preventDefault(); openFly(b, true); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 2 : -2) + all.length) % all.length].focus(); }
   else if (e.key === 'ArrowLeft' && i % 2) { e.preventDefault(); all[i - 1].focus(); } });
-fly.addEventListener('click', e => { const t = e.target.closest('[data-ft]'); if (!t) return; const c = t.dataset.ft; closeFly(); runTool(c); });
+fly.addEventListener('click', e => { const t = e.target.closest('[data-ft]'); if (!t) return; const c = t.dataset.ft; if (e.ctrlKey || e.metaKey) return toggleFav(c); closeFly(); runTool(c); });
 fly.addEventListener('pointerover', e => capFly(e.target.closest('[data-ft]')));
 fly.addEventListener('focusin', e => capFly(e.target.closest('[data-ft]')));
 fly.addEventListener('keydown', e => {
@@ -3726,6 +3780,102 @@ fly.addEventListener('keydown', e => {
   else if (e.key === 'Tab') closeFly(); });
 addEventListener('pointerdown', e => { if (!fly.hidden && !fly.contains(e.target) && !flyFrom?.contains(e.target)) closeFly(); }, true);
 addEventListener('resize', () => closeFly());
+/* =================== PIE MENU (middle click: favourite tools, Blender-style) =================== */
+// Eight directions, numbered like the numeric keypad as in Blender (8 up, 2 down, 4 left, 6 right). The favourites are the
+// user's: Ctrl+click a sidebar tool, or « Modifier » in the pie, to add or remove one. '@display' opens the display-mode pie.
+const PIE_KEY = 'atelier-nurbs-pie-v1', PIE_NUM = [8, 9, 6, 3, 2, 1, 4, 7], PIE_FILL = [6, 2, 4, 0, 7, 1, 5, 3];
+const PIE_DEF = ['Curve', 'Loft', 'Trim', 'Join', '@display', 'Rebuild', 'Mirror', 'PointsOn'];
+const DISP_PIE = ['render', 'xray', 'shade', null, 'ghost', null, 'wire', null];
+const favOk = c => c === '@display' || !!cmds[String(c).toLowerCase()];
+let fav = PIE_DEF.slice();
+try { const v = JSON.parse(localStorage.getItem(PIE_KEY) || 'null'); if (Array.isArray(v) && v.length === 8) fav = v.map(c => c && favOk(c) ? cmds[c.toLowerCase()]?.name || c : null); } catch (e) {}
+const saveFav = () => { try { localStorage.setItem(PIE_KEY, JSON.stringify(fav)); } catch (e) {} };
+const favName = c => cmds[c.toLowerCase()]?.name || c;
+function toggleFav(c) { c = favName(c); const i = fav.indexOf(c);
+  if (i >= 0) { fav[i] = null; saveFav(); return hint(`${tlbl(c)} retiré des favoris (clic molette).`); }
+  const d = PIE_FILL.find(k => !fav[k]); if (d == null) return hint('Les 8 favoris sont pris : clic molette › Modifier pour en retirer un.', 'err');
+  fav[d] = c; saveFav(); hint(`${tlbl(c)} ajouté aux favoris (clic molette, touche ${PIE_NUM[d]}).`, 'ok'); }
+const pieEl = document.createElement('div'); pieEl.id = 'pie'; pieEl.hidden = true; document.body.appendChild(pieEl);
+let pie = null;
+const PIE_R = 118, PIE_DEAD = 22;
+function pieEntries() {
+  if (pie.kind === 'disp') return DISP_PIE.map(k => k && {c: DM[k].rh, label: DM[k].n, cur: pie.pane.dm === k});
+  return fav.map(c => c && {c, label: tlbl(c)}); }
+function openPie(kind, x, y, pane) {
+  closeFly(); closeViewMenu?.();
+  x = clamp(x, 230, innerWidth - 230); y = clamp(y, 150, innerHeight - 150);
+  pie = {kind, x, y, pane: pane || active, hot: -1, edit: false, pick: -1, mx: x, my: y, moved: false};
+  renderPie(); pieEl.hidden = false; pieEl.focus(); }
+function closePie() { if (!pie) return; pie = null; pieEl.hidden = true; pieEl.innerHTML = ''; }
+function renderPie() {
+  const E = pieEntries(), {x, y} = pie, title = pie.kind === 'disp' ? `Affichage · ${pie.pane.name}` : pie.edit ? 'Modifier les favoris' : 'Favoris';
+  let s = `<div class="pring" style="left:${x}px;top:${y}px"><svg viewBox="-30 -30 60 60" aria-hidden="true"><circle r="20" class="trk"/><circle r="20" class="arc" pathLength="360" stroke-dasharray="45 315" transform="rotate(${-112.5})"/></svg></div>`
+    + `<div class="ptt" style="left:${x}px;top:${y}px">${esc(title)}</div>`;
+  E.forEach((e, d) => {
+    const a = d * Math.PI / 4, r = d % 2 ? PIE_R * 1.08 : PIE_R, ax = x + Math.sin(a) * r, ay = y - Math.cos(a) * r;
+    const tf = d === 0 ? 'translate(-50%,-100%)' : d === 4 ? 'translate(-50%,0)' : d < 4 ? 'translate(0,-50%)' : 'translate(-100%,-50%)';
+    const st = `left:${ax}px;top:${ay}px;transform:${tf}`;
+    if (!e) { if (pie.edit) s += `<button type="button" class="pi empty" data-d="${d}" style="${st}">+ Ajouter<kbd>${PIE_NUM[d]}</kbd></button>`; return; }
+    const ic = e.c === '@display' ? IC.display : IC[e.c.toLowerCase()] || IC.cmd;
+    s += `<button type="button" class="pi${e.cur ? ' cur' : ''}" role="menuitem" data-d="${d}" style="${st}" title="${esc(e.c === '@display' ? 'Ouvre le menu des modes d’affichage' : tdesc(e.c))}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic}</svg><span>${esc(e.label)}</span><kbd>${PIE_NUM[d]}</kbd>${pie.edit ? `<i class="x" data-x="${d}" title="Retirer des favoris" aria-label="Retirer ${esc(e.label)}">✕</i>` : ''}</button>`; });
+  if (pie.kind === 'fav') s += `<div class="ped" style="left:${x}px;top:${y}px">${pie.edit ? '<button type="button" data-pe="reset">Réinitialiser</button><button type="button" data-pe="done" class="on">Terminé</button>' : '<button type="button" data-pe="edit" title="Ajouter, remplacer ou retirer des favoris (aussi : Ctrl+clic sur un outil de la barre latérale)">✎ Modifier</button>'}</div>`;
+  if (pie.pick >= 0) s += `<div class="ppk" style="left:${x}px;top:${y}px"><input type="text" placeholder="Chercher une commande…" aria-label="Chercher une commande à mettre en favori" autocomplete="off" spellcheck="false"><div class="pl" role="listbox"></div></div>`;
+  pieEl.innerHTML = s; pieHot(pie.hot, true);
+  if (pie.pick >= 0) { const inp = pieEl.querySelector('.ppk input'); inp.oninput = pickList; pickList(); setTimeout(() => inp.focus()); } }
+function pickList() {
+  const q = pieEl.querySelector('.ppk input').value.trim().toLowerCase(), L = pieEl.querySelector('.pl');
+  const all = ['@display', ...[...new Set(Object.values(cmds).map(c => c.name))]].filter(c => !fav.includes(c));
+  const hit = all.filter(c => !q || [c, tlbl(c), ...(cmds[c.toLowerCase()]?.aliases || [])].some(t => t.toLowerCase().includes(q))).slice(0, 8);
+  L.innerHTML = hit.map((c, i) => `<button type="button" role="option" class="${i ? '' : 'on'}" data-pk="${esc(c)}"><svg viewBox="0 0 24 24" aria-hidden="true">${c === '@display' ? IC.display : IC[c.toLowerCase()] || IC.cmd}</svg>${esc(tlbl(c))}<em>${esc(c === '@display' ? 'sous-menu' : c)}</em></button>`).join('') || '<p>Aucune commande.</p>'; }
+function pieHot(d, force) {
+  if (!pie || (d === pie.hot && !force)) return; pie.hot = d;
+  pieEl.querySelectorAll('.pi').forEach(b => b.classList.toggle('hot', +b.dataset.d === d));
+  const arc = pieEl.querySelector('.arc'); if (arc) { arc.style.opacity = d >= 0 ? 1 : 0; arc.setAttribute('transform', `rotate(${d * 45 - 112.5})`); } }
+function pieDir(e) { const dx = e.clientX - pie.x, dy = e.clientY - pie.y; if (Math.hypot(dx, dy) < PIE_DEAD) return -1;
+  const d = ((Math.round(Math.atan2(dx, -dy) / (Math.PI / 4)) % 8) + 8) % 8; return pieEntries()[d] || pie.edit ? d : -1; }
+function pieDo(d) {
+  const e = pieEntries()[d];
+  if (pie.edit) { pie.pick = d; return renderPie(); }
+  if (!e) return;
+  if (pie.kind === 'disp') { const p = pie.pane; closePie(); return setPaneMode(p, DISP_PIE[d]); }
+  if (e.c === '@display') return openPie('disp', pie.x, pie.y, pie.pane);
+  const p = pie.pane; closePie(); setActive(p); runTool(e.c); }
+pieEl.tabIndex = -1;
+pieEl.addEventListener('pointermove', e => { if (!pie || pie.pick >= 0) return; if (Math.hypot(e.clientX - pie.mx, e.clientY - pie.my) > 6) pie.moved = true; pieHot(pieDir(e)); });
+pieEl.addEventListener('contextmenu', e => { e.preventDefault(); if (pie?.pick >= 0) { pie.pick = -1; return renderPie(); } closePie(); });
+pieEl.addEventListener('pointerdown', e => { if (e.button === 1) e.preventDefault(); });
+pieEl.addEventListener('pointerup', e => { // Blender: hold the middle button, flick toward a tool, release
+  if (e.button === 1 && pie && pie.pick < 0 && !pie.edit) { const d = pieDir(e); if (pie.moved && d >= 0) pieDo(d); else if (!pie.moved) closePie(); } });
+pieEl.addEventListener('click', e => {
+  if (!pie) return; const t = e.target;
+  const pk = t.closest('[data-pk]'); if (pk) { fav[pie.pick] = pk.dataset.pk; saveFav(); pie.pick = -1; return renderPie(); }
+  if (t.closest('.ppk')) return;
+  const x = t.closest('[data-x]'); if (x) { fav[+x.dataset.x] = null; saveFav(); return renderPie(); }
+  const pe = t.closest('[data-pe]'); if (pe) { const a = pe.dataset.pe;
+    if (a === 'edit') pie.edit = true; else if (a === 'done') pie.edit = false; else if (a === 'reset') { fav = PIE_DEF.slice(); saveFav(); }
+    pie.pick = -1; return renderPie(); }
+  if (pie.pick >= 0) { pie.pick = -1; return renderPie(); }
+  const b = t.closest('.pi'); const d = b ? +b.dataset.d : pieDir(e);
+  if (d >= 0) return pieDo(d); if (!pie.edit) closePie(); });
+addEventListener('keydown', e => { if (!pie) return;
+  const inPick = pie.pick >= 0 && e.target.closest?.('.ppk');
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pie.pick >= 0) { pie.pick = -1; return renderPie(); } if (pie.edit) { pie.edit = false; return renderPie(); } return closePie(); }
+  if (inPick) { const L = [...pieEl.querySelectorAll('[data-pk]')], i = L.findIndex(b => b.classList.contains('on'));
+    if (e.key === 'Enter') { e.preventDefault(); L[Math.max(0, i)]?.click(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); L.forEach(b => b.classList.remove('on')); L[(i + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % L.length]?.classList.add('on'); }
+    e.stopPropagation(); return; }
+  const n = PIE_NUM.indexOf(+e.key); if (/^[1-9]$/.test(e.key)) { e.preventDefault(); e.stopPropagation(); if (n >= 0) pieDo(n); return; }
+  if (e.key === 'Enter' && pie.hot >= 0) { e.preventDefault(); e.stopPropagation(); return pieDo(pie.hot); }
+  if (e.key.startsWith('Arrow')) { e.preventDefault(); e.stopPropagation(); const v = {ArrowUp: 0, ArrowRight: 2, ArrowDown: 4, ArrowLeft: 6}[e.key]; pieHot(v); return; }
+  if (e.key.length === 1 || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); } }, true);
+// Middle click (without dragging, which pans) opens the pie where the cursor is, as Rhino's middle-click popup does
+for (const p of Object.values(panes)) { let md = null;
+  p.el.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // no browser autoscroll
+  p.el.addEventListener('pointerdown', e => { if (e.button === 1) md = {x: e.clientX, y: e.clientY}; });
+  p.el.addEventListener('pointerup', e => { if (e.button !== 1 || !md) return; const m = md; md = null;
+    if (Math.hypot(e.clientX - m.x, e.clientY - m.y) < 5) { setActive(p); openPie('fav', e.clientX, e.clientY, p); } }); }
+defCmd('PieMenu', ['Favoris', 'MenuCirculaire'], 'Menu circulaire des outils favoris (clic molette)', () => { const r = active.el.getBoundingClientRect(); openPie('fav', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
+defCmd('DisplayPie', ['MenuAffichage'], 'Menu circulaire des modes d’affichage', () => { const r = active.el.getBoundingClientRect(); openPie('disp', r.left + r.width / 2, r.top + r.height / 2, active); }, {norepeat: true});
 $('#gumBtn').onclick = toggleGumball; $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
 for (const b of $$('[data-run]')) if (!b.title) b.title = b.dataset.run + ' — ' + (cmds[b.dataset.run.toLowerCase()]?.desc || '');
 $('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
