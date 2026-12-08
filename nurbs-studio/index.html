@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier NURBS</title>
+<meta name="claude:search" content="Modeleur 3D NURBS dans le navigateur, pensé pour la modélisation de carrosserie automobile. On dessine des courbes, on crée des surfaces par loft, révolution, extrusion, balayage et surface 4 bords, on édite les points de contrôle et leurs poids, on insère des isoparmes et on raccorde les surfaces en G0/G1. Interface sombre façon studio CAO avec 4 vues, analyse zébrée et carte de courbure, plans de fond et export IGES/OBJ. Proche d'Alias ou Rhino.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: atelier de design auto, précis et calme, un outil de travail
+   IDEA: le studio d'un modeleur de surfaces de classe A (Alias, Rhino), quatre vues et un poste d'analyse
+   PICTURE: la carrosserie elle-même, dans les viewports, avec réflexions zébrées
+   COLOUR and TYPE: graphite profond, une seule couleur d'accent sarcelle, points de contrôle magenta ; Inter
+   LAYOUT: barre d'outils à gauche, vues au centre, objets et propriétés à droite, barre d'état en bas */
+:root{color-scheme:dark;--bg:#141619;--pan:#1c1f23;--pan2:#23272c;--line:#2e3339;--ink:#e7e9ec;--mut:#8f97a1;--acc:#3cc8b4;--acc2:#1d5f56;--cv:#ff4fa3;--warn:#ffb84a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+#app{display:grid;grid-template:44px minmax(0,1fr) 28px/228px minmax(0,1fr) 272px;height:100vh;height:100dvh}
+header{grid-column:1/-1;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--pan);border-bottom:1px solid var(--line);overflow-x:auto}
+header h1{font-size:15px;font-weight:700;margin:0 10px 0 2px;white-space:nowrap;letter-spacing:-.01em}
+header h1 b{color:var(--acc)}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px;flex:none}
+.b{background:var(--pan2);border:1px solid var(--line);border-radius:6px;padding:5px 9px;cursor:pointer;white-space:nowrap;flex:none;min-height:30px}
+.b:hover{border-color:#47505a}.b:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.b.on{background:var(--acc2);border-color:var(--acc);color:#fff}
+.b.pri{background:var(--acc);border-color:var(--acc);color:#04211d;font-weight:600}
+aside{background:var(--pan);overflow-y:auto;padding:10px}
+#left{border-right:1px solid var(--line)}#right{border-left:1px solid var(--line)}
+h2{font-size:11px;font-weight:600;color:var(--mut);margin:14px 0 6px;letter-spacing:.02em}
+h2:first-child{margin-top:2px}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.tools .b{text-align:left;padding:6px 8px;font-size:12.5px}
+#opts{margin-top:12px;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:10px;display:none}
+#opts.show{display:block}
+#opts h3{margin:0 0 4px;font-size:13px}
+#opts p{margin:0 0 8px;color:var(--mut);font-size:12px}
+.row{display:flex;align-items:center;gap:6px;margin:5px 0}
+.row label{flex:1;color:var(--mut);font-size:12px}
+.row input[type=number],.row input[type=text],.row select{width:92px;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-variant-numeric:tabular-nums}
+.row input[type=text].wide{width:100%}
+.row input[type=range]{width:110px;accent-color:var(--acc)}
+.row input[type=color]{width:40px;height:26px;border:0;background:none;padding:0}
+.row input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px}
+.xyz{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.xyz label{font-size:11px;color:var(--mut);display:block}
+.xyz input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 5px;font-variant-numeric:tabular-nums}
+#vp{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 20%,#30353c,#1b1e22)}
+#cv3d{position:absolute;inset:0;width:100%;height:100%;display:block}
+#panes{position:absolute;inset:0;display:grid;grid-template:1fr 1fr/1fr 1fr}
+#panes.single{grid-template:1fr/1fr}
+#panes.single .pane:not(.max){display:none}
+.pane{position:relative;touch-action:none;box-shadow:inset 0 0 0 1px #0e1012}
+.pane.act{box-shadow:inset 0 0 0 1px #3cc8b488}
+.pane span{position:absolute;left:8px;top:6px;font-size:12px;font-weight:600;color:#c7ccd3;background:#0008;padding:2px 7px;border-radius:4px;cursor:pointer;user-select:none}
+#band{position:absolute;border:1px dashed var(--acc);background:#3cc8b41a;pointer-events:none;display:none}
+footer{grid-column:1/-1;display:flex;gap:16px;align-items:center;padding:0 10px;background:var(--pan);border-top:1px solid var(--line);color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden}
+#hint{flex:1;overflow:hidden;text-overflow:ellipsis}#hint.err{color:var(--warn)}#hint.ok{color:var(--acc)}
+#coord{font-variant-numeric:tabular-nums}
+#outl{display:flex;flex-direction:column;gap:2px;max-height:210px;overflow-y:auto}
+.it{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:5px;cursor:pointer;border:1px solid transparent}
+.it:hover{background:var(--pan2)}.it.sel{background:var(--acc2);border-color:var(--acc)}
+.it i{width:10px;height:10px;border-radius:2px;flex:none}
+.it em{font-style:normal;color:var(--mut);font-size:11px;margin-left:auto}
+.it button{background:none;border:0;color:var(--mut);cursor:pointer;padding:0 2px;font-size:12px;min-width:22px}
+.empty{color:var(--mut);font-size:12px;padding:4px 2px}
+.knots{font-size:11px;color:var(--mut);overflow-wrap:anywhere;font-variant-numeric:tabular-nums;margin:4px 0}
+.seg{display:flex;gap:3px;flex-wrap:wrap}.seg .b{padding:4px 7px;font-size:12px;min-height:28px}
+details{border-top:1px solid var(--line);margin-top:10px;padding-top:4px}
+summary{cursor:pointer;font-size:11px;font-weight:600;color:var(--mut);padding:6px 0;letter-spacing:.02em}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9;padding:16px}
+#modal.show{display:flex}
+#modal>div{background:var(--pan);border:1px solid var(--line);border-radius:10px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;padding:16px;gap:10px}
+#modal h3{margin:0;font-size:16px}#modal p{margin:0;color:var(--mut)}
+#modal textarea{flex:1;min-height:260px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;padding:8px;resize:vertical}
+#modal .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}.keys b{color:var(--acc);font-weight:600;white-space:nowrap}
+.note{font-size:11px;color:var(--mut);margin-top:6px}
+@media(max-width:900px){
+ body{overflow:auto}
+ #app{grid-template:44px 62vh auto auto 28px/minmax(0,1fr);height:auto}
+ #vp{grid-row:2}#left{grid-row:3;border:0;border-top:1px solid var(--line)}#right{grid-row:4;border:0;border-top:1px solid var(--line)}
+ .tools{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <h1>Atelier <b>NURBS</b></h1>
+  <button class="b" data-cmd="new" title="Nouvelle scène vide">Nouveau</button>
+  <button class="b" data-cmd="open" title="Ouvrir un fichier .json">Ouvrir…</button>
+  <button class="b" data-cmd="save" title="Enregistrer la scène en JSON">Enregistrer</button>
+  <button class="b" data-cmd="iges" title="Exporter les NURBS exactes (entités 126/128)">Export IGES</button>
+  <button class="b" data-cmd="obj" title="Exporter un maillage tessellé">Export OBJ</button>
+  <span class="sep"></span>
+  <button class="b" data-cmd="undo" title="Ctrl+Z">Annuler</button>
+  <button class="b" data-cmd="redo" title="Ctrl+Y">Rétablir</button>
+  <span class="sep"></span>
+  <div class="seg" id="viewseg">
+    <button class="b on" data-view="quad" title="0">4 vues</button>
+    <button class="b" data-view="persp" title="1">Persp.</button>
+    <button class="b" data-view="top" title="2">Dessus</button>
+    <button class="b" data-view="side" title="3">Côté</button>
+    <button class="b" data-view="front" title="4">Face</button>
+  </div>
+  <span class="sep"></span>
+  <button class="b" id="snapBtn" title="G : aimanter à la grille">Grille 0,05</button>
+  <button class="b" data-cmd="frame" title="F : cadrer">Cadrer</button>
+  <button class="b" data-cmd="help" title="Raccourcis">?</button>
+</header>
+
+<aside id="left">
+  <h2>Créer</h2>
+  <div class="tools">
+    <button class="b" data-tool="curve">Courbe</button>
+    <button class="b" data-tool="circle">Cercle</button>
+    <button class="b" data-tool="plane">Plan</button>
+    <button class="b" data-tool="sphere">Sphère</button>
+    <button class="b" data-tool="cylinder">Cylindre</button>
+    <button class="b" data-tool="car">Base voiture</button>
+  </div>
+  <h2>Surfaces</h2>
+  <div class="tools">
+    <button class="b" data-tool="loft">Loft</button>
+    <button class="b" data-tool="coons">4 bords</button>
+    <button class="b" data-tool="revolve">Révolution</button>
+    <button class="b" data-tool="extrude">Extrusion</button>
+    <button class="b" data-tool="sweep">Balayage</button>
+    <button class="b" data-tool="match">Raccord G0/G1</button>
+  </div>
+  <h2>Édition</h2>
+  <div class="tools">
+    <button class="b" data-tool="points" title="P">Points ctrl</button>
+    <button class="b" data-tool="insert">Isoparme</button>
+    <button class="b" data-tool="rebuild">Reconstruire</button>
+    <button class="b" data-tool="reverse">Inverser</button>
+    <button class="b" data-tool="swapuv">Échanger U/V</button>
+    <button class="b" data-tool="mirror">Miroir</button>
+    <button class="b" data-tool="dup">Dupliquer</button>
+    <button class="b" data-tool="del">Supprimer</button>
+  </div>
+  <div id="opts"></div>
+</aside>
+
+<main id="vp">
+  <canvas id="cv3d"></canvas>
+  <div id="panes">
+    <div class="pane act" data-p="persp"><span>Perspective</span></div>
+    <div class="pane" data-p="top"><span>Dessus</span></div>
+    <div class="pane" data-p="side"><span>Côté</span></div>
+    <div class="pane" data-p="front"><span>Face</span></div>
+  </div>
+  <div id="band"></div>
+</main>
+
+<aside id="right">
+  <h2>Objets</h2>
+  <div id="outl"></div>
+  <h2>Propriétés</h2>
+  <div id="props"><div class="empty">Sélectionnez un objet.</div></div>
+  <div id="cvbox"></div>
+  <details open>
+    <summary>Analyse de surface</summary>
+    <div class="seg" id="modeseg">
+      <button class="b on" data-mode="shade">Ombré</button>
+      <button class="b" data-mode="zebra">Zébrures</button>
+      <button class="b" data-mode="gauss">Gauss</button>
+      <button class="b" data-mode="mean">Moyenne</button>
+      <button class="b" data-mode="wire">Filaire</button>
+    </div>
+    <div class="row"><label for="zf">Densité zébrures</label><input type="range" id="zf" min="2" max="40" value="12"></div>
+    <div class="row"><label for="zd">Sens zébrures</label><select id="zd"><option value="0">Horizontal</option><option value="1">Vertical</option></select></div>
+    <div class="row"><label for="ks">Échelle courbure</label><input type="range" id="ks" min="-3" max="3" step="0.1" value="0"></div>
+    <div class="row"><label for="iso">Isoparmes</label><input type="checkbox" id="iso" checked></div>
+    <div class="row"><label for="tq">Qualité affichage</label><input type="range" id="tq" min="0.5" max="3" step="0.25" value="1"></div>
+  </details>
+  <details>
+    <summary>Plans de fond (blueprints)</summary>
+    <div id="bpbox"></div>
+    <p class="note">Image placée derrière la vue correspondante. Longueur = taille réelle de l'image en mètres.</p>
+  </details>
+</aside>
+
+<footer><span id="hint">Prêt.</span><span id="selinfo"></span><span id="coord"></span></footer>
+</div>
+
+<div id="modal"><div>
+  <h3 id="mt"></h3><p id="mp"></p>
+  <textarea id="mx" spellcheck="false"></textarea>
+  <div id="mk" class="keys" hidden></div>
+  <div class="acts"><button class="b" id="mcopy">Copier</button><button class="b" id="mdl">Télécharger</button><button class="b pri" id="mclose">Fermer</button></div>
+</div></div>
+<input type="file" id="fileIn" accept=".json,application/json" hidden>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+'use strict';
+const T = THREE;
+T.ColorManagement.legacyMode = false;
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const mul = (a, s) => [a[0]*s, a[1]*s, a[2]*s], dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]), dist = (a, b) => len(sub(a, b));
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const l = len(a) || 1; return mul(a, 1/l); };
+const lerp = (a, b, t) => add(mul(a, 1-t), mul(b, t));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fx = (x, d = 3) => (Math.abs(x) < 1e-9 ? 0 : x).toFixed(d);
+
+/* =================== NURBS CORE =================== */
+// Clamped uniform knot vector for n control points, degree p
+const knotsClamped = (n, p) => { const k = []; for (let i = 0; i < n + p + 1; i++) k.push(i <= p ? 0 : i >= n ? 1 : (i - p) / (n - p)); return k; };
+function span(n, p, u, U) { // n = count - 1
+  if (u >= U[n + 1]) return n;
+  if (u <= U[p]) return p;
+  let lo = p, hi = n + 1, mid = (lo + hi) >> 1;
+  while (u < U[mid] || u >= U[mid + 1]) { if (u < U[mid]) hi = mid; else lo = mid; mid = (lo + hi) >> 1; }
+  return mid;
+}
+// Basis functions and derivatives (The NURBS Book, A2.3)
+function ders(i, u, p, nd, U) {
+  const ndu = Array.from({length: p + 1}, () => new Array(p + 1).fill(0)), L = [], R = [];
+  ndu[0][0] = 1;
+  for (let j = 1; j <= p; j++) {
+    L[j] = u - U[i + 1 - j]; R[j] = U[i + j] - u; let saved = 0;
+    for (let r = 0; r < j; r++) {
+      ndu[j][r] = R[r + 1] + L[j - r];
+      const t = ndu[r][j - 1] / ndu[j][r];
+      ndu[r][j] = saved + R[r + 1] * t; saved = L[j - r] * t;
+    }
+    ndu[j][j] = saved;
+  }
+  const out = []; for (let k = 0; k <= nd; k++) out.push(new Array(p + 1).fill(0));
+  for (let j = 0; j <= p; j++) out[0][j] = ndu[j][p];
+  const n = Math.min(nd, p), sz = p + 1;
+  for (let r = 0; r <= p; r++) {
+    const a = [new Array(sz).fill(0), new Array(sz).fill(0)]; let s1 = 0, s2 = 1; a[0][0] = 1;
+    for (let k = 1; k <= n; k++) {
+      let d = 0; const rk = r - k, pk = p - k;
+      if (r >= k) { a[s2][0] = a[s1][0] / ndu[pk + 1][rk]; d = a[s2][0] * ndu[rk][pk]; }
+      const j1 = rk >= -1 ? 1 : -rk, j2 = (r - 1 <= pk) ? k - 1 : p - r;
+      for (let j = j1; j <= j2; j++) { a[s2][j] = (a[s1][j] - a[s1][j - 1]) / ndu[pk + 1][rk + j]; d += a[s2][j] * ndu[rk + j][pk]; }
+      if (r <= pk) { a[s2][k] = -a[s1][k - 1] / ndu[pk + 1][r]; d += a[s2][k] * ndu[r][pk]; }
+      out[k][r] = d; const t = s1; s1 = s2; s2 = t;
+    }
+  }
+  let r = p; for (let k = 1; k <= n; k++) { for (let j = 0; j <= p; j++) out[k][j] *= r; r *= (p - k); }
+  return out;
+}
+const dom = (k, p, n) => [k[p], k[n]];
+function crvD(c, u, nd = 0) { // rational curve point (+ first derivative)
+  const n = c.cv.length - 1, p = c.p, s = span(n, p, u, c.k), D = ders(s, u, p, nd, c.k);
+  const A = [0, 0, 0, 0], A1 = [0, 0, 0, 0];
+  for (let j = 0; j <= p; j++) { const P = c.cv[s - p + j], W = P[3];
+    for (let d = 0; d < 3; d++) { A[d] += D[0][j] * P[d] * W; if (nd) A1[d] += D[1][j] * P[d] * W; }
+    A[3] += D[0][j] * W; if (nd) A1[3] += D[1][j] * W; }
+  const C = [A[0] / A[3], A[1] / A[3], A[2] / A[3]];
+  if (!nd) return C;
+  return [C, mul(sub(A1, mul(C, A1[3])), 1 / A[3])];
+}
+const crvPt = (c, u) => crvD(c, u, 0);
+function srfD(s, u, v, nd) { // rational surface point and derivatives up to order 2
+  const nu = s.cv.length, nv = s.cv[0].length;
+  const su = span(nu - 1, s.pu, u, s.ku), sv = span(nv - 1, s.pv, v, s.kv);
+  const Du = ders(su, u, s.pu, nd, s.ku), Dv = ders(sv, v, s.pv, nd, s.kv);
+  const H = (k, l) => { let x = 0, y = 0, z = 0, w = 0;
+    for (let a = 0; a <= s.pu; a++) { const bu = Du[k][a]; if (!bu) continue; const row = s.cv[su - s.pu + a];
+      for (let b = 0; b <= s.pv; b++) { const f = bu * Dv[l][b]; if (!f) continue; const P = row[sv - s.pv + b], W = P[3] * f;
+        x += P[0] * W; y += P[1] * W; z += P[2] * W; w += W; } }
+    return [x, y, z, w]; };
+  const h = H(0, 0), w = h[3], S = [h[0] / w, h[1] / w, h[2] / w], r = {S};
+  if (nd >= 1) {
+    const a = H(1, 0), b = H(0, 1);
+    r.Su = mul(sub(a, mul(S, a[3])), 1 / w); r.Sv = mul(sub(b, mul(S, b[3])), 1 / w);
+    if (nd >= 2) {
+      const aa = H(2, 0), ab = H(1, 1), bb = H(0, 2);
+      r.Suu = mul(sub(sub(aa, mul(r.Su, 2 * a[3])), mul(S, aa[3])), 1 / w);
+      r.Svv = mul(sub(sub(bb, mul(r.Sv, 2 * b[3])), mul(S, bb[3])), 1 / w);
+      r.Suv = mul(sub(sub(sub(ab, mul(r.Su, b[3])), mul(r.Sv, a[3])), mul(S, ab[3])), 1 / w);
+    }
+  }
+  return r;
+}
+const srfPt = (s, u, v) => srfD(s, u, v, 0).S;
+const greville = (k, p, n) => { const g = []; for (let i = 0; i < n; i++) { let t = 0; for (let j = 1; j <= p; j++) t += k[i + j]; g.push(p ? t / p : k[i]); } return g; };
+
+// Boehm knot insertion on a list of [x,y,z,w] points (homogeneous internally)
+function insertKnot(P, p, U, ub) {
+  const n = P.length - 1, k = span(n, p, ub, U), H = P.map(q => [q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]]), Q = [];
+  for (let i = 0; i <= n + 1; i++) {
+    if (i <= k - p) Q.push(H[i]);
+    else if (i >= k + 1) Q.push(H[i - 1]);
+    else { const a = (ub - U[i]) / (U[i + p] - U[i]); Q.push(H[i].map((x, d) => a * x + (1 - a) * H[i - 1][d])); }
+  }
+  const NU = U.slice(0, k + 1).concat([ub], U.slice(k + 1));
+  return {P: Q.map(q => [q[0] / q[3], q[1] / q[3], q[2] / q[3], q[3]]), U: NU};
+}
+// Dense linear solve with partial pivoting, B: m x c
+function solve(A, B) {
+  const n = A.length, M = A.map((r, i) => r.concat(B[i]));
+  const c = B[0].length;
+  for (let col = 0; col < n; col++) {
+    let piv = col; for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+    [M[col], M[piv]] = [M[piv], M[col]];
+    const d = M[col][col] || 1e-14;
+    for (let r = 0; r < n; r++) { if (r === col) continue; const f = M[r][col] / d; if (!f) continue; for (let k = col; k < n + c; k++) M[r][k] -= f * M[col][k]; }
+  }
+  return M.map((r, i) => r.slice(n).map(x => x / (M[i][i] || 1e-14)));
+}
+const basisRow = (n, p, U, t) => { const row = new Array(n).fill(0), s = span(n - 1, p, t, U), B = ders(s, t, p, 0, U)[0]; for (let j = 0; j <= p; j++) row[s - p + j] = B[j]; return row; };
+function chordParams(pts) { const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + dist(pts[i], pts[i - 1])); const L = d[d.length - 1] || 1; return d.map(x => x / L); }
+const avgKnots = (t, p) => { const n = t.length, U = []; for (let i = 0; i <= p; i++) U.push(0); for (let j = 1; j < n - p; j++) { let s = 0; for (let i = j; i < j + p; i++) s += t[i]; U.push(s / p); } for (let i = 0; i <= p; i++) U.push(1); return U; };
+// Global interpolation (A9.1)
+function interp(pts, p, t) {
+  p = Math.min(p, pts.length - 1); t = t || chordParams(pts);
+  const U = avgKnots(t, p), A = t.map(x => basisRow(pts.length, p, U, x));
+  return {p, k: U, cv: solve(A, pts.map(q => q.slice(0, 3))).map(q => [...q, 1])};
+}
+// Least-squares fit with fixed end points (A9.7)
+function lsq(Q, t, n, p) {
+  p = Math.min(p, n - 1); const U = knotsClamped(n, p);
+  if (n === 2 || Q.length <= n) { if (Q.length === n) return {p, k: U, cv: solve(t.map(x => basisRow(n, p, U, x)), Q).map(q => [...q, 1])}; }
+  const rows = t.map(x => basisRow(n, p, U, x)), m = Q.length, Pa = Q[0], Pb = Q[m - 1];
+  const R = Q.map((q, k) => sub(sub(q, mul(Pa, rows[k][0])), mul(Pb, rows[k][n - 1])));
+  const ni = n - 2, NtN = Array.from({length: ni}, () => new Array(ni).fill(0)), NtR = Array.from({length: ni}, () => [0, 0, 0]);
+  for (let k = 1; k < m - 1; k++) for (let i = 0; i < ni; i++) { const a = rows[k][i + 1]; if (!a) continue;
+    for (let j = 0; j < ni; j++) NtN[i][j] += a * rows[k][j + 1];
+    for (let d = 0; d < 3; d++) NtR[i][d] += a * R[k][d]; }
+  const mid = ni ? solve(NtN, NtR) : [];
+  return {p, k: U, cv: [Pa, ...mid, Pb].map(q => [q[0], q[1], q[2], 1])};
+}
+function refitCurve(c, n, p) { const m = Math.max(4 * n, 24), [a, b] = dom(c.k, c.p, c.cv.length), t = [], Q = [];
+  for (let i = 0; i < m; i++) { t.push(i / (m - 1)); Q.push(crvPt(c, a + (b - a) * i / (m - 1))); }
+  return lsq(Q, t, n, p); }
+function refitSurf(s, nu, nv, pu, pv) {
+  const M = Math.max(3 * nu, 20), Nn = Math.max(3 * nv, 20), [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
+  const tu = [...Array(M)].map((_, i) => i / (M - 1)), tv = [...Array(Nn)].map((_, j) => j / (Nn - 1));
+  const rowsFit = tu.map(a => lsq(tv.map(b => srfPt(s, u0 + (u1 - u0) * a, v0 + (v1 - v0) * b)), tv, nv, pv));
+  const cv = [];
+  const cols = [...Array(nv)].map((_, j) => lsq(rowsFit.map(r => r.cv[j].slice(0, 3)), tu, nu, pu));
+  for (let i = 0; i < nu; i++) { cv.push([]); for (let j = 0; j < nv; j++) cv[i].push(cols[j].cv[i]); }
+  return {pu: cols[0].p, pv: rowsFit[0].p, ku: cols[0].k, kv: rowsFit[0].k, cv};
+}
+const reverseCurve = c => ({...c, cv: c.cv.slice().reverse(), k: c.k.slice().reverse().map(x => 1 - x)});
+
+/* =================== SCENE DATA =================== */
+let objs = [], nextId = 1, selObjs = [], selCV = new Set(), pointsOn = new Set();
+const COLORS = ['#c9ced6', '#d24c4c', '#3f7fd8', '#e0a43c', '#57b97a', '#9a6ad6', '#2a2d31'];
+const byId = id => objs.find(o => o.id === id);
+const mkCurve = (c, name) => ({id: nextId++, type: 'curve', name: name || 'Courbe ' + nextId, p: c.p, k: c.k, cv: c.cv, color: '#ffd27a', vis: true, sym: false});
+const mkSurf = (s, name) => ({id: nextId++, type: 'surface', name: name || 'Surface ' + nextId, pu: s.pu, pv: s.pv, ku: s.ku, kv: s.kv, cv: s.cv, color: '#c9ced6', vis: true, sym: false});
+const getCV = (o, i, j) => o.type === 'curve' ? o.cv[i] : o.cv[i][j];
+const key = (id, i, j) => id + '|' + i + '|' + j;
+const curves = () => selObjs.map(byId).filter(o => o && o.type === 'curve');
+const surfs = () => selObjs.map(byId).filter(o => o && o.type === 'surface');
+
+/* =================== THREE SETUP =================== */
+const canvas = $('#cv3d'), vp = $('#vp');
+const renderer = new T.WebGLRenderer({canvas, antialias: true, alpha: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.autoClear = false; renderer.setClearColor(0, 0);
+renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new T.Scene();
+scene.environment = new T.PMREMGenerator(renderer).fromScene(new T.RoomEnvironment(), 0.04).texture;
+scene.add(new T.HemisphereLight(0xffffff, 0x404040, 0.35));
+const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.set(3, 6, 4); scene.add(sun);
+const world = new T.Group(); scene.add(world);
+const helpers = new T.Group(); scene.add(helpers);
+
+function mkGrid(layer, rot) { const g = new T.Group();
+  const a = new T.GridHelper(12, 120, 0x3a4048, 0x30353b), b = new T.GridHelper(12, 12, 0x59616b, 0x4a525b);
+  a.material.transparent = b.material.transparent = true; a.material.opacity = 0.35; b.material.opacity = 0.8;
+  a.material.depthWrite = b.material.depthWrite = false; a.renderOrder = b.renderOrder = -2;
+  g.add(a, b); if (rot) g.rotation.set(...rot); g.traverse(o => o.layers.set(layer)); scene.add(g); return g; }
+mkGrid(1); mkGrid(2, [Math.PI / 2, 0, 0]); mkGrid(3, [0, 0, Math.PI / 2]);
+const axes = new T.AxesHelper(0.6); axes.layers.enableAll(); scene.add(axes);
+
+const panes = {};
+const PD = {
+  persp: {name: 'Perspective', layers: [0, 1, 4]},
+  top: {name: 'Dessus', pos: [0, 50, 0], up: [0, 0, -1], n: [0, 1, 0], layers: [0, 1, 4]},
+  side: {name: 'Côté', pos: [0, 0, 50], up: [0, 1, 0], n: [0, 0, 1], layers: [0, 2, 5]},
+  front: {name: 'Face', pos: [-50, 0, 0], up: [0, 1, 0], n: [1, 0, 0], layers: [0, 3, 6]}
+};
+for (const el of $$('.pane')) {
+  const id = el.dataset.p, d = PD[id]; let cam;
+  if (id === 'persp') { cam = new T.PerspectiveCamera(32, 1, 0.01, 400); cam.position.set(-6.5, 3.6, 7.2); }
+  else { cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000); cam.position.set(...d.pos); cam.up.set(...d.up); cam.zoom = 0.8; }
+  cam.layers.disableAll(); d.layers.forEach(l => cam.layers.enable(l));
+  const ctl = new T.OrbitControls(cam, el);
+  ctl.mouseButtons = {LEFT: -1, MIDDLE: T.MOUSE.PAN, RIGHT: id === 'persp' ? T.MOUSE.ROTATE : T.MOUSE.PAN};
+  ctl.touches = {ONE: id === 'persp' ? T.TOUCH.ROTATE : T.TOUCH.PAN, TWO: T.TOUCH.DOLLY_PAN};
+  if (id !== 'persp') ctl.enableRotate = false;
+  ctl.target.set(0, 0.6, 0); if (d.pos) cam.position.set(...d.pos).add(ctl.target); ctl.update(); ctl.addEventListener('change', req);
+  panes[id] = {id, el, cam, ctl, n: d.n || [0, 1, 0], name: d.name};
+}
+let active = panes.persp, needs = true;
+function req() { needs = true; }
+function resize() {
+  const r = vp.getBoundingClientRect(); renderer.setSize(r.width, r.height, false);
+  for (const p of Object.values(panes)) { const b = p.el.getBoundingClientRect(), a = b.width / Math.max(1, b.height);
+    if (p.cam.isPerspectiveCamera) p.cam.aspect = a; else { const h = 3.2; Object.assign(p.cam, {left: -h * a, right: h * a, top: h, bottom: -h}); }
+    p.cam.updateProjectionMatrix(); }
+  req();
+}
+new ResizeObserver(resize).observe(vp);
+function loop() {
+  requestAnimationFrame(loop); if (!needs) return; needs = false;
+  const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
+  for (const p of Object.values(panes)) {
+    const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
+    const x = b.left - R.left, y = R.bottom - b.bottom;
+    renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
+    renderer.clear(); renderer.render(scene, p.cam);
+  }
+}
+
+/* =================== DISPLAY =================== */
+let mode = 'shade', showIso = true, tessQ = 1, zFreq = 12, zDir = 0, kScale = 0;
+const zebraMat = new T.ShaderMaterial({
+  uniforms: {freq: {value: 12}, dir: {value: 0}}, side: T.DoubleSide, extensions: {derivatives: true},
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  vertexShader: 'varying vec3 vN;varying vec3 vP;void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vP=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+  fragmentShader: 'uniform float freq;uniform float dir;varying vec3 vN;varying vec3 vP;void main(){vec3 n=normalize(vN);if(!gl_FrontFacing)n=-n;vec3 v=normalize(vP-cameraPosition);vec3 r=reflect(v,n);float x=dir<.5?r.y*freq:atan(r.x,r.z)*freq*.5;float d=abs(fract(x)-.5);float aa=fwidth(x)*1.2;float s=smoothstep(.25-aa,.25+aa,d);float l=.35+.65*abs(dot(n,v));gl_FragColor=vec4(vec3(mix(.04,.96,s)*l),1.);}'
+});
+const ptsMat = new T.PointsMaterial({size: 9, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true});
+const hullMat = new T.LineBasicMaterial({color: 0xc0508a, depthTest: false, transparent: true, opacity: 0.55});
+const disp = new Map();
+function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
+
+function tessSurface(o, wantK) {
+  const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
+  const RU = resFor(nu, o.pu), RV = resFor(nv, o.pv), pos = [], nor = [], kv = [], idx = [];
+  for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) {
+    const u = u0 + (u1 - u0) * i / RU, v = v0 + (v1 - v0) * j / RV, r = srfD(o, u, v, wantK ? 2 : 1);
+    let n = cross(r.Su, r.Sv);
+    if (len(n) < 1e-10) { const uu = u + (i < RU / 2 ? 1 : -1) * 2e-3 * (u1 - u0), vv = v + (j < RV / 2 ? 1 : -1) * 2e-3 * (v1 - v0), r2 = srfD(o, uu, vv, 1); n = cross(r2.Su, r2.Sv); }
+    n = norm(n); pos.push(...r.S); nor.push(...n);
+    if (wantK) { const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), L = dot(r.Suu, n), M = dot(r.Suv, n), N = dot(r.Svv, n), den = E * G - F * F || 1e-12;
+      kv.push(wantK === 'gauss' ? (L * N - M * M) / den : (E * N - 2 * F * M + G * L) / (2 * den)); }
+  }
+  for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) { const a = i * (RV + 1) + j, b = a + RV + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  return {pos, nor, kv, idx, RU, RV};
+}
+function kColors(kv) {
+  const abs = kv.map(Math.abs).filter(isFinite).sort((a, b) => a - b), s = (abs[Math.floor(abs.length * 0.9)] || 1) * Math.pow(10, -kScale) || 1, c = new T.Color(), out = [];
+  for (const k of kv) { const t = clamp((isFinite(k) ? k : 0) / s, -1, 1); c.setHSL((1 - (t + 1) / 2) * 0.68, 0.85, 0.52); out.push(c.r, c.g, c.b); }
+  return out;
+}
+function isoLines(o) {
+  const nu = o.cv.length, nv = o.cv[0].length, P = [], [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
+  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48;
+  for (const u of uk) for (let j = 0; j < SEG; j++) P.push(...srfPt(o, u, v0 + (v1 - v0) * j / SEG), ...srfPt(o, u, v0 + (v1 - v0) * (j + 1) / SEG));
+  for (const v of vk) for (let i = 0; i < SEG; i++) P.push(...srfPt(o, u0 + (u1 - u0) * i / SEG, v), ...srfPt(o, u0 + (u1 - u0) * (i + 1) / SEG, v));
+  return P;
+}
+function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && x.material !== zebraMat && x.material !== ptsMat && x.material !== hullMat) x.material.dispose(); }); }
+function refresh(o) {
+  const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
+  if (!o || !objs.includes(o) || !o.vis) { req(); return; }
+  const g = new T.Group(), sel = selObjs.includes(o.id), body = new T.Group(); g.add(body); g.userData.oid = o.id;
+  if (o.type === 'surface') {
+    if (mode !== 'wire') {
+      const wantK = mode === 'gauss' || mode === 'mean' ? mode : false, t = tessSurface(o, wantK), geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setIndex(t.idx);
+      let mat;
+      if (mode === 'zebra') mat = zebraMat;
+      else if (wantK) { geo.setAttribute('color', new T.Float32BufferAttribute(kColors(t.kv), 3)); mat = new T.MeshLambertMaterial({vertexColors: true, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}); }
+      else mat = new T.MeshPhysicalMaterial({color: o.color, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, side: T.DoubleSide, emissive: sel ? 0x0d3a33 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+      const m = new T.Mesh(geo, mat); m.userData.oid = o.id; body.add(m);
+    }
+    if (showIso || mode === 'wire' || sel) { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(isoLines(o), 3));
+      const l = new T.LineSegments(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : mode === 'wire' ? 0xb8c0ca : 0x15181b, transparent: true, opacity: sel ? 1 : 0.6})); l.userData.oid = o.id; body.add(l); }
+  } else {
+    const [a, b] = dom(o.k, o.p, o.cv.length), N = o.p === 1 ? o.cv.length - 1 : Math.max(60, o.cv.length * 16), P = [];
+    for (let i = 0; i <= N; i++) P.push(...crvPt(o, a + (b - a) * i / N));
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));
+    const l = new T.Line(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : o.color})); l.userData.oid = o.id; body.add(l);
+  }
+  if (o.sym) { const gh = body.clone(); gh.scale.z = -1; gh.traverse(x => { x.userData.oid = o.id; x.userData.ghost = true; }); g.add(gh); }
+  if (pointsOn.has(o.id)) {
+    const P = [], C = [], H = [], c1 = new T.Color(0xff4fa3), c2 = new T.Color(0xffe14a);
+    const push = (i, j) => { const q = getCV(o, i, j); P.push(q[0], q[1], q[2]); const c = selCV.has(key(o.id, i, j)) ? c2 : c1; C.push(c.r, c.g, c.b); };
+    if (o.type === 'curve') { o.cv.forEach((q, i) => { push(i, 0); if (i) H.push(...o.cv[i - 1].slice(0, 3), ...q.slice(0, 3)); }); }
+    else { const nu = o.cv.length, nv = o.cv[0].length;
+      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { push(i, j); const q = o.cv[i][j].slice(0, 3);
+        if (i) H.push(...o.cv[i - 1][j].slice(0, 3), ...q); if (j) H.push(...o.cv[i][j - 1].slice(0, 3), ...q); } }
+    const pg = new T.BufferGeometry(); pg.setAttribute('position', new T.Float32BufferAttribute(P, 3)); pg.setAttribute('color', new T.Float32BufferAttribute(C, 3));
+    const hg = new T.BufferGeometry(); hg.setAttribute('position', new T.Float32BufferAttribute(H, 3));
+    const pts = new T.Points(pg, ptsMat), hull = new T.LineSegments(hg, hullMat); pts.renderOrder = 11; hull.renderOrder = 10; g.add(hull, pts);
+  }
+  disp.set(o.id, g); world.add(g); req();
+}
+const refreshAll = () => { for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); } objs.forEach(refresh); ui(); };
+
+/* =================== HISTORY / STORAGE =================== */
+let hist = [], hi = -1;
+const SKEY = 'atelier-nurbs-scene-v1';
+function snapshot() { return JSON.stringify({objs, nextId}); }
+function record(msg) {
+  hist = hist.slice(0, hi + 1); hist.push(snapshot()); if (hist.length > 80) hist.shift(); hi = hist.length - 1;
+  try { localStorage.setItem(SKEY, hist[hi]); } catch (e) {}
+  if (msg) hint(msg, 'ok'); ui();
+}
+function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
+function undo() { if (hi > 0) { restore(hist[--hi]); hint('Annulé.'); } }
+function redo() { if (hi < hist.length - 1) { restore(hist[++hi]); hint('Rétabli.'); } }
+
+/* =================== GEOMETRY BUILDERS =================== */
+const SQ = Math.SQRT1_2;
+function revolve(prof, O, A, ang = 360) {
+  A = norm(A); const narcs = Math.ceil(ang / 90 - 1e-9), th = ang * Math.PI / 180, dt = th / narcs, wm = Math.cos(dt / 2);
+  const ku = [0, 0, 0]; for (let i = 1; i < narcs; i++) ku.push(i / narcs, i / narcs); ku.push(1, 1, 1);
+  const cv = []; for (let i = 0; i <= 2 * narcs; i++) cv.push([]);
+  for (const P of prof.cv) {
+    const rel = sub(P, O), Oc = add(O, mul(A, dot(rel, A))), X0 = sub(P.slice(0, 3), Oc), r = len(X0);
+    const X = r > 1e-12 ? mul(X0, 1 / r) : [1, 0, 0], Y = cross(A, X);
+    for (let i = 0; i <= 2 * narcs; i++) {
+      const t = i * dt / 2, odd = i % 2, rr = odd ? r / wm : r;
+      const q = add(Oc, add(mul(X, rr * Math.cos(t)), mul(Y, rr * Math.sin(t))));
+      cv[i].push([...q, P[3] * (odd ? wm : 1)]);
+    }
+  }
+  return {pu: 2, pv: prof.p, ku, kv: prof.k.slice(), cv};
+}
+function circle(r, plane = 'XZ') {
+  const s = revolve({cv: [[r, 0, 0, 1]], p: 1, k: [0, 0, 1, 1]}, [0, 0, 0], [0, 1, 0]);
+  let cv = s.cv.map(row => row[0]);
+  if (plane === 'XY') cv = cv.map(q => [q[0], -q[2], 0, q[3]]);
+  if (plane === 'YZ') cv = cv.map(q => [0, q[2], q[0], q[3]]);
+  return {p: 2, k: s.ku, cv};
+}
+function compat(cs) { // make curves share count / degree / knots
+  const same = cs.every(c => c.cv.length === cs[0].cv.length && c.p === cs[0].p && c.k.every((x, i) => Math.abs(x - cs[0].k[i]) < 1e-9));
+  if (same) return cs;
+  const n = Math.max(...cs.map(c => c.cv.length)), p = Math.max(...cs.map(c => c.p));
+  return cs.map(c => refitCurve(c, n, p));
+}
+function orientChain(cs) { const out = [cs[0]];
+  for (let i = 1; i < cs.length; i++) { const prev = out[i - 1], c = cs[i], a = crvPt(prev, 0), b = crvPt(prev, 1), s = crvPt(c, 0), e = crvPt(c, 1);
+    out.push(dist(a, s) + dist(b, e) > dist(a, e) + dist(b, s) ? reverseCurve(c) : c); }
+  return out; }
+function loft(cs0, through, deg) {
+  const cs = compat(orientChain(cs0)), m = cs.length, n = cs[0].cv.length, pu = Math.min(deg, m - 1);
+  if (!through || pu < 2) return {pu, pv: cs[0].p, ku: knotsClamped(m, pu), kv: cs[0].k.slice(), cv: cs.map(c => c.cv.map(q => q.slice()))};
+  const t = new Array(m).fill(0);
+  for (let j = 0; j < n; j++) { const col = cs.map(c => c.cv[j]), pr = chordParams(col); pr.forEach((x, i) => t[i] += x / n); }
+  const cv = Array.from({length: m}, () => []);
+  for (let j = 0; j < n; j++) { const r = interp(cs.map(c => { const q = c.cv[j]; return [q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]]; }), pu, t);
+    const W = interp(cs.map(c => [c.cv[j][3], 0, 0]), pu, t);
+    for (let i = 0; i < m; i++) { const w = W.cv[i][0] || 1; cv[i].push([r.cv[i][0] / w, r.cv[i][1] / w, r.cv[i][2] / w, w]); } }
+  return {pu, pv: cs[0].p, ku: avgKnots(t, pu), kv: cs[0].k.slice(), cv};
+}
+function extrude(c, d) { return {pu: 1, pv: c.p, ku: [0, 0, 1, 1], kv: c.k.slice(), cv: [c.cv.map(q => q.slice()), c.cv.map(q => [...add(q, d), q[3]])]}; }
+function sweep(prof, rail) {
+  const g = greville(rail.k, rail.p, rail.cv.length), tang = g.map(t => norm(crvD(rail, clamp(t, 0, 1), 1)[1]));
+  const frames = []; let T0 = tang[0], R0 = norm(Math.abs(T0[1]) < 0.9 ? cross(T0, [0, 1, 0]) : cross(T0, [1, 0, 0]));
+  frames.push([T0, R0, cross(T0, R0)]);
+  for (let i = 1; i < g.length; i++) { // double reflection RMF
+    const [Ti, Ri] = frames[i - 1], x0 = rail.cv[i - 1], x1 = rail.cv[i], v1 = sub(x1, x0), c1 = dot(v1, v1) || 1e-12;
+    const rL = sub(Ri, mul(v1, 2 / c1 * dot(v1, Ri))), tL = sub(Ti, mul(v1, 2 / c1 * dot(v1, Ti))), v2 = sub(tang[i], tL), c2 = dot(v2, v2) || 1e-12;
+    const R = norm(sub(rL, mul(v2, 2 / c2 * dot(v2, rL)))); frames.push([tang[i], R, cross(tang[i], R)]); }
+  const [F0t, F0r, F0b] = frames[0], base = rail.cv[0];
+  const cv = rail.cv.map((rc, i) => { const [t, r, b] = frames[i];
+    return prof.cv.map(q => { const d = sub(q, base), a = dot(d, F0t), bb = dot(d, F0r), cc = dot(d, F0b);
+      return [...add(rc, add(add(mul(t, a), mul(r, bb)), mul(b, cc))), q[3] * rc[3]]; }); });
+  return {pu: rail.p, pv: prof.p, ku: rail.k.slice(), kv: prof.k.slice(), cv};
+}
+function coons(cs4) {
+  let [A, ...rest] = cs4; const a0 = crvPt(A, 0), a1 = crvPt(A, 1);
+  const near = (c, p) => Math.min(dist(crvPt(c, 0), p), dist(crvPt(c, 1), p));
+  rest.sort((x, y) => near(x, a0) - near(y, a0)); let C = rest.shift();
+  rest.sort((x, y) => near(x, a1) - near(y, a1)); let D = rest.shift(), B = rest[0];
+  if (dist(crvPt(C, 1), a0) < dist(crvPt(C, 0), a0)) C = reverseCurve(C);
+  if (dist(crvPt(D, 1), a1) < dist(crvPt(D, 0), a1)) D = reverseCurve(D);
+  if (dist(crvPt(B, 1), crvPt(C, 1)) < dist(crvPt(B, 0), crvPt(C, 1))) B = reverseCurve(B);
+  const gap = Math.max(dist(crvPt(C, 0), a0), dist(crvPt(D, 0), a1), dist(crvPt(B, 0), crvPt(C, 1)), dist(crvPt(B, 1), crvPt(D, 1)));
+  [A, B] = compat([A, B]); [C, D] = compat([C, D]);
+  const s = greville(A.k, A.p, A.cv.length), t = greville(C.k, C.p, C.cv.length), nu = A.cv.length, nv = C.cv.length;
+  const P00 = A.cv[0], P10 = A.cv[nu - 1], P01 = B.cv[0], P11 = B.cv[nu - 1], cv = [];
+  for (let i = 0; i < nu; i++) { cv.push([]); for (let j = 0; j < nv; j++) { const si = s[i], tj = t[j];
+    let q = add(add(mul(A.cv[i], 1 - tj), mul(B.cv[i], tj)), add(mul(C.cv[j], 1 - si), mul(D.cv[j], si)));
+    q = sub(q, add(add(mul(P00, (1 - si) * (1 - tj)), mul(P10, si * (1 - tj))), add(mul(P01, (1 - si) * tj), mul(P11, si * tj))));
+    cv[i].push([...q, 1]); } }
+  return {srf: {pu: A.p, pv: C.p, ku: A.k.slice(), kv: C.k.slice(), cv}, gap};
+}
+function edgesOf(s) { const nu = s.cv.length, nv = s.cv[0].length, E = [];
+  E.push({n: nv, dir: 'v', e: k => [0, k], in: k => [1, k]}, {n: nv, dir: 'v', e: k => [nu - 1, k], in: k => [nu - 2, k]});
+  E.push({n: nu, dir: 'u', e: k => [k, 0], in: k => [k, 1]}, {n: nu, dir: 'u', e: k => [k, nv - 1], in: k => [k, nv - 2]});
+  return E; }
+function matchSurf(A, B, g1) {
+  const at = (s, ij) => s.cv[ij[0]][ij[1]];
+  let best = null;
+  for (const ea of edgesOf(A)) for (const eb of edgesOf(B)) for (const rev of [false, true]) {
+    const bi = k => rev ? eb.n - 1 - k : k;
+    const c = dist(at(A, ea.e(0)), at(B, eb.e(bi(0)))) + dist(at(A, ea.e(ea.n - 1)), at(B, eb.e(bi(eb.n - 1))));
+    if (!best || c < best.c) best = {c, ea, eb, rev, bi}; }
+  const {ea, eb, rev, bi} = best;
+  if (ea.n !== eb.n) return `Les bords n'ont pas le même nombre de points (${ea.n} contre ${eb.n}). Utilisez Reconstruire ou Isoparme.`;
+  const degA = ea.dir === 'u' ? A.pu : A.pv, degB = eb.dir === 'u' ? B.pu : B.pv;
+  if (degA !== degB) return `Degrés différents le long du bord (${degA} contre ${degB}). Utilisez Reconstruire.`;
+  const kA = ea.dir === 'u' ? A.ku : A.kv, kk = rev ? kA.slice().reverse().map(x => 1 - x) : kA.slice();
+  if (eb.dir === 'u') B.ku = kk; else B.kv = kk;
+  for (let k = 0; k < ea.n; k++) {
+    const pe = at(A, ea.e(k)), bE = eb.e(bi(k)), bI = eb.in(bi(k)), oldE = B.cv[bE[0]][bE[1]], oldI = B.cv[bI[0]][bI[1]];
+    const L = dist(oldI, oldE);
+    B.cv[bE[0]][bE[1]] = pe.slice();
+    if (g1) { const d = norm(sub(pe, at(A, ea.in(k)))); B.cv[bI[0]][bI[1]] = [...add(pe, mul(d, L)), oldI[3]]; }
+  }
+  return null;
+}
+function carTemplate() {
+  // stations: x, roof height, belt height, half width, rocker height
+  const st = [[-2.24, .52, .50, .46, .34], [-2.12, .66, .64, .74, .27], [-1.75, .80, .78, .86, .25], [-1.05, .92, .88, .90, .24], [-.35, 1.32, .93, .91, .24],
+    [.45, 1.42, .95, .91, .24], [1.25, 1.31, .98, .90, .24], [1.88, 1.04, .98, .86, .26], [2.17, .88, .87, .72, .32], [2.26, .72, .70, .50, .38]];
+  const secs = st.map(([x, Tt, B, W, Lo]) => {
+    const g = clamp((Tt - B) / 0.4, 0, 1), R = W * (0.92 - 0.24 * g), mix = (a, b) => a + (b - a) * g;
+    const zy = [[0, Tt], [R * .55, Tt], [R, Tt - .03 - .07 * g], [mix(W * .97, W * .93), mix(Tt - .08, B + .04)], [W, B - .25 * (B - Lo)], [W * 1.01, Lo + .3 * (B - Lo)], [W * .97, Lo + .04], [W * .72, Lo]];
+    return {p: 3, k: knotsClamped(8, 3), cv: zy.map(([z, y]) => [x, y, z, 1])};
+  });
+  const out = [], body = mkSurf(loft(secs, true, 3), 'Caisse (demi)'); body.sym = true; body.color = '#b8302c'; out.push(body);
+  for (const [x, nm] of [[-1.38, 'avant'], [1.38, 'arrière']]) for (const z of [0.83, -0.83]) {
+    const c = [x, 0.34, z], s = Math.sign(z), prof = [[0, .06], [.17, .06], [.21, .1], [.3, .115], [.34, .07], [.34, -.07], [.3, -.115], [.21, -.1]];
+    const pc = {p: 3, k: knotsClamped(prof.length, 3), cv: prof.map(([r, a]) => [c[0], c[1] + r, c[2] + a * s, 1])};
+    const w = mkSurf(revolve(pc, c, [0, 0, 1]), `Roue ${nm} ${z > 0 ? 'D' : 'G'}`); w.color = '#2a2d31'; out.push(w); }
+  const belt = mkCurve(interp([[-2.1, .74, .78], [-1, .9, .91], [.4, .97, .92], [1.6, .99, .89], [2.15, .9, .74]], 3), 'Ligne de caisse');
+  out.push(belt); return out;
+}
+
+/* =================== TOOLS =================== */
+const prefs = {curveType: 'cv', curveDeg: 3, circleR: 0.5, circlePl: 'XZ', planeSize: 2, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1,
+  loftMode: 'through', loftDeg: 3, revAxis: 'Y', revAng: 360, extDir: 'Y', extDist: 0.5, insDir: 'u', insAt: '', mirPl: 'Z', g1: 'G1', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+const opts = $('#opts');
+function card(title, desc, fields, apply, label = 'Appliquer') {
+  opts.innerHTML = `<h3>${title}</h3><p>${desc}</p>` + fields.map(f => `<div class="row"><label for="o_${f[0]}">${f[1]}</label>${
+    f[2] === 'sel' ? `<select id="o_${f[0]}">${f[3].map(([v, t]) => `<option value="${v}"${String(prefs[f[0]]) === String(v) ? ' selected' : ''}>${t}</option>`).join('')}</select>`
+    : `<input id="o_${f[0]}" type="${f[2]}" step="any" value="${esc(prefs[f[0]])}">`}</div>`).join('') + (apply ? `<button class="b pri" id="oapply" style="width:100%;margin-top:6px">${label}</button>` : '');
+  opts.classList.add('show');
+  for (const f of fields) $('#o_' + f[0]).addEventListener('change', e => { prefs[f[0]] = f[2] === 'number' ? +e.target.value : e.target.value; if (f[4]) f[4](); });
+  if (apply) $('#oapply').onclick = () => { for (const f of fields) { const v = $('#o_' + f[0]).value; prefs[f[0]] = f[2] === 'number' ? +v : v; } apply(); };
+}
+const AX = {X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1]};
+const add1 = (o, msg) => { objs.push(o); selObjs = [o.id]; selCV.clear(); refresh(o); record(msg); };
+const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
+const TOOLS = {
+  curve() { card('Courbe', 'Cliquez dans une vue pour poser les points. Entrée termine, Retour arrière retire le dernier, Échap annule. Les extrémités et points visibles aimantent.',
+    [['curveType', 'Type', 'sel', [['cv', 'Points de contrôle'], ['ep', 'Points de passage']]], ['curveDeg', 'Degré', 'sel', [[1, '1'], [2, '2'], [3, '3'], [5, '5']]]], null); startDraw(); },
+  circle() { card('Cercle NURBS', 'Cercle rationnel exact : 9 points, degré 2, poids √2/2.', [['circleR', 'Rayon', 'number'], ['circlePl', 'Plan', 'sel', [['XZ', 'XZ (sol)'], ['XY', 'XY (côté)'], ['YZ', 'YZ (face)']]]],
+    () => add1(mkCurve(circle(prefs.circleR, prefs.circlePl), 'Cercle'), 'Cercle créé.')); },
+  plane() { card('Plan', 'Surface plane à densifier puis sculpter.', [['planeSize', 'Taille', 'number'], ['planeN', 'Points par côté', 'number'], ['planeDeg', 'Degré', 'number']], () => {
+    const n = clamp(Math.round(prefs.planeN), 2, 30), p = clamp(Math.round(prefs.planeDeg), 1, Math.min(7, n - 1)), S = prefs.planeSize, cv = [];
+    for (let i = 0; i < n; i++) { cv.push([]); for (let j = 0; j < n; j++) cv[i].push([(i / (n - 1) - .5) * S, 0, (j / (n - 1) - .5) * S, 1]); }
+    add1(mkSurf({pu: p, pv: p, ku: knotsClamped(n, p), kv: knotsClamped(n, p), cv}, 'Plan'), 'Plan créé.'); }); },
+  sphere() { card('Sphère', 'Demi-cercle rationnel en révolution autour de Y.', [['sphR', 'Rayon', 'number']], () => { const r = prefs.sphR;
+    const prof = {p: 2, k: [0, 0, 0, .5, .5, 1, 1, 1], cv: [[0, r, 0, 1], [r, r, 0, SQ], [r, 0, 0, 1], [r, -r, 0, SQ], [0, -r, 0, 1]]};
+    add1(mkSurf(revolve(prof, [0, 0, 0], [0, 1, 0]), 'Sphère'), 'Sphère créée.'); }); },
+  cylinder() { card('Cylindre', 'Génératrice droite en révolution.', [['cylR', 'Rayon', 'number'], ['cylH', 'Hauteur', 'number']], () =>
+    add1(mkSurf(revolve({p: 1, k: [0, 0, 1, 1], cv: [[prefs.cylR, 0, 0, 1], [prefs.cylR, prefs.cylH, 0, 1]]}, [0, 0, 0], [0, 1, 0]), 'Cylindre'), 'Cylindre créé.')); },
+  car() { card('Base voiture', 'Ajoute une caisse lissée (loft de 10 sections, symétrie live), 4 roues en révolution et une ligne de caisse. C’est un exemple à remodeler.', [], () => {
+    const L = carTemplate(); objs.push(...L); selObjs = [L[0].id]; L.forEach(refresh); record('Base voiture ajoutée.'); frame(); }, 'Ajouter'); },
+  loft() { card('Loft', 'Sélectionnez au moins 2 courbes dans l’ordre (Maj+clic). Les directions sont alignées automatiquement.',
+    [['loftMode', 'Mode', 'sel', [['through', 'Passe par les courbes'], ['loose', 'Courbes = points de contrôle']]], ['loftDeg', 'Degré transversal', 'number']], () => {
+      const cs = curves(); if (!need(cs.length >= 2, 'Loft : sélectionnez au moins 2 courbes.')) return;
+      add1(mkSurf(loft(cs, prefs.loftMode === 'through', clamp(Math.round(prefs.loftDeg), 1, 5)), 'Loft'), 'Loft créé.'); }); },
+  coons() { card('Surface 4 bords', 'Sélectionnez 4 courbes formant un contour fermé. Les bords opposés sont rendus compatibles, l’intérieur est une interpolation de Coons.', [], () => {
+    const cs = curves(); if (!need(cs.length === 4, '4 bords : sélectionnez exactement 4 courbes.')) return;
+    const {srf, gap} = coons(cs); add1(mkSurf(srf, 'Surface 4 bords'), gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} : utilisez l’aimantation aux extrémités.` : 'Surface 4 bords créée.'); }); },
+  revolve() { card('Révolution', 'Fait tourner la courbe sélectionnée autour d’un axe passant par l’origine. Résultat rationnel exact.',
+    [['revAxis', 'Axe', 'sel', [['X', 'X'], ['Y', 'Y'], ['Z', 'Z']]], ['revAng', 'Angle (°)', 'number']], () => {
+      const c = curves()[0]; if (!need(c, 'Révolution : sélectionnez une courbe.')) return;
+      add1(mkSurf(revolve(c, [0, 0, 0], AX[prefs.revAxis], clamp(prefs.revAng, 1, 360)), 'Révolution'), 'Révolution créée.'); }); },
+  extrude() { card('Extrusion', 'Extrude les courbes sélectionnées.', [['extDir', 'Direction', 'sel', [['X', 'X'], ['Y', 'Y'], ['Z', 'Z'], ['view', 'Normale de la vue active']]], ['extDist', 'Distance', 'number']], () => {
+      const cs = curves(); if (!need(cs.length, 'Extrusion : sélectionnez une courbe.')) return;
+      const d = mul(prefs.extDir === 'view' ? active.n : AX[prefs.extDir], prefs.extDist);
+      const made = cs.map(c => mkSurf(extrude(c, d), 'Extrusion')); objs.push(...made); selObjs = made.map(o => o.id); made.forEach(refresh); record('Extrusion créée.'); }); },
+  sweep() { card('Balayage 1 rail', 'Sélectionnez d’abord le profil, puis le rail (Maj+clic). Le profil suit le rail avec un repère à rotation minimale.', [], () => {
+      const cs = curves(); if (!need(cs.length === 2, 'Balayage : sélectionnez profil puis rail.')) return;
+      add1(mkSurf(sweep(cs[0], cs[1]), 'Balayage'), 'Balayage créé.'); }); },
+  match() { card('Raccord de surfaces', 'Sélectionnez la surface de référence puis celle à modifier. Le bord le plus proche est recollé (G0) et la 2e rangée alignée en tangence (G1).',
+    [['g1', 'Continuité', 'sel', [['G0', 'G0 position'], ['G1', 'G1 tangence']]]], () => {
+      const ss = surfs(); if (!need(ss.length === 2, 'Raccord : sélectionnez 2 surfaces (référence, puis à modifier).')) return;
+      const err = matchSurf(ss[0], ss[1], prefs.g1 === 'G1'); if (err) return hint(err, 'err');
+      refresh(ss[1]); record(`Raccord ${prefs.g1} appliqué.`); }); },
+  points() { const sel = selObjs.filter(byId);
+    if (sel.length) { const on = sel.some(id => !pointsOn.has(id)); sel.forEach(id => on ? pointsOn.add(id) : pointsOn.delete(id)); }
+    else pointsOn.clear();
+    selCV.clear(); objs.forEach(refresh); ui(); hint(pointsOn.size ? 'Points de contrôle visibles : cliquez-glissez pour déplacer, X/Y/Z pour contraindre.' : 'Points masqués.'); },
+  insert() { card('Insérer une isoparme', 'Insertion de nœud (Boehm) : ajoute une rangée de points sans changer la forme. Position vide = milieu du plus grand intervalle.',
+    [['insDir', 'Direction', 'sel', [['u', 'U'], ['v', 'V'], ['c', 'Courbe']]], ['insAt', 'Paramètre (0–1)', 'text']], () => {
+      const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Isoparme : sélectionnez une surface ou une courbe.')) return;
+      for (const o of sel) {
+        const isC = o.type === 'curve', d = isC ? 'c' : (prefs.insDir === 'c' ? 'u' : prefs.insDir), U = isC ? o.k : d === 'u' ? o.ku : o.kv, p = isC ? o.p : d === 'u' ? o.pu : o.pv;
+        let ub = parseFloat(String(prefs.insAt).replace(',', '.'));
+        if (!(ub > 0 && ub < 1)) { let best = 0, at = .5; for (let i = p; i < U.length - p - 1; i++) if (U[i + 1] - U[i] > best) { best = U[i + 1] - U[i]; at = (U[i] + U[i + 1]) / 2; } ub = at; }
+        if (U.filter(x => Math.abs(x - ub) < 1e-9).length >= p) { hint('Multiplicité maximale atteinte à ce paramètre.', 'err'); continue; }
+        if (isC) { const r = insertKnot(o.cv, p, U, ub); o.cv = r.P; o.k = r.U; }
+        else if (d === 'u') { const cols = o.cv[0].map((_, j) => insertKnot(o.cv.map(row => row[j]), p, U, ub)); o.ku = cols[0].U; o.cv = cols[0].P.map((_, i) => cols.map(c => c.P[i])); }
+        else { const rows = o.cv.map(row => insertKnot(row, p, U, ub)); o.kv = rows[0].U; o.cv = rows.map(r => r.P); }
+        selCV.clear(); refresh(o);
+      }
+      record(`Isoparme insérée.`); }); },
+  rebuild() { const o = selObjs.map(byId).find(Boolean);
+    if (o) { if (o.type === 'curve') { prefs.rbU = o.cv.length; prefs.rbPU = o.p; } else { prefs.rbU = o.cv.length; prefs.rbV = o.cv[0].length; prefs.rbPU = o.pu; prefs.rbPV = o.pv; } }
+    card('Reconstruire', 'Ajustement aux moindres carrés avec extrémités fixées : change le nombre de points et le degré (forme approchée, poids remis à 1).',
+      [['rbU', 'Points U (ou courbe)', 'number'], ['rbV', 'Points V', 'number'], ['rbPU', 'Degré U', 'number'], ['rbPV', 'Degré V', 'number']], () => {
+        const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Reconstruire : sélectionnez un objet.')) return;
+        for (const o of sel) { const nu = clamp(Math.round(prefs.rbU), 2, 60), nv = clamp(Math.round(prefs.rbV), 2, 60);
+          if (o.type === 'curve') Object.assign(o, refitCurve(o, nu, clamp(Math.round(prefs.rbPU), 1, 7)));
+          else Object.assign(o, refitSurf(o, nu, nv, clamp(Math.round(prefs.rbPU), 1, 7), clamp(Math.round(prefs.rbPV), 1, 7)));
+          refresh(o); }
+        selCV.clear(); record('Reconstruit.'); }); },
+  reverse() { const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Inverser : sélectionnez un objet.')) return;
+    for (const o of sel) { if (o.type === 'curve') Object.assign(o, reverseCurve(o)); else { o.cv = o.cv.slice().reverse(); o.ku = o.ku.slice().reverse().map(x => 1 - x); } refresh(o); }
+    selCV.clear(); record('Direction inversée (U pour les surfaces).'); },
+  swapuv() { const ss = surfs(); if (!need(ss.length, 'Échanger U/V : sélectionnez une surface.')) return;
+    for (const o of ss) { o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; refresh(o); }
+    selCV.clear(); record('U et V échangés.'); },
+  mirror() { card('Miroir', 'Crée une copie symétrique. Pour une carrosserie, préférez la case Symétrie des propriétés (copie live).', [['mirPl', 'Plan', 'sel', [['Z', 'XY (z = 0)'], ['X', 'YZ (x = 0)'], ['Y', 'XZ (y = 0)']]]], () => {
+      const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Miroir : sélectionnez un objet.')) return;
+      const a = {X: 0, Y: 1, Z: 2}[prefs.mirPl], f = q => { const r = q.slice(); r[a] = -r[a]; return r; };
+      const made = sel.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; c.name = o.name + ' miroir'; c.sym = false;
+        c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); return c; });
+      objs.push(...made); selObjs = made.map(o => o.id); made.forEach(refresh); record('Miroir créé.'); }); },
+  dup() { const sel = selObjs.map(byId).filter(Boolean); if (!need(sel.length, 'Dupliquer : sélectionnez un objet.')) return;
+    const made = sel.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; c.name = o.name + ' copie'; return c; });
+    objs.push(...made); selObjs = made.map(o => o.id); made.forEach(refresh); record('Dupliqué (copie superposée).'); },
+  del() { deleteSel(); }
+};
+function deleteSel() {
+  if (selCV.size) return hint('Supprimer agit sur les objets : utilisez Reconstruire pour réduire les points.', 'err');
+  const n = selObjs.length; if (!n) return;
+  objs = objs.filter(o => !selObjs.includes(o.id)); selObjs.forEach(id => pointsOn.delete(id)); selObjs = []; refreshAll(); record(`${n} objet(s) supprimé(s).`);
+}
+
+/* =================== INTERACTION =================== */
+let snap = false; const STEP = 0.05;
+let drag = null, band = null, draw = null, axisLock = null;
+const ray = new T.Raycaster();
+function ndc(p, e) { const r = p.el.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1, px: e.clientX - r.left, py: e.clientY - r.top, w: r.width, h: r.height}; }
+function proj(p, q, r) { const v = new T.Vector3(q[0], q[1], q[2]).project(p.cam); return [(v.x + 1) / 2 * r.w, (1 - v.y) / 2 * r.h, v.z]; }
+function planeHit(p, e, n, through) { const m = ndc(p, e); ray.setFromCamera(m, p.cam); const pl = new T.Plane().setFromNormalAndCoplanarPoint(new T.Vector3(...n), new T.Vector3(...through)), out = new T.Vector3();
+  return ray.ray.intersectPlane(pl, out) ? [out.x, out.y, out.z] : null; }
+function cvAt(p, e) { const m = ndc(p, e); let best = null, bd = 11;
+  for (const id of pointsOn) { const o = byId(id); if (!o || !o.vis) continue;
+    const each = (i, j) => { const s = proj(p, getCV(o, i, j), m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < bd) { bd = d; best = {o, i, j}; } };
+    if (o.type === 'curve') o.cv.forEach((_, i) => each(i, 0)); else o.cv.forEach((r, i) => r.forEach((_, j) => each(i, j))); }
+  return best; }
+function objAt(p, e) { const m = ndc(p, e); ray.setFromCamera(m, p.cam);
+  const wpp = p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(p.ctl.target) * 0.0015 : (p.cam.top - p.cam.bottom) / p.cam.zoom / m.h;
+  ray.params.Line.threshold = wpp * 6; ray.layers.set(0);
+  const hits = ray.intersectObjects(world.children, true).filter(h => h.object.userData.oid && !(h.object.isPoints));
+  hits.sort((a, b) => (a.object.isLine ? 0 : 1) - (b.object.isLine ? 0 : 1) || a.distance - b.distance);
+  const lineHit = hits.find(h => h.object.isLine && byId(h.object.userData.oid)?.type === 'curve');
+  const h = lineHit || hits.find(h => h.object.isMesh) || hits[0]; return h ? byId(h.object.userData.oid) : null; }
+function snapPt(p, e, q) { // object snap to curve ends & visible CVs, then grid
+  const m = ndc(p, e); let best = null, bd = 12;
+  const test = c => { const s = proj(p, c, m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < bd) { bd = d; best = c.slice(0, 3); } };
+  for (const o of objs) { if (!o.vis) continue; if (o.type === 'curve') { test(crvPt(o, 0)); test(crvPt(o, 1)); }
+    else { const nu = o.cv.length, nv = o.cv[0].length; [[0, 0], [nu - 1, 0], [0, nv - 1], [nu - 1, nv - 1]].forEach(([i, j]) => test(o.cv[i][j])); }
+    if (pointsOn.has(o.id)) (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(test); }
+  if (draw) draw.pts.slice(0, -1).forEach(test);
+  if (best) return {q: best, snapped: true};
+  if (snap) q = q.map((x, i) => Math.abs(p.n[i]) > .5 ? x : Math.round(x / STEP) * STEP);
+  return {q, snapped: false};
+}
+// Drawing
+const drawLine = new T.Line(new T.BufferGeometry(), new T.LineDashedMaterial({color: 0xffd27a, dashSize: .04, gapSize: .03, depthTest: false}));
+const drawPts = new T.Points(new T.BufferGeometry(), new T.PointsMaterial({color: 0xffd27a, size: 8, sizeAttenuation: false, depthTest: false}));
+const snapMark = new T.Points(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, 0, 0], 3)), new T.PointsMaterial({color: 0x3cc8b4, size: 14, sizeAttenuation: false, depthTest: false}));
+drawLine.renderOrder = drawPts.renderOrder = snapMark.renderOrder = 20; snapMark.visible = false; helpers.add(drawLine, drawPts, snapMark);
+function startDraw() { draw = {pts: [], hover: null}; $$('[data-tool=curve]').forEach(b => b.classList.add('on')); hint('Courbe : cliquez pour poser des points · Entrée termine · Échap annule.'); updDraw(); }
+function updDraw() {
+  const P = draw ? draw.pts.concat(draw.hover ? [draw.hover] : []) : [];
+  let line = P;
+  if (draw && P.length >= 2) { const c = buildCurve(P); if (c) { line = []; for (let i = 0; i <= 120; i++) line.push(crvPt(c, i / 120)); } }
+  drawLine.geometry.setFromPoints(line.map(q => new T.Vector3(...q))); drawLine.computeLineDistances();
+  drawPts.geometry.setFromPoints((draw ? draw.pts : []).map(q => new T.Vector3(...q))); req();
+}
+function buildCurve(P) { if (P.length < 2) return null; const p = Math.min(+prefs.curveDeg, P.length - 1);
+  if (prefs.curveType === 'ep') { const ded = P.filter((q, i) => !i || dist(q, P[i - 1]) > 1e-9); if (ded.length < 2) return null; return interp(ded, p); }
+  return {p, k: knotsClamped(P.length, p), cv: P.map(q => [...q, 1])}; }
+function endDraw(commit) {
+  if (commit && draw && draw.pts.length >= 2) { const c = buildCurve(draw.pts); if (c) add1(mkCurve(c), 'Courbe créée.'); }
+  else if (commit) hint('Il faut au moins 2 points.', 'err');
+  draw = null; snapMark.visible = false; $$('[data-tool=curve]').forEach(b => b.classList.remove('on')); updDraw();
+}
+
+function setActive(p) { active = p; $$('.pane').forEach(el => el.classList.toggle('act', el === p.el)); }
+for (const p of Object.values(panes)) {
+  const el = p.el;
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('pointerdown', e => { p.ctl.mouseButtons.LEFT = e.altKey ? (p.id === 'persp' ? T.MOUSE.ROTATE : T.MOUSE.PAN) : -1; }, true);
+  el.querySelector('span').addEventListener('dblclick', () => setView(document.querySelector('#panes').classList.contains('single') ? 'quad' : p.id));
+  el.addEventListener('pointerdown', e => {
+    setActive(p); if (e.button !== 0 || e.altKey || e.target.tagName === 'SPAN') return;
+    if (draw) { const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) { draw.pts.push(snapPt(p, e, h).q); updDraw(); } return; }
+    const hit = cvAt(p, e);
+    if (hit) {
+      const k = key(hit.o.id, hit.i, hit.j);
+      if (e.shiftKey) { selCV.has(k) ? selCV.delete(k) : selCV.add(k); } else if (!selCV.has(k)) { selCV.clear(); selCV.add(k); }
+      const q = getCV(hit.o, hit.i, hit.j), dir = new T.Vector3(); p.cam.getWorldDirection(dir);
+      const orig = new Map(); for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); }
+      drag = {p, n: [dir.x, dir.y, dir.z], start: q.slice(0, 3), orig, moved: false, ex: e.clientX, ey: e.clientY};
+      el.setPointerCapture(e.pointerId); new Set([...selCV].map(s => +s.split('|')[0])).forEach(id => refresh(byId(id))); ui(); return;
+    }
+    const r = el.getBoundingClientRect(); band = {p, x: e.clientX, y: e.clientY, shift: e.shiftKey, r}; el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
+    if (draw && h) { const s = snapPt(p, e, h); draw.hover = s.q; snapMark.visible = s.snapped; if (s.snapped) snapMark.position.set(...s.q).sub(new T.Vector3()); snapMark.geometry.attributes.position.setXYZ(0, 0, 0, 0); updDraw(); return; }
+    if (drag && drag.p === p) {
+      if (!drag.moved && Math.hypot(e.clientX - drag.ex, e.clientY - drag.ey) < 3) return;
+      drag.moved = true;
+      const hp = planeHit(p, e, drag.n, drag.start); if (!hp) return;
+      let d = sub(hp, drag.start); if (axisLock) { const a = AX[axisLock]; d = mul(a, dot(d, a)); }
+      if (snap) d = d.map(x => Math.round(x / STEP) * STEP);
+      const touched = new Set();
+      for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
+        const nq = [...add(q0, d), q0[3]]; if (o.sym && Math.abs(q0[2]) < 1e-6) nq[2] = 0;
+        if (o.type === 'curve') o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); }
+      touched.forEach(refresh); cvPanel(); return;
+    }
+    if (band && band.p === p) { const b = $('#band'), vr = vp.getBoundingClientRect(), x0 = Math.min(band.x, e.clientX), y0 = Math.min(band.y, e.clientY);
+      Object.assign(b.style, {display: 'block', left: x0 - vr.left + 'px', top: y0 - vr.top + 'px', width: Math.abs(e.clientX - band.x) + 'px', height: Math.abs(e.clientY - band.y) + 'px'}); }
+  });
+  el.addEventListener('pointerup', e => {
+    if (drag) { const moved = drag.moved; drag = null; if (moved) record('Points déplacés.'); return; }
+    if (!band) return; const b = band; band = null; $('#band').style.display = 'none';
+    const big = Math.abs(e.clientX - b.x) > 4 || Math.abs(e.clientY - b.y) > 4;
+    if (!big) { const o = objAt(p, e);
+      if (o) { if (b.shift) selObjs = selObjs.includes(o.id) ? selObjs.filter(x => x !== o.id) : [...selObjs, o.id]; else selObjs = [o.id]; }
+      else if (!b.shift) { selObjs = []; selCV.clear(); }
+      objs.forEach(refresh); ui(); return; }
+    const m = {w: b.r.width, h: b.r.height}, x0 = Math.min(b.x, e.clientX) - b.r.left, x1 = Math.max(b.x, e.clientX) - b.r.left, y0 = Math.min(b.y, e.clientY) - b.r.top, y1 = Math.max(b.y, e.clientY) - b.r.top;
+    const inside = q => { const s = proj(p, q, m); return s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1 && s[2] < 1; };
+    if (pointsOn.size) { if (!b.shift) selCV.clear();
+      for (const id of pointsOn) { const o = byId(id); if (!o || !o.vis) continue;
+        if (o.type === 'curve') o.cv.forEach((q, i) => inside(q) && selCV.add(key(id, i, 0))); else o.cv.forEach((r, i) => r.forEach((q, j) => inside(q) && selCV.add(key(id, i, j)))); }
+      hint(`${selCV.size} point(s) sélectionné(s).`);
+    } else { const hit = objs.filter(o => o.vis && (o.type === 'curve' ? o.cv : o.cv.flat()).some(inside)).map(o => o.id); selObjs = b.shift ? [...new Set([...selObjs, ...hit])] : hit; }
+    objs.forEach(refresh); ui();
+  });
+}
+addEventListener('keydown', e => {
+  const tag = document.activeElement?.tagName; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'a') { e.preventDefault();
+    if (pointsOn.size) { for (const id of pointsOn) { const o = byId(id); if (!o) continue; if (o.type === 'curve') o.cv.forEach((_, i) => selCV.add(key(id, i, 0))); else o.cv.forEach((r, i) => r.forEach((_, j) => selCV.add(key(id, i, j)))); } }
+    else selObjs = objs.filter(o => o.vis).map(o => o.id);
+    objs.forEach(refresh); ui(); return; }
+  if (e.ctrlKey || e.metaKey) return;
+  if (draw) { if (k === 'enter') endDraw(true); else if (k === 'escape') { endDraw(false); hint('Courbe annulée.'); } else if (k === 'backspace') { draw.pts.pop(); updDraw(); } else return; e.preventDefault(); return; }
+  if (k === 'escape') { selObjs = []; selCV.clear(); opts.classList.remove('show'); objs.forEach(refresh); ui(); }
+  else if (k === 'delete' || k === 'backspace') deleteSel();
+  else if (k === 'p' || k === 'f9') { e.preventDefault(); TOOLS.points(); }
+  else if (k === 'f') frame();
+  else if (k === 'g') toggleSnap();
+  else if ('xyz'.includes(k) && k.length === 1) { axisLock = k.toUpperCase(); hint(`Contrainte axe ${axisLock} (relâchez la touche pour libérer).`); }
+  else if ('01234'.includes(k)) setView(['quad', 'persp', 'top', 'side', 'front'][+k]);
+  else if (k.startsWith('arrow') && selCV.size) { e.preventDefault(); nudge(k, e.shiftKey ? 10 : 1); }
+});
+addEventListener('keyup', e => { if ('xyz'.includes(e.key.toLowerCase()) && e.key.length === 1) axisLock = null; });
+function nudge(k, f) { // move selected CVs in the active view plane
+  const cam = active.cam, r = new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion), u = new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+  const v = k === 'arrowleft' ? r.negate() : k === 'arrowright' ? r : k === 'arrowup' ? u : u.negate();
+  const d = [v.x, v.y, v.z].map(x => Math.round(x) * STEP * 0.2 * f), touched = new Set();
+  for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue; const q = getCV(o, i, j), nq = [...add(q, d), q[3]];
+    if (o.type === 'curve') o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); }
+  touched.forEach(refresh); cvPanel(); clearTimeout(nudge.t); nudge.t = setTimeout(() => record(), 400);
+}
+function frame() {
+  const list = (selObjs.length ? selObjs.map(byId) : objs).filter(o => o && o.vis); if (!list.length) return;
+  const b = new T.Box3(); list.forEach(o => { (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(q => b.expandByPoint(new T.Vector3(q[0], q[1], q[2]))); if (o.sym) (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(q => b.expandByPoint(new T.Vector3(q[0], q[1], -q[2]))); });
+  const c = b.getCenter(new T.Vector3()), s = Math.max(b.getSize(new T.Vector3()).length(), 0.2);
+  for (const p of Object.values(panes)) { const off = p.cam.position.clone().sub(p.ctl.target);
+    if (p.cam.isPerspectiveCamera) off.setLength(s * 1.5); else p.cam.zoom = 3.2 / (s * 0.62);
+    p.ctl.target.copy(c); p.cam.position.copy(c).add(off); p.cam.updateProjectionMatrix(); p.ctl.update(); }
+  req();
+}
+function setView(v) { const ps = $('#panes'); ps.classList.toggle('single', v !== 'quad');
+  $$('.pane').forEach(el => el.classList.toggle('max', el.dataset.p === v)); if (v !== 'quad') setActive(panes[v]);
+  $$('#viewseg .b').forEach(b => b.classList.toggle('on', b.dataset.view === v)); resize(); }
+function toggleSnap() { snap = !snap; $('#snapBtn').classList.toggle('on', snap); hint(snap ? 'Aimantation grille 0,05 activée.' : 'Aimantation grille désactivée.'); }
+
+/* =================== UI PANELS =================== */
+function hint(t, cls) { const h = $('#hint'); h.textContent = t; h.className = cls || ''; }
+function ui() { outliner(); props(); cvPanel(); $('#selinfo').textContent = `${objs.length} objet(s) · ${selObjs.length} sélect. · ${selCV.size} pt(s)`; }
+function outliner() {
+  const el = $('#outl');
+  if (!objs.length) { el.innerHTML = '<div class="empty">Scène vide : dessinez une courbe ou ajoutez la base voiture.</div>'; return; }
+  el.innerHTML = objs.map(o => `<div class="it${selObjs.includes(o.id) ? ' sel' : ''}" data-id="${o.id}"><i style="background:${esc(o.color)}"></i><span>${esc(o.name)}</span><em>${o.type === 'curve' ? 'courbe' : 'surface'}${o.sym ? ' · sym' : ''}</em><button data-eye="${o.id}" title="Afficher / masquer">${o.vis ? 'Vis.' : 'Cach.'}</button></div>`).join('');
+}
+$('#outl').addEventListener('click', e => {
+  const eye = e.target.closest('[data-eye]'); if (eye) { const o = byId(+eye.dataset.eye); o.vis = !o.vis; refresh(o); record(); return; }
+  const it = e.target.closest('.it'); if (!it) return; const id = +it.dataset.id;
+  selObjs = e.shiftKey ? (selObjs.includes(id) ? selObjs.filter(x => x !== id) : [...selObjs, id]) : [id]; objs.forEach(refresh); ui();
+});
+function props() {
+  const el = $('#props'), sel = selObjs.map(byId).filter(Boolean);
+  if (sel.length !== 1) { el.innerHTML = `<div class="empty">${sel.length ? sel.length + ' objets sélectionnés.' : 'Sélectionnez un objet.'}</div>`; return; }
+  const o = sel[0], rat = (o.type === 'curve' ? o.cv : o.cv.flat()).some(q => Math.abs(q[3] - 1) > 1e-9);
+  const kn = k => k.map(x => +x.toFixed(4)).join('  ');
+  el.innerHTML = `<div class="row"><input type="text" class="wide" id="pName" value="${esc(o.name)}" aria-label="Nom"></div>
+  <div class="row"><label for="pCol">Couleur</label><input type="color" id="pCol" value="${esc(o.color)}"></div>
+  <div class="row"><label for="pSym">Symétrie live (z = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>
+  ${o.type === 'curve' ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
+  : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>`}`;
+  $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
+  $('#pCol').onchange = e => { o.color = e.target.value; refresh(o); record(); };
+  $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur z = 0 restent sur le plan.' : 'Symétrie désactivée.'); };
+}
+function cvPanel() {
+  const el = $('#cvbox'); if (!selCV.size) { el.innerHTML = ''; return; }
+  const [id, i, j] = [...selCV][0].split('|').map(Number), o = byId(id); if (!o) { el.innerHTML = ''; return; }
+  const q = getCV(o, i, j), multi = selCV.size > 1;
+  el.innerHTML = `<h2>Point${multi ? 's' : ''} de contrôle ${multi ? `(${selCV.size}, valeurs du premier)` : o.type === 'curve' ? `[${i}]` : `[${i}, ${j}]`}</h2>
+  <div class="xyz">${['X', 'Y', 'Z', 'Poids'].map((l, d) => `<div><label for="cv${d}">${l}</label><input id="cv${d}" type="number" step="${d === 3 ? 0.05 : 0.01}" value="${fx(q[d], 4)}"></div>`).join('')}</div>
+  <p class="note">Une valeur saisie s’applique à tous les points sélectionnés. Poids &gt; 1 attire la surface vers le point.</p>`;
+  for (let d = 0; d < 4; d++) $('#cv' + d).onchange = e => { let v = +e.target.value; if (d === 3) v = Math.max(1e-3, v); const touched = new Set();
+    for (const sk of selCV) { const [id2, a, b] = sk.split('|').map(Number), o2 = byId(id2); if (!o2) continue; getCV(o2, a, b)[d] = v; touched.add(o2); }
+    touched.forEach(refresh); record(d === 3 ? 'Poids modifié.' : 'Point modifié.'); };
+}
+
+/* =================== BLUEPRINTS =================== */
+const BPV = {top: {n: 'Dessus', layer: 4}, side: {n: 'Côté', layer: 5}, front: {n: 'Face', layer: 6}};
+const bp = {}; for (const v in BPV) bp[v] = {src: '', len: 4.5, ox: 0, oy: 0, op: 0.5, mesh: null};
+function bpMesh(v) { const b = bp[v]; if (b.mesh) { scene.remove(b.mesh); b.mesh.geometry.dispose(); b.mesh.material.map?.dispose(); b.mesh.material.dispose(); b.mesh = null; }
+  if (!b.src) return req();
+  new T.TextureLoader().load(b.src, tex => { tex.encoding = T.sRGBEncoding; const a = tex.image.height / tex.image.width;
+    const m = new T.Mesh(new T.PlaneGeometry(b.len, b.len * a), new T.MeshBasicMaterial({map: tex, transparent: true, opacity: b.op, depthWrite: false, side: T.DoubleSide, toneMapped: false}));
+    if (v === 'top') { m.rotation.x = -Math.PI / 2; m.position.set(b.ox, -3, b.oy); }
+    if (v === 'side') m.position.set(b.ox, b.oy, -3);
+    if (v === 'front') { m.rotation.y = -Math.PI / 2; m.position.set(3, b.oy, b.ox); }
+    m.renderOrder = -1; m.layers.set(BPV[v].layer); b.mesh = m; scene.add(m); req(); });
+}
+$('#bpbox').innerHTML = Object.keys(BPV).map(v => `<h2>${BPV[v].n}</h2>
+  <div class="row"><input type="file" accept="image/*" data-bp="${v}" aria-label="Image ${BPV[v].n}" style="width:100%;font-size:12px"></div>
+  <div class="row"><label for="bl_${v}">Longueur (m)</label><input type="number" step="0.05" id="bl_${v}" data-bk="len" data-bv="${v}" value="4.5"></div>
+  <div class="row"><label for="bx_${v}">Décalage H / V</label><input type="number" step="0.01" id="bx_${v}" data-bk="ox" data-bv="${v}" value="0" style="width:58px"><input type="number" step="0.01" data-bk="oy" data-bv="${v}" value="0" style="width:58px" aria-label="Décalage vertical"></div>
+  <div class="row"><label for="bo_${v}">Opacité</label><input type="range" min="0.05" max="1" step="0.05" id="bo_${v}" data-bk="op" data-bv="${v}" value="0.5"></div>`).join('');
+$('#bpbox').addEventListener('change', e => { const t = e.target;
+  if (t.dataset.bp) { const f = t.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { bp[t.dataset.bp].src = r.result; bpMesh(t.dataset.bp); hint('Plan de fond chargé.', 'ok'); }; r.readAsDataURL(f); }
+  if (t.dataset.bk) { bp[t.dataset.bv][t.dataset.bk] = +t.value; bpMesh(t.dataset.bv); } });
+
+/* =================== EXPORT =================== */
+function expandSym() { const out = [];
+  for (const o of objs) { if (!o.vis) continue; out.push(o);
+    if (o.sym) { const c = JSON.parse(JSON.stringify(o)); c.name += ' sym'; const f = q => [q[0], q[1], -q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); out.push(c); } }
+  return out; }
+function toIGES() {
+  const list = expandSym(), f = x => { if (Math.abs(x) < 1e-14) x = 0; return Number.isInteger(x) ? x.toFixed(1) : x.toPrecision(14).replace('e', 'E').replace(/(\.\d*?)0+(E|$)/, '$1$2').replace(/\.(E|$)/, '.0$1'); };
+  const Hs = s => s.length + 'H' + s, pad7 = n => String(n).padStart(7, '0');
+  const pack = (tokens, w) => { const out = []; let cur = ''; tokens.forEach((t, i) => { const s = t + (i === tokens.length - 1 ? ';' : ','); if (cur && cur.length + s.length > w) { out.push(cur); cur = ''; } cur += s; }); if (cur) out.push(cur); return out; };
+  const d = new Date(), ds = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+  let maxc = 1; list.forEach(o => (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(q => maxc = Math.max(maxc, ...q.slice(0, 3).map(Math.abs))));
+  const S = ['Atelier NURBS - export IGES 5.3 (entites 126 et 128)'];
+  const G = pack([Hs(','), Hs(';'), Hs('atelier-nurbs'), Hs('export.igs'), Hs('Atelier NURBS'), Hs('1.0'), '32', '38', '6', '308', '15', Hs('atelier-nurbs'), '1.0', '6', Hs('M'), '1', '0.001', Hs(ds), '1.0E-6', f(maxc * 2), '', '', '11', '0', Hs(ds)], 72);
+  const D = [], P = [];
+  list.forEach((o, n) => {
+    let tok;
+    if (o.type === 'curve') { const pts = o.cv, poly = pts.every(q => q[3] === 1) ? 1 : 0, [a, b] = dom(o.k, o.p, pts.length);
+      tok = ['126', pts.length - 1, o.p, 0, 0, poly, 0, ...o.k.map(f), ...pts.map(q => f(q[3])), ...pts.flatMap(q => q.slice(0, 3).map(f)), f(a), f(b), '0.0', '0.0', '1.0']; }
+    else { const nu = o.cv.length, nv = o.cv[0].length, ord = []; for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) ord.push(o.cv[i][j]);
+      const poly = ord.every(q => q[3] === 1) ? 1 : 0, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
+      tok = ['128', nu - 1, nv - 1, o.pu, o.pv, 0, 0, poly, 0, 0, ...o.ku.map(f), ...o.kv.map(f), ...ord.map(q => f(q[3])), ...ord.flatMap(q => q.slice(0, 3).map(f)), f(u0), f(u1), f(v0), f(v1)]; }
+    const lines = pack(tok.map(String), 64), de = 2 * n + 1, pStart = P.length + 1;
+    lines.forEach(l => P.push(l.padEnd(64) + String(de).padStart(8) + 'P' + pad7(P.length + 1)));
+    const F = v => String(v).padStart(8), type = o.type === 'curve' ? 126 : 128;
+    D.push(F(type) + F(pStart) + F(0) + F(0) + F(0) + F(0) + F(0) + F(0) + '00000000' + 'D' + pad7(de));
+    D.push(F(type) + F(0) + F(0) + F(lines.length) + F(0) + ' '.repeat(16) + (o.type === 'curve' ? 'CURVE' : 'SURFACE').padStart(8) + F(n + 1) + 'D' + pad7(de + 1));
+  });
+  const out = [...S.map((l, i) => l.padEnd(72) + 'S' + pad7(i + 1)), ...G.map((l, i) => l.padEnd(72) + 'G' + pad7(i + 1)), ...D, ...P,
+    ('S' + pad7(S.length) + 'G' + pad7(G.length) + 'D' + pad7(D.length) + 'P' + pad7(P.length)).padEnd(72) + 'T0000001'];
+  return out.join('\n') + '\n';
+}
+function toOBJ() {
+  let s = '# Atelier NURBS - maillage tessellé\n', vo = 1;
+  for (const o of expandSym()) { s += `o ${o.name.replace(/\s+/g, '_')}\n`;
+    if (o.type === 'surface') { const t = tessSurface(o, false);
+      for (let i = 0; i < t.pos.length; i += 3) s += `v ${fx(t.pos[i], 5)} ${fx(t.pos[i + 1], 5)} ${fx(t.pos[i + 2], 5)}\n`;
+      for (let i = 0; i < t.nor.length; i += 3) s += `vn ${fx(t.nor[i], 4)} ${fx(t.nor[i + 1], 4)} ${fx(t.nor[i + 2], 4)}\n`;
+      for (let i = 0; i < t.idx.length; i += 3) { const a = t.idx[i] + vo, b = t.idx[i + 1] + vo, c = t.idx[i + 2] + vo; s += `f ${a}//${a} ${b}//${b} ${c}//${c}\n`; }
+      vo += t.pos.length / 3; }
+    else { const N = 100, [a, b] = dom(o.k, o.p, o.cv.length); for (let i = 0; i <= N; i++) { const q = crvPt(o, a + (b - a) * i / N); s += `v ${fx(q[0], 5)} ${fx(q[1], 5)} ${fx(q[2], 5)}\n`; }
+      s += 'l ' + [...Array(N + 1)].map((_, i) => vo + i).join(' ') + '\n'; vo += N + 1; } }
+  return s;
+}
+let dlName = '', dlMime = '';
+function modal(title, desc, text, name, mime) { $('#mt').textContent = title; $('#mp').textContent = desc; $('#mx').hidden = false; $('#mk').hidden = true; $('#mx').value = text; dlName = name; dlMime = mime;
+  $('#mcopy').hidden = $('#mdl').hidden = false; $('#modal').classList.add('show'); }
+$('#mclose').onclick = () => $('#modal').classList.remove('show');
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') $('#modal').classList.remove('show'); });
+$('#mcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#mx').value); hint('Copié dans le presse-papiers.', 'ok'); } catch (e) { $('#mx').select(); hint('Copie refusée : le texte est sélectionné, utilisez Ctrl+C.', 'err'); } };
+let dlCap = null; try { window.claude?.use?.('downloads').then(d => { dlCap = d; }).catch(() => {}); } catch (e) {}
+$('#mdl').onclick = async () => {
+  if (dlCap) { try { await dlCap.save({filename: dlName, data: $('#mx').value}); hint('Fichier enregistré.', 'ok'); } catch (e) { hint('Enregistrement annulé ou refusé : utilisez Copier.', 'err'); } return; }
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('#mx').value], {type: dlMime})); a.download = dlName; document.body.appendChild(a); a.click(); a.remove(); hint('Téléchargement lancé (si le navigateur l’autorise ; sinon utilisez Copier).'); } catch (e) { hint('Téléchargement bloqué : utilisez Copier.', 'err'); } };
+const CMD = {
+  new() { objs = []; selObjs = []; selCV.clear(); pointsOn.clear(); refreshAll(); record('Nouvelle scène (Annuler pour revenir).'); },
+  open() { $('#fileIn').click(); },
+  save() { modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts), rechargeable avec Ouvrir. La scène est aussi sauvegardée automatiquement dans ce navigateur.', JSON.stringify({app: 'atelier-nurbs', v: 1, objs, nextId}), 'scene-nurbs.json', 'application/json'); },
+  iges() { modal('Export IGES', 'NURBS exactes (courbes 126, surfaces 128), unités en mètres, symétries incluses. Lisible par Rhino, Alias, Fusion, CATIA, FreeCAD.', toIGES(), 'modele.igs', 'model/iges'); },
+  obj() { modal('Export OBJ', 'Maillage tessellé avec normales, à la qualité d’affichage courante. Symétries incluses.', toOBJ(), 'modele.obj', 'text/plain'); },
+  undo, redo, frame,
+  help() { $('#mt').textContent = 'Raccourcis et souris'; $('#mp').textContent = 'Clic gauche sélectionne ou déplace, clic droit tourne (perspective) ou déplace la vue (orthos), molette zoome.';
+    $('#mx').hidden = true; $('#mcopy').hidden = $('#mdl').hidden = true; const k = $('#mk'); k.hidden = false;
+    k.innerHTML = [['Clic droit / Alt+clic', 'Tourner (persp.) ou panoramique'], ['Clic milieu', 'Panoramique'], ['Molette', 'Zoom'], ['Glisser dans le vide', 'Sélection rectangle (points si visibles)'],
+      ['Maj+clic', 'Ajouter / retirer de la sélection'], ['Ctrl+A', 'Tout sélectionner (tous les points si visibles, pour déplacer un objet entier)'], ['P ou F9', 'Afficher les points de contrôle'], ['X, Y, Z maintenu', 'Contraindre le déplacement à un axe'], ['Flèches (Maj ×10)', 'Pousser les points dans la vue active'],
+      ['G', 'Aimantation grille'], ['F', 'Cadrer'], ['0 – 4', '4 vues, Persp., Dessus, Côté, Face'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Suppr', 'Supprimer'], ['Entrée / Échap', 'Terminer / annuler une courbe']]
+      .map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join(''); $('#modal').classList.add('show'); }
+};
+$('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t);
+  if (!Array.isArray(d.objs)) throw 0; objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; selObjs = []; selCV.clear(); pointsOn.clear(); refreshAll(); record('Scène ouverte.'); frame(); }
+  catch (err) { hint('Fichier non reconnu : attendu un JSON enregistré par Atelier NURBS.', 'err'); } }); e.target.value = ''; });
+
+/* =================== WIRING =================== */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tool]'); if (t) { if (draw && t.dataset.tool !== 'curve') endDraw(false); if (!(draw && t.dataset.tool === 'curve')) TOOLS[t.dataset.tool](); return; }
+  const c = e.target.closest('[data-cmd]'); if (c) { CMD[c.dataset.cmd](); return; }
+  const v = e.target.closest('[data-view]'); if (v) { setView(v.dataset.view); return; }
+  const m = e.target.closest('[data-mode]'); if (m) { mode = m.dataset.mode; $$('#modeseg .b').forEach(b => b.classList.toggle('on', b === m)); objs.forEach(refresh);
+    hint({zebra: 'Zébrures : des bandes continues et lisses indiquent une continuité G2.', gauss: 'Courbure de Gauss : rouge = bombé, vert = développable, bleu = selle.', mean: 'Courbure moyenne : repère les creux et bosses parasites.', wire: 'Filaire : isoparmes aux nœuds.', shade: 'Ombré.'}[mode]); }
+});
+$('#snapBtn').onclick = toggleSnap;
+$('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
+$('#zd').onchange = e => { zebraMat.uniforms.dir.value = +e.target.value; req(); };
+$('#ks').onchange = e => { kScale = +e.target.value; if (mode === 'gauss' || mode === 'mean') objs.forEach(refresh); };
+$('#iso').onchange = e => { showIso = e.target.checked; objs.forEach(refresh); };
+$('#tq').onchange = e => { tessQ = +e.target.value; objs.forEach(refresh); };
+
+let saved = null; try { saved = localStorage.getItem(SKEY); } catch (e) {}
+if (saved) { try { const d = JSON.parse(saved); objs = d.objs; nextId = d.nextId; } catch (e) { saved = null; } }
+if (!saved) { objs = carTemplate(); }
+resize(); objs.forEach(refresh); hist = []; hi = -1; record(); frame();
+hint(saved ? 'Scène précédente restaurée.' : 'Exemple : base de voiture en NURBS. Sélectionnez la caisse puis P pour éditer ses points de contrôle.');
+loop();
+}
+</script>
+</body>
+</html>
