@@ -1880,13 +1880,14 @@ function snapshot() { return JSON.stringify({v: 2, objs, nextId}); }
 const yToZ = q => [q[0], -q[2], q[1], q[3]];
 function migrateYup(list) { for (const o of list) o.cv = o.type === 'curve' ? o.cv.map(yToZ) : o.cv.map(r => r.map(yToZ)); return list; }
 function record(msg) {
-  hist = hist.slice(0, hi + 1); hist.push(snapshot()); if (hist.length > 80) hist.shift(); hi = hist.length - 1;
+  const snap = snapshot();
+  if (snap !== hist[hi]) { hist = hist.slice(0, hi + 1); hist.push(snap); if (hist.length > 80) hist.shift(); hi = hist.length - 1; } // an unchanged scene adds no step, so every Ctrl+Z shows a change
   try { localStorage.setItem(SKEY, hist[hi]); } catch (e) {}
   if (msg) hint(msg, 'ok'); ui();
 }
 function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
-function undo() { if (hi > 0) { restore(hist[--hi]); hint('Annulé.'); } }
-function redo() { if (hi < hist.length - 1) { restore(hist[++hi]); hint('Rétabli.'); } }
+function undo() { if (hi > 0) { restore(hist[--hi]); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
+function redo() { if (hi < hist.length - 1) { restore(hist[++hi]); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
 
 /* =================== GEOMETRY BUILDERS =================== */
 const SQ = Math.SQRT1_2;
@@ -2689,19 +2690,21 @@ addEventListener('keydown', e => {
   if (fkeys[k] && !ctrl && !e.altKey) { e.preventDefault(); return runCmd(fkeys[k]); }
   if (ctrl) {
     const run = n => { e.preventDefault(); runCmd(n); };
-    switch (code) {
-      case 'KeyZ': return run(e.shiftKey ? 'Redo' : 'Undo');
-      case 'KeyY': return run('Redo');
-      case 'KeyC': return run('CopyToClipboard');
-      case 'KeyX': return run('Cut');
-      case 'KeyV': return run('Paste');
-      case 'KeyA': return run('SelAll');
-      case 'KeyN': return run('New');
-      case 'KeyO': return run('Open');
-      case 'KeyS': return run('Save');
-      case 'KeyH': return run(e.altKey ? 'Show' : 'Hide');
-      case 'KeyL': return run(e.altKey ? 'Unlock' : 'Lock');
-      case 'KeyG': return run(e.shiftKey ? 'Ungroup' : 'Group');
+    // The letter typed, so AZERTY and other layouts work (Ctrl+Z on AZERTY is the physical W key); the physical key only for non-Latin layouts
+    const letter = /^[a-z]$/i.test(k) ? k.toLowerCase() : code.startsWith('Key') ? code.slice(3).toLowerCase() : '';
+    switch (letter) {
+      case 'z': return run(e.shiftKey ? 'Redo' : 'Undo');
+      case 'y': return run('Redo');
+      case 'c': return run('CopyToClipboard');
+      case 'x': return run('Cut');
+      case 'v': return run('Paste');
+      case 'a': return run('SelAll');
+      case 'n': return run('New');
+      case 'o': return run('Open');
+      case 's': return run('Save');
+      case 'h': return run(e.altKey ? 'Show' : 'Hide');
+      case 'l': return run(e.altKey ? 'Unlock' : 'Lock');
+      case 'g': return run(e.shiftKey ? 'Ungroup' : 'Group');
     }
     return;
   }
