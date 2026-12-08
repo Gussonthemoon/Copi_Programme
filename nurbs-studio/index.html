@@ -2029,7 +2029,8 @@ function refresh(o) {
   }
   disp.set(o.id, g); world.add(g); req();
 }
-const refreshAll = () => { for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
+const refreshAll = () => { contDirty = true; for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
+  for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
   for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(refresh); ui(); req(); };
 
 /* =================== HISTORY / STORAGE =================== */
