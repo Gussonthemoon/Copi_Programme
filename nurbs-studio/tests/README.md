@@ -10,7 +10,7 @@ node t67.js          # un test ; il finit par « FAILS 0 » si tout passe
 Relancer `regen.py` après chaque modification d'`index.html`.
 
 - `t40.js` à `t67.js` : non-régression des outils (t40 : 49 parcours ; t43 : raccords ; t59 : découpes ;
-  t64/t65 : historique ; t67 : fenêtre Raccorder G0-G3 ; t68 : Project avec historique).
+  t64/t65 : historique ; t67 : fenêtre Raccorder G0-G3 ; t68 : Project avec historique ; t69 : découpe par un cercle).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).
