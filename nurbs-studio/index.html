@@ -3197,9 +3197,9 @@ function srfHit(p, e) { const r = objHit(p, e, (o, h) => isSrf(o) && h.object.is
 // Alt held: magnet. Points (ends, corners, CVs, points already placed) attract from further away, and otherwise the
 // cursor sticks to the nearest point of a visible curve or surface edge, so a point is placed exactly on it.
 const MAG_PT = 28, MAG_CRV = 45;
-function nearOnCurves(p, m, maxd) { let best = null;
+function nearOnCurves(p, m, maxd, skip) { let best = null;
   const scr = c => { const s = proj(p, c, m); return s[2] < 1 ? Math.hypot(s[0] - m.px, s[1] - m.py) : Infinity; };
-  const crvs = []; for (const o of objs) { if (!shown(o)) continue;
+  const crvs = []; for (const o of objs) { if (!shown(o) || skip?.has(o.id)) continue;
     if (isCrv(o)) crvs.push(t => crvAt(o, t)); else for (let k = 0; k < 4; k++) crvs.push(t => edgePt(o, k, t)); }
   for (const f of crvs) { const N = 96; let bt = 0, bdd = Infinity;
     for (let i = 0; i <= N; i++) { const d = scr(f(i / N)); if (d < bdd) { bdd = d; bt = i / N; } }
@@ -3207,17 +3207,17 @@ function nearOnCurves(p, m, maxd) { let best = null;
     for (let it = 0; it < 30; it++) { const t1 = b - (b - a) * .618, t2 = a + (b - a) * .618; if (scr(f(t1)) < scr(f(t2))) b = t2; else a = t1; }
     const t = (a + b) / 2, d = scr(f(t)); if (d < maxd && (!best || d < best.d)) best = {q: f(t).slice(0, 3), d}; }
   return best; }
-function snapPt(p, e, q) { // object snaps (curve ends, surface corners, visible CVs), then grid; Alt = magnet
+function snapPt(p, e, q, skip) { // object snaps (curve ends, surface corners, visible CVs), then grid; Alt = magnet; skip: ids left out
   const m = ndc(p, e), mag = !!e.altKey; let best = null, bd = mag ? MAG_PT : 12;
   const test = c => { const s = proj(p, c, m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < bd) { bd = d; best = c.slice(0, 3); } };
   if (osnapOn) {
-    for (const o of objs) { if (!shown(o)) continue; if (isCrv(o)) { test(crvAt(o, 0)); test(crvAt(o, 1)); }
+    for (const o of objs) { if (!shown(o) || skip?.has(o.id)) continue; if (isCrv(o)) { test(crvAt(o, 0)); test(crvAt(o, 1)); }
       else { const nu = o.cv.length, nv = o.cv[0].length; [[0, 0], [nu - 1, 0], [0, nv - 1], [nu - 1, nv - 1]].forEach(([i, j]) => test(o.cv[i][j])); }
       if (pointsOn.has(o.id)) eachCV(o, test); }
     if (draw) draw.pts.slice(0, -1).forEach(test);
     if (pending?.from) test(pending.from); }
   if (best) return {q: best, snapped: true};
-  if (mag) { const c = nearOnCurves(p, m, MAG_CRV); if (c) return {q: c.q, snapped: true, onCrv: true}; }
+  if (mag) { const c = nearOnCurves(p, m, MAG_CRV, skip); if (c) return {q: c.q, snapped: true, onCrv: true}; }
   if (snap) q = q.map((x, i) => Math.abs(p.n[i]) > .5 ? x : Math.round(x / STEP) * STEP);
   return {q, snapped: false};
 }
@@ -3341,6 +3341,9 @@ for (const p of Object.values(panes)) {
       const hp = drag.gz ? gzPoint(p, e, drag.gz, drag.gzc) : planeHit(p, e, drag.n, drag.start); if (!hp) return;
       let d = drag.gz ? sub(hp, drag.start) : sub(constrain(hp, drag.start, e, false), drag.start);
       if (snap) d = d.map(x => Math.round(x / STEP) * STEP);
+      if (drag.kind === 'cv' && (!drag.gz || drag.gz.type === 'free')) { // Alt held: the grabbed point (or the gumball centre) is magnetised onto another point, curve or surface edge
+        const s = e.altKey ? snapPt(p, e, hp, new Set([...drag.orig.keys()].map(k => +k.split('|')[0]))) : null;
+        if (s && s.snapped) d = sub(s.q, drag.gz ? drag.gzc : drag.start); showSnap(s && s.snapped ? s : null); }
       drag.d = d; hoverDir = len(d) > 1e-9 ? norm(d) : hoverDir;
       if (drag.kind === 'obj') { for (const [id, cv0] of drag.orig) { const o = byId(id), g = q => [...add(q, d), q[3]]; o.cv = isCrv(o) ? cv0.map(g) : cv0.map(r => r.map(g)); refresh(o); }
         hint(`Déplacement ${fx(len(d))} m${e.altKey || drag.alt ? ' · copie (Alt)' : ''}`); return; }
@@ -3357,7 +3360,7 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
-    if (drag) { const d = drag; drag = null; dirLock = null; if (!d.moved) { if (d.gz?.type === 'axis') gzNumber(d.gz, e); return; }
+    if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (!d.moved) { if (d.gz?.type === 'axis') gzNumber(d.gz, e); return; }
       if (d.kind === 'obj' && (e.altKey || d.alt)) { // Alt: leave the originals, keep moved copies
         const moved = [...d.orig.keys()].map(byId), copies = cloneObjs(moved);
         moved.forEach(o => { o.cv = d.orig.get(o.id); refresh(o); }); objs.push(...copies); selObjs = copies.map(o => o.id); objs.forEach(refresh); record(`${copies.length} objet(s) copié(s).`); }
@@ -3965,7 +3968,7 @@ function showHelp() {
     ['Molette', 'Zoom'], ['Clic molette', 'Menu circulaire des favoris (comme Blender) : visez un outil et cliquez, ou tapez son chiffre (8 haut, 2 bas, 4 gauche, 6 droite) · maintenir la molette, viser, relâcher · « Modes d’affichage » ouvre le menu des modes'], ['Favoris : ajouter / retirer', 'Ctrl+clic sur un outil de la barre latérale, ou « ✎ Modifier » dans le menu (✕ retire, + ajoute, clic remplace)'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
-    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Alt + clic en dessinant', 'Aimant : le point s’accroche aux points proches, sinon se pose exactement sur la courbe ou le bord le plus proche (marque orange)'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
+    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Alt + clic en dessinant', 'Aimant : le point s’accroche aux points proches, sinon se pose exactement sur la courbe ou le bord le plus proche (marque orange)'], ['Alt en glissant un point de contrôle', 'Même aimant : le point vient se poser sur un autre point, une courbe ou un bord de surface'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis masquer les points de contrôle et désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
