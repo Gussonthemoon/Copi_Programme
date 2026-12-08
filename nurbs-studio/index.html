@@ -2928,7 +2928,12 @@ for (const [k, d] of Object.entries(DM))
   defCmd(d.rh, [d.n.replace(/[\s-]/g, '')], `Vue active en mode ${d.n} (Ctrl+Alt+${d.key})`, () => setPaneMode(active, k), {norepeat: true});
 defCmd('PointsOn', ['Points'], 'Affiche les points de contrôle (F10)', async () => {
   const L = await selectObjs(() => true, 'les objets dont afficher les points'); if (!L) return;
-  L.forEach(o => pointsOn.add(o.id)); objs.forEach(refresh); ui(); hint('Points de contrôle visibles : cliquez ou fenêtrez pour les sélectionner, glissez pour les déplacer.'); });
+  // a surface trimmed earlier (or in a saved scene) still carries the control points of the whole surface: bring them
+  // onto the part that remains first, as Trim and Split now do
+  const R = L.filter(o => isSrf(o) && o.trims && o.trims.length).map(o => shrinkTrimmed(o)).filter(Boolean);
+  L.forEach(o => pointsOn.add(o.id)); objs.forEach(refresh); ui();
+  if (R.length) record('Points de contrôle visibles · ' + shrinkMsg(R) + ' (Ctrl+Z pour revenir).');
+  else hint('Points de contrôle visibles : cliquez ou fenêtrez pour les sélectionner, glissez pour les déplacer.'); });
 defCmd('PointsOff', [], 'Masque tous les points de contrôle (F11)', () => { pointsOn.clear(); selCV.clear(); objs.forEach(refresh); ui(); hint('Points masqués.'); }, {norepeat: true});
 defCmd('SelPt', [], 'Sélectionne tous les points de contrôle visibles', () => { for (const id of pointsOn) { const o = byId(id); if (!o || !shown(o) || locked(o)) continue;
   if (isCrv(o)) o.cv.forEach((_, i) => selCV.add(key(id, i, 0))); else o.cv.forEach((r, i) => r.forEach((_, j) => selCV.add(key(id, i, j)))); } objs.forEach(refresh); ui(); hint(`${selCV.size} point(s) sélectionné(s).`); }, {norepeat: true});
@@ -3047,8 +3052,11 @@ function gzCenter() {
   if (selCV.size) { let s = [0, 0, 0], n = 0; for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o || !shown(o)) continue; s = add(s, getCV(o, i, j).slice(0, 3)); n++; } return n ? mul(s, 1 / n) : null; }
   const L = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); if (!L.length) return null;
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  L.forEach(o => eachCV(o, q => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); } }));
-  return mul(add(lo, hi), .5); }
+  // centre of what is shown (a trimmed surface: its kept part), not of the control points
+  const put = q => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); } };
+  L.forEach(o => { if (isCrv(o)) { for (let i = 0; i <= 64; i++) put(crvAt(o, i / 64)); return; }
+    const g = tessSurface(o, false), P = g.pos; for (const k of g.idx) put([P[3 * k], P[3 * k + 1], P[3 * k + 2]]); });
+  return isFinite(lo[0]) ? mul(add(lo, hi), .5) : null; }
 function gzUpdate() { gzC = view.gumball && !draw && !pending && !curCmd && !band ? gzCenter() : null; gz.visible = !!gzC; if (gzC) gz.position.set(...gzC); }
 // world units per pixel at the gizmo, per view, so that it keeps a constant size on screen
 function gzWpp(p, h) { return p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(gz.position) * 2 * Math.tan(p.cam.fov * Math.PI / 360) / h : (p.cam.top - p.cam.bottom) / p.cam.zoom / h; }
