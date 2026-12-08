@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atelier NURBS</title>
-<meta name="claude:search" content="Modeleur 3D NURBS dans le navigateur pour la carrosserie automobile, qui se pilote comme Rhino 8 : ligne de commande avec autocomplétion (Curve, Loft, NetworkSrf, Trim, Join, MatchSrf…), souris et raccourcis clavier de Rhino, vues Top, Perspective, Front et Right avec Z vers le haut. Surfaces par loft, réseau, révolution, extrusion, balayage et bords ; découpe et division ; points de contrôle et poids ; raccords G0/G1 ; analyse zébrée et de courbure ; plans de fond ; import et export STEP, export IGES et OBJ.">
+<meta name="claude:search" content="Modeleur 3D NURBS dans le navigateur pour la carrosserie automobile, qui se pilote comme Rhino 8 : ligne de commande avec autocomplétion (Curve, Loft, NetworkSrf, Trim, Join, MatchSrf…), souris et raccourcis clavier de Rhino, vues Top, Perspective, Front et Right avec Z vers le haut, chacune avec son mode d’affichage (filaire, ombré, rendu, semi-transparent, rayons X), et calques avec couleurs et matériaux. Surfaces par loft, réseau, révolution, extrusion, balayage et bords ; découpe et division ; points de contrôle et poids ; raccords G0/G1 ; analyse zébrée et de courbure ; plans de fond ; import et export STEP, export IGES et OBJ.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -97,6 +97,31 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 .it.lk span{color:var(--mut)}
 #props.flash{outline:2px solid var(--acc);outline-offset:2px;border-radius:6px}
 .note{font-size:11px;color:var(--mut);margin-top:6px}
+.pane span em{font-style:normal;font-weight:500;color:#9aa3ad}
+.pane span:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#vmenu{position:absolute;z-index:7;min-width:230px;background:var(--pan);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px #000b;padding:4px;display:flex;flex-direction:column}
+#vmenu[hidden]{display:none}
+#vmenu button{display:flex;gap:8px;align-items:center;background:none;border:0;border-radius:5px;padding:5px 10px;text-align:left;cursor:pointer;color:var(--ink);font-size:12.5px;min-height:30px}
+#vmenu button:hover,#vmenu button:focus-visible{background:var(--acc2);outline:none}
+#vmenu button i{width:14px;font-style:normal;color:var(--acc);font-weight:700}
+#vmenu button kbd{margin-left:auto;padding-left:14px;color:var(--mut);font:11px Inter,system-ui,sans-serif}
+#vmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px;width:auto}
+#vmenu .t{font-size:11px;color:var(--mut);padding:4px 10px 3px;font-weight:600}
+.lybar{display:flex;gap:4px;margin-bottom:4px;flex-wrap:wrap}.lybar .b{padding:3px 8px;font-size:12px;min-height:26px}
+#lyrs{display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto}
+.ly{display:flex;align-items:center;gap:3px;padding:1px 4px;border-radius:5px;cursor:pointer;border:1px solid transparent;min-height:28px}
+.ly:hover{background:var(--pan2)}.ly.sel{background:var(--acc2);border-color:var(--acc)}
+.ly .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:2px}
+.ly .nm em{font-style:normal;color:var(--mut);font-size:11px;margin-left:5px}
+.ly button{background:none;border:0;color:var(--mut);cursor:pointer;padding:0;width:24px;height:24px;display:grid;place-items:center;border-radius:4px;flex:none;font-size:13px}
+.ly button:hover{color:var(--ink);background:#ffffff14}.ly button.on{color:var(--ink)}
+.ly .ck{color:var(--acc);font-weight:700}
+.ly input[type=color]{width:22px;height:20px;border:0;padding:0;background:none;flex:none;cursor:pointer}
+.ly.off .nm{color:var(--mut)}
+.it.off span{color:var(--mut);font-style:italic}
+#lyedit{border:1px solid var(--line);border-radius:6px;padding:4px 8px;margin-top:6px}
+#lyedit .row .b{flex:1;padding:4px 6px;font-size:12px;min-height:28px}
+.row .b.sm{padding:3px 7px;font-size:11.5px;min-height:26px}
 @media(max-width:900px){
  body{overflow:auto}
  #app{grid-template:44px 36px 62vh auto auto 28px/minmax(0,1fr);height:auto}
@@ -200,27 +225,42 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
   </div>
   <div id="band"></div>
   <div id="opts" role="dialog" aria-label="Options de la commande"></div>
+  <div id="vmenu" role="menu" aria-label="Mode d’affichage de la vue" hidden></div>
 </main>
 <aside id="right">
+  <h2>Calques</h2>
+  <div class="lybar"><button class="b" id="lyNew" title="Nouveau calque">+ Calque</button><button class="b" id="lySub" title="Nouveau sous-calque du calque sélectionné">+ Sous-calque</button><button class="b" id="lyDel" title="Supprimer le calque sélectionné">Supprimer</button></div>
+  <div id="lyrs" role="list" aria-label="Calques"></div>
+  <div id="lyedit"></div>
   <h2>Objets</h2>
   <div id="outl"></div>
   <h2>Propriétés</h2>
   <div id="props"><div class="empty">Sélectionnez un objet.</div></div>
   <div id="cvbox"></div>
-  <details open>
-    <summary>Analyse de surface</summary>
+  <details open id="dispbox">
+    <summary>Affichage</summary>
+    <h2 id="dmlab">Mode de la vue Perspective</h2>
+    <div class="seg" id="dmseg">
+      <button class="b" data-dm="wire" title="Wireframe — Ctrl+Alt+W">Filaire</button>
+      <button class="b" data-dm="shade" title="Shaded — Ctrl+Alt+S">Ombré</button>
+      <button class="b" data-dm="render" title="Rendered — Ctrl+Alt+R">Rendu</button>
+      <button class="b" data-dm="ghost" title="Ghosted — Ctrl+Alt+G">Semi-transp.</button>
+      <button class="b" data-dm="xray" title="XRay — Ctrl+Alt+X">Rayons X</button>
+    </div>
+    <div class="row"><label for="cw">Épaisseur des courbes</label><input type="range" id="cw" min="1" max="6" step="0.5" value="2"></div>
+    <div class="row"><label for="gt">Opacité semi-transparent</label><input type="range" id="gt" min="0.08" max="0.9" step="0.02" value="0.3"></div>
+    <div class="row"><label for="iso">Isoparmes en ombré</label><input type="checkbox" id="iso" checked></div>
+    <div class="row"><label for="tq">Qualité affichage</label><input type="range" id="tq" min="0.5" max="3" step="0.25" value="1"></div>
+    <h2>Analyse de surface</h2>
     <div class="seg" id="modeseg">
-      <button class="b on" data-mode="shade">Ombré</button>
+      <button class="b on" data-mode="none">Aucune</button>
       <button class="b" data-mode="zebra">Zébrures</button>
       <button class="b" data-mode="gauss">Gauss</button>
       <button class="b" data-mode="mean">Moyenne</button>
-      <button class="b" data-mode="wire">Filaire</button>
     </div>
     <div class="row"><label for="zf">Densité zébrures</label><input type="range" id="zf" min="2" max="40" value="12"></div>
     <div class="row"><label for="zd">Sens zébrures</label><select id="zd"><option value="0">Horizontal</option><option value="1">Vertical</option></select></div>
     <div class="row"><label for="ks">Échelle courbure</label><input type="range" id="ks" min="-3" max="3" step="0.1" value="0"></div>
-    <div class="row"><label for="iso">Isoparmes</label><input type="checkbox" id="iso" checked></div>
-    <div class="row"><label for="tq">Qualité affichage</label><input type="range" id="tq" min="0.5" max="3" step="0.25" value="1"></div>
   </details>
   <details>
     <summary>Plans de fond (blueprints)</summary>
@@ -1636,8 +1676,34 @@ const reverseCurve = c => { const s = c.k[0] + c.k[c.k.length - 1]; return {...c
 let objs = [], nextId = 1, selObjs = [], selCV = new Set(), pointsOn = new Set();
 const COLORS = ['#c9ced6', '#d24c4c', '#3f7fd8', '#e0a43c', '#57b97a', '#9a6ad6', '#2a2d31'];
 const byId = id => objs.find(o => o.id === id);
-const mkCurve = (c, name) => ({id: nextId++, type: 'curve', name: name || 'Courbe ' + nextId, p: c.p, k: c.k, cv: c.cv, color: '#ffd27a', vis: true, sym: false});
-const mkSurf = (s, name) => ({id: nextId++, type: 'surface', name: name || 'Surface ' + nextId, pu: s.pu, pv: s.pv, ku: s.ku, kv: s.kv, cv: s.cv, color: '#c9ced6', vis: true, sym: false});
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+/* Layers, as in Rhino: a tree of named layers. An object shows its layer's colour ("Par calque") unless it has its own ("Par objet"),
+   and renders with its layer's material unless it has its own. A hidden or locked layer hides or locks its objects and sublayers. */
+let layers = [], curLayer = 1;
+const RMATS = {plastic: 'Plastique', paint: 'Peinture métallisée vernie', solid: 'Peinture unie vernie', glass: 'Verre', tire: 'Pneu (caoutchouc)', chrome: 'Chrome', matte: 'Mat'};
+const layerById = id => layers.find(l => l.id === id);
+const layerOf = o => layerById(o.layer) || layerById(curLayer) || layers[0];
+function layerChain(l) { const c = []; for (let x = l, g = 0; x && g < 64; x = layerById(x.parent), g++) c.push(x); return c; }
+const layerShown = l => layerChain(l).every(x => x.vis), layerLocked = l => layerChain(l).some(x => x.lock);
+const layerPath = l => layerChain(l).reverse().map(x => x.name).join('::');
+const shown = o => o.vis && layerShown(layerOf(o)), locked = o => !!o.lock || layerLocked(layerOf(o));
+const dcol = o => o.colorBy === 'object' ? o.color : layerOf(o).color;
+const rmatOf = o => o.rmat || layerOf(o).mat;
+function mkLayer(name, color, extra = {}) {
+  const l = {id: Math.max(0, ...layers.map(x => x.id)) + 1, name, color, vis: true, lock: false, parent: null, mat: {type: 'plastic', color: ''}, ...extra}; layers.push(l); return l; }
+function ensureLayerPath(path, color = '#c9ced6', mat) { let parent = null, l = null;
+  for (const name of path.split('::')) { l = layers.find(x => x.name === name && (x.parent ?? null) === parent) || mkLayer(name, color, {parent, ...(mat ? {mat: {type: mat.type || 'plastic', color: mat.color || ''}} : {})}); parent = l.id; }
+  return l; }
+function layerTree(id = null, d = 0, out = []) { for (const l of layers) if ((l.parent ?? null) === id) { out.push([l, d]); layerTree(l.id, d + 1, out); } return out; }
+// Layer facts are normalised once, here: objects from older files, pastes and imports always end on an existing layer
+function adoptLayers(list) {
+  if (!layers.length) mkLayer('Défaut', '#c9ced6');
+  for (const l of layers) { if (l.parent != null && (!layerById(l.parent) || layerChain(l).length > 63)) l.parent = null; if (!l.mat || !RMATS[l.mat.type]) l.mat = {type: 'plastic', color: ''}; }
+  if (!layerById(curLayer)) curLayer = layers[0].id;
+  for (const o of list) { if (!layerById(o.layer)) o.layer = curLayer; if (o.colorBy !== 'layer') o.colorBy = 'object'; if (o.rmat && !RMATS[o.rmat.type]) delete o.rmat; }
+}
+const mkCurve = (c, name) => ({id: nextId++, type: 'curve', name: name || 'Courbe ' + nextId, p: c.p, k: c.k, cv: c.cv, color: '#ffd27a', colorBy: 'layer', layer: curLayer, vis: true, sym: false});
+const mkSurf = (s, name) => ({id: nextId++, type: 'surface', name: name || 'Surface ' + nextId, pu: s.pu, pv: s.pv, ku: s.ku, kv: s.kv, cv: s.cv, color: '#c9ced6', colorBy: 'layer', layer: curLayer, vis: true, sym: false});
 const getCV = (o, i, j) => o.type === 'curve' ? o.cv[i] : o.cv[i][j];
 const key = (id, i, j) => id + '|' + i + '|' + j;
 const curves = () => selObjs.map(byId).filter(o => o && o.type === 'curve');
@@ -1653,8 +1719,37 @@ const scene = new T.Scene();
 const room = new T.RoomEnvironment(); room.rotation.x = Math.PI / 2; // studio ceiling lights overhead (+Z)
 scene.environment = new T.PMREMGenerator(renderer).fromScene(room, 0.04).texture;
 (T.Object3D.DEFAULT_UP || T.Object3D.DefaultUp).set(0, 0, 1);
-const hemi = new T.HemisphereLight(0xffffff, 0x404040, 0.35); hemi.position.set(0, 0, 1); scene.add(hemi);
-const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.set(3, -4, 6); scene.add(sun);
+// Display modes live on camera layers: each viewport camera sees only what its mode draws (Rhino display modes are per viewport).
+const L_WIRE = 8, L_SHADE = 9, L_DARK = 10, L_REND = 11, L_GROUND = 12, L_GHOST = 13, L_XRAY = 14, L_LITE = 15, L_PICK = 20, L_PICKSRF = 21;
+const DM = {wire: {n: 'Filaire', rh: 'Wireframe', key: 'W', ls: [L_WIRE, L_LITE]}, shade: {n: 'Ombré', rh: 'Shaded', key: 'S', ls: [L_SHADE, L_DARK, L_LITE]},
+  render: {n: 'Rendu', rh: 'Rendered', key: 'R', ls: [L_REND, L_GROUND]}, ghost: {n: 'Semi-transparent', rh: 'Ghosted', key: 'G', ls: [L_GHOST, L_WIRE, L_LITE]},
+  xray: {n: 'Rayons X', rh: 'XRay', key: 'X', ls: [L_SHADE, L_XRAY, L_LITE]}};
+const hemi = new T.HemisphereLight(0xffffff, 0x404040, 0.35); hemi.position.set(0, 0, 1); hemi.layers.set(L_LITE); scene.add(hemi);
+const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.set(3, -4, 6); sun.layers.set(L_LITE); scene.add(sun);
+// Rendered mode: a procedural HDR studio (sky dome, bright horizon, soft boxes) for reflections, and a key light casting soft shadows on the ground.
+function studioHDR() {
+  const s = new T.Scene();
+  s.add(new T.Mesh(new T.SphereGeometry(40, 48, 24), new T.ShaderMaterial({side: T.BackSide, depthWrite: false,
+    vertexShader: 'varying vec3 vD;void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: 'varying vec3 vD;void main(){float h=vD.z;vec3 c=h>0.?mix(vec3(.62,.66,.72),vec3(.09,.11,.14),pow(h,.6)):mix(vec3(.2,.19,.18),vec3(.04,.04,.045),clamp(-h*3.,0.,1.));c+=vec3(1.8)*exp(-abs(h)*55.);gl_FragColor=vec4(c,1.);}'})));
+  const box = (w, h, I, pos) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({color: new T.Color(I, I, I), side: T.DoubleSide, toneMapped: false})); m.position.set(...pos); m.lookAt(0, 0, 0); s.add(m); };
+  box(18, 5, 9, [0.5, 0.3, 14]); box(3, 12, 5, [-13, -6, 5]); box(3, 12, 4, [13, 6, 6]); box(10, 2, 3, [-6, 14, 3]);
+  const tex = new T.PMREMGenerator(renderer).fromScene(s, 0.02).texture; s.traverse(x => { x.geometry?.dispose(); x.material?.dispose(); }); return tex;
+}
+const envStudio = scene.environment, envRender = studioHDR();
+const bgRender = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#606974'); g.addColorStop(0.6, '#3a4048'); g.addColorStop(1, '#1f2327'); x.fillStyle = g; x.fillRect(0, 0, 4, 256); const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; return t; })();
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+const keyR = new T.DirectionalLight(0xffffff, 1.5), fillR = new T.HemisphereLight(0xdfe8ff, 0x2a2622, 0.25);
+keyR.castShadow = true; keyR.shadow.mapSize.set(2048, 2048); keyR.shadow.bias = -0.0004; keyR.shadow.normalBias = 0.02;
+keyR.layers.set(L_REND); fillR.layers.set(L_REND); scene.add(keyR, keyR.target, fillR);
+const ground = new T.Mesh(new T.PlaneGeometry(400, 400), new T.ShadowMaterial({opacity: 0.45})); ground.receiveShadow = true; ground.layers.set(L_GROUND); scene.add(ground);
+let groundDirty = true;
+function fitGround() { // the shadow catcher sits under the lowest rendered surface; the key light frames the model
+  groundDirty = false; world.updateMatrixWorld(true); const b = new T.Box3(); world.traverse(x => { if (x.userData.rend) b.expandByObject(x); }); if (b.isEmpty()) return;
+  const c = b.getCenter(new T.Vector3()), r = Math.max(b.getSize(new T.Vector3()).length() / 2, 0.5);
+  ground.position.set(c.x, c.y, b.min.z - 0.002); keyR.position.set(c.x - r * 0.9, c.y - r * 1.3, c.z + r * 2.4); keyR.target.position.copy(c); keyR.target.updateMatrixWorld();
+  Object.assign(keyR.shadow.camera, {left: -r * 1.6, right: r * 1.6, top: r * 1.6, bottom: -r * 1.6, near: 0.05, far: r * 8}); keyR.shadow.camera.updateProjectionMatrix(); }
 const world = new T.Group(); scene.add(world);
 const helpers = new T.Group(); scene.add(helpers);
 
@@ -1669,24 +1764,30 @@ const axes = new T.AxesHelper(0.6); axes.layers.enableAll(); scene.add(axes);
 // Each viewport has a construction plane (e1, e2, normal n), like Rhino's CPlanes.
 const panes = {};
 const PD = {
-  top: {name: 'Top', pos: [0, 0, 50], up: [0, 1, 0], e1: [1, 0, 0], e2: [0, 1, 0], n: [0, 0, 1], layers: [0, 1, 4]},
-  persp: {name: 'Perspective', e1: [1, 0, 0], e2: [0, 1, 0], n: [0, 0, 1], layers: [0, 1, 4]},
-  front: {name: 'Front', pos: [0, -50, 0], up: [0, 0, 1], e1: [1, 0, 0], e2: [0, 0, 1], n: [0, -1, 0], layers: [0, 2, 5]},
-  right: {name: 'Right', pos: [50, 0, 0], up: [0, 0, 1], e1: [0, 1, 0], e2: [0, 0, 1], n: [1, 0, 0], layers: [0, 3, 6]}
+  top: {name: 'Top', pos: [0, 0, 50], up: [0, 1, 0], e1: [1, 0, 0], e2: [0, 1, 0], n: [0, 0, 1], grid: 1, bp: 4, dm: 'wire'},
+  persp: {name: 'Perspective', e1: [1, 0, 0], e2: [0, 1, 0], n: [0, 0, 1], grid: 1, bp: 4, dm: 'shade'},
+  front: {name: 'Front', pos: [0, -50, 0], up: [0, 0, 1], e1: [1, 0, 0], e2: [0, 0, 1], n: [0, -1, 0], grid: 2, bp: 5, dm: 'wire'},
+  right: {name: 'Right', pos: [50, 0, 0], up: [0, 0, 1], e1: [0, 1, 0], e2: [0, 0, 1], n: [1, 0, 0], grid: 3, bp: 6, dm: 'wire'}
 };
 for (const el of $$('.pane')) {
   const id = el.dataset.p, d = PD[id]; let cam;
   if (id === 'persp') { cam = new T.PerspectiveCamera(32, 1, 0.01, 400); cam.position.set(-6.5, -7.2, 3.6); }
   else { cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000); cam.position.set(...d.pos); cam.up.set(...d.up); cam.zoom = 0.8; }
-  cam.layers.disableAll(); d.layers.forEach(l => cam.layers.enable(l));
   const ctl = new T.OrbitControls(cam, el);
   ctl.mouseButtons = {LEFT: -1, MIDDLE: T.MOUSE.PAN, RIGHT: id === 'persp' ? T.MOUSE.ROTATE : T.MOUSE.PAN};
   ctl.touches = {ONE: id === 'persp' ? T.TOUCH.ROTATE : T.TOUCH.PAN, TWO: T.TOUCH.DOLLY_PAN};
   if (id !== 'persp') ctl.enableRotate = false;
   ctl.target.set(0, 0, 0.6); if (d.pos) cam.position.set(...d.pos).add(ctl.target); ctl.update(); ctl.addEventListener('change', req);
   el.querySelector('span').textContent = d.name;
-  panes[id] = {id, el, cam, ctl, n: d.n, e1: d.e1, e2: d.e2, name: d.name};
+  panes[id] = {id, el, cam, ctl, n: d.n, e1: d.e1, e2: d.e2, name: d.name, grid: d.grid, bp: d.bp, dm: d.dm};
 }
+// Viewport display settings are kept in this browser (Rhino defaults: parallel views in wireframe, Perspective shaded)
+const VKEY = 'atelier-nurbs-view-v1', view = {curveW: 2, ghost: 0.3};
+try { const v = JSON.parse(localStorage.getItem(VKEY) || 'null');
+  if (v) { if (+v.curveW) view.curveW = clamp(+v.curveW, 1, 6); if (+v.ghost) view.ghost = clamp(+v.ghost, 0.08, 0.9); for (const id in v.dm || {}) if (panes[id] && DM[v.dm[id]]) panes[id].dm = v.dm[id]; } } catch (e) {}
+const saveView = () => { try { localStorage.setItem(VKEY, JSON.stringify({curveW: view.curveW, ghost: view.ghost, dm: Object.fromEntries(Object.values(panes).map(p => [p.id, p.dm]))})); } catch (e) {} };
+function applyDM(p) { const c = p.cam.layers; c.disableAll(); [0, p.bp, ...DM[p.dm].ls].forEach(l => c.enable(l)); if (p.dm !== 'render') c.enable(p.grid);
+  p.el.querySelector('span').innerHTML = `${esc(p.name)}<em> · ${DM[p.dm].n}</em> ▾`; req(); }
 let active = panes.persp, needs = true;
 function req() { needs = true; }
 function resize() {
@@ -1702,14 +1803,18 @@ function loop() {
   const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
   for (const p of Object.values(panes)) {
     const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
-    const x = b.left - R.left, y = R.bottom - b.bottom;
+    const x = b.left - R.left, y = R.bottom - b.bottom, rend = p.dm === 'render';
+    if (rend && groundDirty) fitGround();
+    scene.environment = rend ? envRender : envStudio; scene.background = rend ? bgRender : null; fatRes.value.set(b.width, b.height);
+    // the shadow pass of a Rendered view leaves a white clear colour and no scissor: restore both for every view
+    renderer.setScissorTest(true); renderer.setClearColor(0, 0);
     renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
     renderer.clear(); renderer.render(scene, p.cam);
   }
 }
 
 /* =================== DISPLAY =================== */
-let mode = 'shade', showIso = true, tessQ = 1, zFreq = 12, zDir = 0, kScale = 0;
+let analysis = 'none', showIso = true, tessQ = 1, zFreq = 12, zDir = 0, kScale = 0;
 const zebraMat = new T.ShaderMaterial({
   uniforms: {freq: {value: 12}, dir: {value: 0}}, side: T.DoubleSide, extensions: {derivatives: true},
   polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -1718,7 +1823,52 @@ const zebraMat = new T.ShaderMaterial({
 });
 const ptsMat = new T.PointsMaterial({size: 9, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true});
 const hullMat = new T.LineBasicMaterial({color: 0xc0508a, depthTest: false, transparent: true, opacity: 0.55});
-const disp = new Map();
+const disp = new Map(), SELC = 0x3cc8b4;
+const pickSrfMat = new T.MeshBasicMaterial({side: T.DoubleSide}), pickLineMat = new T.LineBasicMaterial();
+const SHARED = new Set([zebraMat, ptsMat, hullMat, pickSrfMat, pickLineMat]);
+// Curves are screen-space ribbons: their width in pixels is adjustable and they stay readable in every display mode.
+const fatRes = {value: new T.Vector2(1, 1)}, fatW = {value: view.curveW};
+const FAT_VS = `uniform float width;uniform vec2 resolution;attribute vec3 iA;attribute vec3 iB;
+void trimSeg(const in vec4 s,inout vec4 e){float ne=-.5*projectionMatrix[3][2]/projectionMatrix[2][2];float a=(ne-s.z)/(e.z-s.z);e.xyz=mix(s.xyz,e.xyz,a);}
+void main(){vec4 a=modelViewMatrix*vec4(iA,1.);vec4 b=modelViewMatrix*vec4(iB,1.);
+if(projectionMatrix[2][3]==-1.){if(a.z<0.&&b.z>=0.)trimSeg(a,b);else if(b.z<0.&&a.z>=0.)trimSeg(b,a);}
+vec4 ca=projectionMatrix*a,cb=projectionMatrix*b;float asp=resolution.x/resolution.y;vec2 na=ca.xy/ca.w,nb=cb.xy/cb.w;na.x*=asp;nb.x*=asp;
+vec2 d=nb-na;d=length(d)>1e-9?normalize(d):vec2(1.,0.);vec2 n=vec2(-d.y,d.x);vec4 c=position.x<.5?ca:cb;
+vec2 off=(n*position.y+d*(position.x<.5?-1.:1.))*width/resolution.y;off.x/=asp;c.xy+=off*c.w;gl_Position=c;}`;
+const FAT_FS = `uniform vec3 color;void main(){gl_FragColor=vec4(color,1.);
+#include <tonemapping_fragment>
+#include <encodings_fragment>
+}`;
+const QUAD = [0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0];
+function fatLine(P, color) { // P: flat x,y,z list of a polyline
+  const g = new T.InstancedBufferGeometry(), n = P.length / 3 - 1, A = new Float32Array(3 * n), B = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) { A[3 * i + d] = P[3 * i + d]; B[3 * i + d] = P[3 * i + 3 + d]; }
+  g.setAttribute('position', new T.Float32BufferAttribute(QUAD, 3)); g.setAttribute('iA', new T.InstancedBufferAttribute(A, 3)); g.setAttribute('iB', new T.InstancedBufferAttribute(B, 3)); g.instanceCount = n;
+  const m = new T.Mesh(g, new T.ShaderMaterial({uniforms: {color: {value: new T.Color(color)}, width: fatW, resolution: fatRes}, vertexShader: FAT_VS, fragmentShader: FAT_FS}));
+  m.frustumCulled = false; m.raycast = () => {}; m.userData.nopick = true; return m; }
+// On the dark viewports, very dark colours are lifted for lines so curves and wires stay visible
+function readable(c) { const k = new T.Color(c), h = {}; k.getHSL(h); if (h.l < 0.45) k.setHSL(h.h, h.s, 0.45 + h.l * 0.3); return k; }
+// Rendered-mode materials (physically based), from the object's own material or its layer's
+function renderMat(o) {
+  const m = rmatOf(o), c = m.color || dcol(o), base = {color: c, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1};
+  switch (m.type) {
+    case 'paint': return new T.MeshPhysicalMaterial({...base, metalness: 0.55, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.15});
+    case 'solid': return new T.MeshPhysicalMaterial({...base, metalness: 0, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1});
+    case 'glass': return new T.MeshPhysicalMaterial({...base, metalness: 0, roughness: 0.02, clearcoat: 1, transparent: true, opacity: 0.3, depthWrite: false, envMapIntensity: 1.6});
+    case 'tire': return new T.MeshStandardMaterial({...base, metalness: 0, roughness: 0.86, envMapIntensity: 0.45});
+    case 'chrome': return new T.MeshStandardMaterial({...base, metalness: 1, roughness: 0.06, envMapIntensity: 1.2});
+    case 'matte': return new T.MeshStandardMaterial({...base, metalness: 0, roughness: 0.95, envMapIntensity: 0.6});
+    default: return new T.MeshPhysicalMaterial({...base, metalness: 0, roughness: 0.45, clearcoat: 0.25, envMapIntensity: 0.9});
+  }
+}
+// Tessellation is cached per object and only redone when its geometry or the display quality changes (selection only restyles)
+const tcache = new Map();
+function surfData(o, wantK) {
+  const k = JSON.stringify([o.cv, o.ku, o.kv, o.pu, o.pv, o.trims || 0, tessQ, wantK]); let c = tcache.get(o.id);
+  if (!c || c.k !== k) { const t = tessSurface(o, wantK), E = [];
+    if (t.bnd) t.bnd.forEach(([a, b]) => E.push(t.pos[3 * a], t.pos[3 * a + 1], t.pos[3 * a + 2], t.pos[3 * b], t.pos[3 * b + 1], t.pos[3 * b + 2]));
+    c = {k, t, iso: isoLines(o), E}; tcache.set(o.id, c); }
+  return c; }
 function resFor(n, p) { return p === 1 ? Math.max(2, (n - 1) * 2) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
 
 // Trim loops live in the surface parameter space (u, v). Signed distance: negative inside a hole.
@@ -1830,32 +1980,39 @@ function isoLines(o) {
   for (const v of vk) for (let i = 0; i < SEG; i++) { const ua = u0 + (u1 - u0) * i / SEG, ub = u0 + (u1 - u0) * (i + 1) / SEG; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
   return P;
 }
-function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && x.material !== zebraMat && x.material !== ptsMat && x.material !== hullMat) x.material.dispose(); }); }
+function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
 function refresh(o) {
   const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
-  if (!o || !objs.includes(o) || !o.vis) { req(); return; }
-  const g = new T.Group(), sel = selObjs.includes(o.id), body = new T.Group(); g.add(body); g.userData.oid = o.id;
+  groundDirty = true;
+  if (!o || !objs.includes(o) || !shown(o)) { req(); return; }
+  const g = new T.Group(), sel = selObjs.includes(o.id), lk = locked(o), col = lk ? '#5d6269' : dcol(o), body = new T.Group(); g.add(body); g.userData.oid = o.id;
+  const put = (x, ...ls) => { x.layers.disableAll(); ls.forEach(l => x.layers.enable(l)); x.userData.oid = o.id; body.add(x); return x; };
+  const segs = (P, mat, ...ls) => { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); return put(new T.LineSegments(geo, mat), ...ls); };
+  const lm = (color, o2) => new T.LineBasicMaterial({color, ...o2});
   if (o.type === 'surface') {
-    const trimmed = o.trims && o.trims.length, wantK = mode === 'gauss' || mode === 'mean' ? mode : false, t = mode !== 'wire' || trimmed ? tessSurface(o, wantK) : null;
-    if (mode !== 'wire') {
-      const geo = new T.BufferGeometry();
-      geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(t.uv, 2)); geo.setIndex(t.idx);
-      let mat;
-      if (mode === 'zebra') mat = zebraMat;
-      else if (wantK) { geo.setAttribute('color', new T.Float32BufferAttribute(kColors(t.kv), 3)); mat = new T.MeshLambertMaterial({vertexColors: true, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}); }
-      else mat = new T.MeshPhysicalMaterial({color: o.lock ? '#5d6269' : o.color, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, side: T.DoubleSide, emissive: sel ? 0x0d3a33 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-      const m = new T.Mesh(geo, mat); m.userData.oid = o.id; body.add(m);
-    }
-    if (trimmed) { const B = []; t.bnd.forEach(([a, b]) => { const P = t.pos; B.push(P[3 * a], P[3 * a + 1], P[3 * a + 2], P[3 * b], P[3 * b + 1], P[3 * b + 2]); });
-      const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(B, 3));
-      const l = new T.LineSegments(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : 0x0b0d0f})); l.userData.oid = o.id; body.add(l); }
-    if (showIso || mode === 'wire' || sel) { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(isoLines(o), 3));
-      const l = new T.LineSegments(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : mode === 'wire' ? 0xb8c0ca : 0x15181b, transparent: true, opacity: sel ? 1 : 0.6})); l.userData.oid = o.id; body.add(l); }
+    const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, {t, iso, E} = surfData(o, wantK);
+    const geo = new T.BufferGeometry(), off = {side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1};
+    geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(t.uv, 2)); geo.setIndex(t.idx);
+    let mat; // Shaded (and X-ray): the modelling look, or the active surface analysis
+    if (analysis === 'zebra') mat = zebraMat;
+    else if (wantK) { geo.setAttribute('color', new T.Float32BufferAttribute(kColors(t.kv), 3)); mat = new T.MeshLambertMaterial({vertexColors: true, ...off}); }
+    else mat = new T.MeshPhysicalMaterial({color: col, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, emissive: sel ? 0x0d3a33 : 0, ...off});
+    put(new T.Mesh(geo, mat), L_SHADE);
+    const rm = put(new T.Mesh(geo, renderMat(o)), L_REND); rm.castShadow = true; rm.userData.rend = true;
+    const gm = put(new T.Mesh(geo, new T.MeshPhongMaterial({color: col, transparent: true, opacity: view.ghost, depthWrite: false, shininess: 30, emissive: sel ? 0x0d3a33 : 0, side: T.DoubleSide})), L_GHOST);
+    gm.renderOrder = 1; gm.userData.ghostMat = true;
+    put(new T.Mesh(geo, pickSrfMat), L_PICKSRF);
+    const wc = sel ? SELC : readable(col), all = E.length ? iso.concat(E) : iso;
+    segs(all, lm(wc), L_WIRE); // Wireframe and Ghosted: isocurves and edges in the object colour
+    if (showIso || sel) segs(iso, lm(sel ? SELC : 0x15181b, {transparent: true, opacity: sel ? 1 : 0.6}), L_DARK);
+    if (E.length) segs(E, lm(sel ? SELC : 0x0b0d0f), L_DARK);
+    segs(all, lm(wc, {depthTest: false, transparent: true, opacity: 0.75}), L_XRAY).renderOrder = 6; // X-ray: wires seen through
+    if (sel) segs(all, lm(SELC), L_REND);
   } else {
     const [a, b] = dom(o.k, o.p, o.cv.length), N = o.p === 1 ? o.cv.length - 1 : Math.max(60, o.cv.length * 16), P = [];
     for (let i = 0; i <= N; i++) P.push(...crvPt(o, a + (b - a) * i / N));
-    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));
-    const l = new T.Line(geo, new T.LineBasicMaterial({color: sel ? 0x3cc8b4 : o.lock ? '#6b7078' : o.color})); l.userData.oid = o.id; body.add(l);
+    put(fatLine(P, sel ? SELC : lk ? '#6b7078' : readable(col)), 0).renderOrder = 4;
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); put(new T.Line(geo, pickLineMat), L_PICK);
   }
   if (o.sym) { const gh = body.clone(); gh.scale.y = -1; gh.traverse(x => { x.userData.oid = o.id; x.userData.ghost = true; }); g.add(gh); }
   if (pointsOn.has(o.id)) {
@@ -1871,23 +2028,24 @@ function refresh(o) {
   }
   disp.set(o.id, g); world.add(g); req();
 }
-const refreshAll = () => { for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); } objs.forEach(refresh); ui(); req(); };
+const refreshAll = () => { for (const id of [...disp.keys()]) if (!byId(id)) { const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
+  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(refresh); ui(); req(); };
 
 /* =================== HISTORY / STORAGE =================== */
 let hist = [], hi = -1;
 const SKEY = 'atelier-nurbs-scene-v2'; // v2: Z up (v1 scenes were Y up)
-function snapshot() { return JSON.stringify({v: 2, objs, nextId}); }
+function snapshot() { return JSON.stringify({v: 3, objs, nextId, layers, curLayer}); }
 const yToZ = q => [q[0], -q[2], q[1], q[3]];
 function migrateYup(list) { for (const o of list) o.cv = o.type === 'curve' ? o.cv.map(yToZ) : o.cv.map(r => r.map(yToZ)); return list; }
 function record(msg) {
   const snap = snapshot();
   if (snap !== hist[hi]) { hist = hist.slice(0, hi + 1); hist.push(snap); if (hist.length > 80) hist.shift(); hi = hist.length - 1; } // an unchanged scene adds no step, so every Ctrl+Z shows a change
-  try { localStorage.setItem(SKEY, hist[hi]); } catch (e) {}
-  if (msg) hint(msg, 'ok'); ui();
+  persist(); if (msg) hint(msg, 'ok'); ui();
 }
-function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
-function undo() { if (hi > 0) { restore(hist[--hi]); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
-function redo() { if (hi < hist.length - 1) { restore(hist[++hi]); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
+const persist = () => { try { localStorage.setItem(SKEY, hist[hi]); } catch (e) {} }; // the autosave follows undo and redo too
+function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; layers = d.layers || []; curLayer = d.curLayer ?? curLayer; adoptLayers(objs); selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
+function undo() { if (hi > 0) { restore(hist[--hi]); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
+function redo() { if (hi < hist.length - 1) { restore(hist[++hi]); persist(); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
 
 /* =================== GEOMETRY BUILDERS =================== */
 const SQ = Math.SQRT1_2;
@@ -1997,18 +2155,21 @@ function carTemplate() { // built Y up (x length, y height, z width), then turne
     const zy = [[0, Tt], [R * .55, Tt], [R, Tt - .03 - .07 * g], [mix(W * .97, W * .93), mix(Tt - .08, B + .04)], [W, B - .25 * (B - Lo)], [W * 1.01, Lo + .3 * (B - Lo)], [W * .97, Lo + .04], [W * .72, Lo]];
     return {p: 3, k: knotsClamped(8, 3), cv: zy.map(([z, y]) => [x, y, z, 1])};
   });
-  const out = [], body = mkSurf(loft(secs, true, 3), 'Caisse (demi)'); body.sym = true; body.color = '#b8302c'; out.push(body);
+  const Lb = ensureLayerPath('Caisse', '#b8302c', {type: 'paint'}), Lw = ensureLayerPath('Roues', '#2a2d31', {type: 'tire'}),
+    La = ensureLayerPath('Passages de roue', '#7fd6ff'), Lc = ensureLayerPath('Courbes', '#ffd27a');
+  const on = (o, l) => Object.assign(o, {layer: l.id, colorBy: 'layer', color: l.color});
+  const out = [], body = on(mkSurf(loft(secs, true, 3), 'Caisse (demi)'), Lb); body.sym = true; out.push(body);
   body.trims = [];
   for (const [x, nm] of [[-1.38, 'avant'], [1.38, 'arrière']]) { // wheel arches: circle drawn in the side plane, projected across the car
     const c = circleIn([x, 0.36, 1.05], 0.43, [1, 0, 0], [0, 1, 0]);
-    const arch = mkCurve(c, `Passage de roue ${nm}`); arch.color = '#7fd6ff'; out.push(arch);
+    const arch = on(mkCurve(c, `Passage de roue ${nm}`), La); out.push(arch);
     body.trims.push({uv: projectUV(body, sampleClosed(c), [0, 0, 1]).uv}); }
   for (const [x, nm] of [[-1.38, 'avant'], [1.38, 'arrière']]) for (const z of [0.83, -0.83]) {
     const c = [x, 0.34, z], s = Math.sign(z), prof = [[0, .06], [.17, .06], [.21, .1], [.3, .115], [.34, .07], [.34, -.07], [.3, -.115], [.21, -.1]];
     const pc = {p: 3, k: knotsClamped(prof.length, 3), cv: prof.map(([r, a]) => [c[0], c[1] + r, c[2] + a * s, 1])};
-    const w = mkSurf(revolve(pc, c, [0, 0, 1]), `Roue ${nm} ${z > 0 ? 'D' : 'G'}`); w.color = '#2a2d31'; out.push(w); }
+    out.push(on(mkSurf(revolve(pc, c, [0, 0, 1]), `Roue ${nm} ${z > 0 ? 'D' : 'G'}`), Lw)); }
   const belt = mkCurve(interp([[-2.1, .74, .78], [-1, .9, .91], [.4, .97, .92], [1.6, .99, .89], [2.15, .9, .74]], 3), 'Ligne de caisse');
-  out.push(belt); return migrateYup(out);
+  out.push(on(belt, Lc)); return migrateYup(out);
 }
 
 /* =================== RHINO-STYLE GEOMETRY =================== */
@@ -2172,7 +2333,7 @@ const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
 function cloneObjs(L) { const g = new Map();
   return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
-  return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && o.vis && !o.lock).map(o => o.id)])]; };
+  return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && shown(o) && !locked(o)).map(o => o.id)])]; };
 const viewDir = p => { if (!p.cam.isPerspectiveCamera) return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
 
 let curCmd = null, cmdTok = 0, pending = null, lastCmd = null, dirLock = null, orthoOn = false, osnapOn = true, pickPane = null, hoverDir = null;
@@ -2191,7 +2352,7 @@ function answer(v) { const p = pending; if (!p) return; pending = null; dirLock 
 const getPoint = (prompt, o) => ask('point', prompt, o), getNumber = (prompt, o) => ask('number', prompt, o), getOpt = (prompt, list, d) => ask('opt', prompt, {opts: list, def: d});
 // Objects of the right kind from the preselection, or ask for a selection ended by Enter
 async function selectObjs(filter, what, min = 1) {
-  const pick = () => selObjs.map(byId).filter(o => o && o.vis && !o.lock && filter(o));
+  const pick = () => selObjs.map(byId).filter(o => o && shown(o) && !locked(o) && filter(o));
   let L = pick(); if (L.length >= min) return L;
   for (;;) { if (await ask('sel', 'Sélectionnez ' + what) === null) return null; L = pick(); if (L.length >= min) return L;
     hint(`Il faut au moins ${min} ${what.replace(/^(les|la|le|l’|une?|des) /, '')}.`, 'err'); }
@@ -2369,7 +2530,7 @@ defCmd('Join', ['Joindre'], 'Joint des courbes bout à bout (surfaces : groupée
   if (cs.length >= 2) { const box = new T.Box3(); cs.forEach(c => c.cv.forEach(q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))));
     const r = joinCurves(cs, Math.max(1e-4, 1e-3 * box.getSize(new T.Vector3()).length()));
     if (!r) return hint('Join : les courbes ne se touchent pas bout à bout (accrochez les extrémités).', 'err');
-    const o = mkCurve(r.c, 'Courbe jointe'); o.color = cs[0].color; objs = objs.filter(x => !cs.includes(x)); objs.push(o); selObjs = [o.id];
+    const o = mkCurve(r.c, 'Courbe jointe'); Object.assign(o, {color: cs[0].color, colorBy: cs[0].colorBy, layer: cs[0].layer}); if (cs[0].rmat) o.rmat = {...cs[0].rmat}; objs = objs.filter(x => !cs.includes(x)); objs.push(o); selObjs = [o.id];
     msg.push(`${r.n} courbes jointes` + (r.approx ? ' (degrés différents : reconstruites, forme approchée)' : ' (exact)')); }
   if (ss.length >= 2) { const g = nextGroup(); ss.forEach(o => o.group = g); selObjs.push(...ss.map(o => o.id)); msg.push(`${ss.length} surfaces groupées (pas de polysurface dans l’atelier)`); }
   if (!msg.length) return hint('Join : sélectionnez au moins 2 courbes (ou 2 surfaces).', 'err');
@@ -2436,21 +2597,35 @@ defCmd('SwapUV', ['ÉchangerUV'], 'Échange les directions U et V d’une surfac
   const ss = await selectObjs(isSrf, 'les surfaces'); if (!ss) return;
   for (const o of ss) { o.cv = o.cv[0].map((_, j) => o.cv.map(r => r[j])); [o.pu, o.pv] = [o.pv, o.pu]; [o.ku, o.kv] = [o.kv, o.ku]; if (o.trims) o.trims.forEach(t => t.uv = t.uv.map(([u, v]) => [v, u])); refresh(o); }
   selCV.clear(); record('U et V échangés.'); });
-const setMode = m => { mode = m; $$('#modeseg .b').forEach(b => b.classList.toggle('on', b.dataset.mode === m)); objs.forEach(refresh);
-  hint({zebra: 'Zébrures : des bandes continues et lisses indiquent une continuité G2.', gauss: 'Courbure de Gauss : rouge = bombé, vert = développable, bleu = selle.', mean: 'Courbure moyenne : repère les creux et bosses parasites.', wire: 'Filaire : isoparmes aux nœuds.', shade: 'Ombré.'}[m]); };
-defCmd('Zebra', ['Zébrures'], 'Analyse zébrée des réflexions', () => setMode('zebra'));
-defCmd('ZebraOff', [], 'Arrête l’analyse zébrée', () => setMode('shade'));
-defCmd('CurvatureAnalysis', ['Courbure'], 'Analyse de courbure (Gauss ou moyenne)', async () => { const s = await getOpt('Style de courbure', ['Gaussian', 'Mean'], 'Gaussian'); if (s) setMode(s === 'Mean' ? 'mean' : 'gauss'); });
-defCmd('CurvatureAnalysisOff', [], 'Arrête l’analyse de courbure', () => setMode('shade'));
-defCmd('Shaded', ['Ombré', 'Rendered'], 'Affichage ombré', () => setMode('shade'), {norepeat: true});
-defCmd('Wireframe', ['Filaire'], 'Affichage filaire', () => setMode('wire'), {norepeat: true});
+// Surface analysis (zebra, curvature) colours the Shaded and X-ray surfaces
+const setAnalysis = m => { analysis = m; $$('#modeseg .b').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  const shaded = Object.values(panes).filter(p => p.dm === 'shade' || p.dm === 'xray');
+  if (m !== 'none' && !shaded.length) { active.dm = 'shade'; applyDM(active); saveView(); syncDM(); }
+  objs.forEach(refresh);
+  hint({zebra: 'Zébrures (vues en Ombré) : des bandes continues et lisses indiquent une continuité G2.', gauss: 'Courbure de Gauss (vues en Ombré) : rouge = bombé, vert = développable, bleu = selle.',
+    mean: 'Courbure moyenne (vues en Ombré) : repère les creux et bosses parasites.', none: 'Analyse arrêtée.'}[m]); };
+defCmd('Zebra', ['Zébrures'], 'Analyse zébrée des réflexions (vues en Ombré)', () => setAnalysis('zebra'));
+defCmd('ZebraOff', [], 'Arrête l’analyse zébrée', () => setAnalysis('none'));
+defCmd('CurvatureAnalysis', ['Courbure'], 'Analyse de courbure (Gauss ou moyenne)', async () => { const s = await getOpt('Style de courbure', ['Gaussian', 'Mean'], 'Gaussian'); if (s) setAnalysis(s === 'Mean' ? 'mean' : 'gauss'); });
+defCmd('CurvatureAnalysisOff', [], 'Arrête l’analyse de courbure', () => setAnalysis('none'));
+// Display modes are per viewport, as in Rhino: the title menu of each view, SetDisplayMode, or Ctrl+Alt+W/S/R/G/X
+function setPaneMode(p, m) { if (!DM[m]) return; p.dm = m; applyDM(p); saveView(); syncDM(); hint(`Vue ${p.name} : ${DM[m].n} (${DM[m].rh}).`); }
+function allPanesMode(m) { Object.values(panes).forEach(p => { p.dm = m; applyDM(p); }); saveView(); syncDM(); hint(`Toutes les vues : ${DM[m].n} (${DM[m].rh}).`); }
+const DMK = Object.fromEntries(Object.entries(DM).map(([k, d]) => [d.rh, k]));
+defCmd('SetDisplayMode', ['ModeAffichage', 'Affichage'], 'Mode d’affichage de la vue active ou de toutes les vues', async () => {
+  for (let all = false; ;) {
+    const m = await getOpt(`Mode d’affichage de ${all ? 'toutes les vues' : 'la vue ' + active.name}`, [...Object.keys(DMK), all ? 'VueActive' : 'ToutesLesVues'], DM[active.dm].rh);
+    if (!m) return; if (m === 'ToutesLesVues' || m === 'VueActive') { all = !all; continue; }
+    const k = DMK[m]; if (!k) return; return all ? allPanesMode(k) : setPaneMode(active, k); } }, {norepeat: true});
+for (const [k, d] of Object.entries(DM))
+  defCmd(d.rh, [d.n.replace(/[\s-]/g, '')], `Vue active en mode ${d.n} (Ctrl+Alt+${d.key})`, () => setPaneMode(active, k), {norepeat: true});
 defCmd('PointsOn', ['Points'], 'Affiche les points de contrôle (F10)', async () => {
   const L = await selectObjs(() => true, 'les objets dont afficher les points'); if (!L) return;
   L.forEach(o => pointsOn.add(o.id)); objs.forEach(refresh); ui(); hint('Points de contrôle visibles : cliquez ou fenêtrez pour les sélectionner, glissez pour les déplacer.'); });
 defCmd('PointsOff', [], 'Masque tous les points de contrôle (F11)', () => { pointsOn.clear(); selCV.clear(); objs.forEach(refresh); ui(); hint('Points masqués.'); }, {norepeat: true});
-defCmd('SelPt', [], 'Sélectionne tous les points de contrôle visibles', () => { for (const id of pointsOn) { const o = byId(id); if (!o || !o.vis || o.lock) continue;
+defCmd('SelPt', [], 'Sélectionne tous les points de contrôle visibles', () => { for (const id of pointsOn) { const o = byId(id); if (!o || !shown(o) || locked(o)) continue;
   if (isCrv(o)) o.cv.forEach((_, i) => selCV.add(key(id, i, 0))); else o.cv.forEach((r, i) => r.forEach((_, j) => selCV.add(key(id, i, j)))); } objs.forEach(refresh); ui(); hint(`${selCV.size} point(s) sélectionné(s).`); }, {norepeat: true});
-const selWhere = f => { selObjs = objs.filter(o => o.vis && !o.lock && f(o)).map(o => o.id); objs.forEach(refresh); ui(); hint(`${selObjs.length} objet(s) sélectionné(s).`); };
+const selWhere = f => { selObjs = objs.filter(o => shown(o) && !locked(o) && f(o)).map(o => o.id); objs.forEach(refresh); ui(); hint(`${selObjs.length} objet(s) sélectionné(s).`); };
 defCmd('SelAll', ['ToutSélectionner'], 'Sélectionne tous les objets (Ctrl+A)', () => selWhere(() => true), {norepeat: true});
 defCmd('SelNone', ['Désélectionner'], 'Désélectionne tout', () => { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); }, {norepeat: true});
 defCmd('SelCrv', [], 'Sélectionne toutes les courbes', () => selWhere(isCrv), {norepeat: true});
@@ -2471,19 +2646,19 @@ defCmd('Delete', ['Supprimer', 'Effacer'], 'Supprime la sélection (Suppr)', () 
 defCmd('CopyToClipboard', ['Copier presse-papiers'], 'Copie dans le presse-papiers de l’atelier (Ctrl+C)', () => copySel(false), {norepeat: true});
 defCmd('Cut', ['Couper'], 'Coupe (Ctrl+X)', () => copySel(true), {norepeat: true});
 defCmd('Paste', ['Coller'], 'Colle en place (Ctrl+V)', () => paste(), {norepeat: true});
-defCmd('New', ['Nouveau'], 'Nouvelle scène vide (Ctrl+N)', () => { objs = []; selObjs = []; selCV.clear(); pointsOn.clear(); refreshAll(); record('Nouvelle scène (Ctrl+Z pour revenir).'); }, {norepeat: true});
+defCmd('New', ['Nouveau'], 'Nouvelle scène vide (Ctrl+N)', () => { objs = []; selObjs = []; selCV.clear(); pointsOn.clear(); layers = []; adoptLayers([]); lySel = curLayer; refreshAll(); record('Nouvelle scène (Ctrl+Z pour revenir).'); }, {norepeat: true});
 defCmd('Open', ['Ouvrir'], 'Ouvre une scène .json ou un fichier .step (Ctrl+O)', () => { fileMode = 'open'; $('#fileIn').click(); }, {norepeat: true});
 defCmd('Import', ['Importer'], 'Ajoute un fichier .step ou .json à la scène', () => card('Import', 'Lit les surfaces B-spline (rationnelles ou non) et les plans, les faces découpées et les courbes. Unités converties en mètres.',
   [['stepUp', 'Axe vertical du fichier STEP', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => { closeCard(); fileMode = 'import'; $('#fileIn').click(); }, 'Choisir un fichier…'), {norepeat: true});
-defCmd('Save', ['Enregistrer'], 'Enregistre la scène en JSON (Ctrl+S)', () => modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts, Z vers le haut), rechargeable avec Open. La scène est aussi sauvegardée automatiquement dans ce navigateur.',
-  JSON.stringify({app: 'atelier-nurbs', v: 2, objs, nextId}), 'scene-nurbs.json', 'application/json'), {norepeat: true});
-defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte en STEP AP214/AP203, IGES ou OBJ', () => card('Export', 'STEP : faces B-rep exactes et découpes. IGES : entités 126/128/144. OBJ : maillage. Symétries incluses, unité : mètre.',
+defCmd('Save', ['Enregistrer'], 'Enregistre la scène en JSON (Ctrl+S)', () => modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts, calques, couleurs et matériaux, Z vers le haut), rechargeable avec Open. La scène est aussi sauvegardée automatiquement dans ce navigateur.',
+  JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer}), 'scene-nurbs.json', 'application/json'), {norepeat: true});
+defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte en STEP AP214/AP203, IGES ou OBJ', () => card('Export', 'STEP : faces B-rep exactes et découpes ; AP214 garde couleurs et calques. IGES : entités 126/128/144, couleurs, calques en niveaux. OBJ : maillage, un groupe par calque. Symétries incluses, unité : mètre.',
   [['expFmt', 'Format', 'sel', [['step214', 'STEP AP214 (automobile)'], ['step203', 'STEP AP203'], ['iges', 'IGES 5.3'], ['obj', 'OBJ (maillage)']]], ['stepUp', 'Axe vertical (STEP)', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => {
-    if (!objs.some(o => o.vis)) return hint('Rien à exporter.', 'err'); closeCard(); const f = prefs.expFmt;
-    if (f === 'iges') return modal('Export IGES', 'NURBS exactes (courbes 126, surfaces 128, surfaces ajustées 144), unités en mètres, symétries incluses.', toIGES(), 'modele.igs', 'model/iges');
+    if (!objs.some(shown)) return hint('Rien à exporter (objets ou calques masqués).', 'err'); closeCard(); const f = prefs.expFmt;
+    if (f === 'iges') return modal('Export IGES', `NURBS exactes (courbes 126, surfaces 128, surfaces ajustées 144), couleurs (entités 314) et calques en niveaux : ${layerTree().map(([l], i) => `${i + 1} = ${layerPath(l)}`).join(', ')}. Mètres, symétries incluses.`, toIGES(), 'modele.igs', 'model/iges');
     if (f === 'obj') return modal('Export OBJ', 'Maillage tessellé avec normales, à la qualité d’affichage courante. Symétries incluses.', toOBJ(), 'modele.obj', 'text/plain');
     const sc = f === 'step203' ? '203' : '214', r = toSTEP(sc, prefs.stepUp === 'Z');
-    modal(`Export STEP AP${sc}`, `${r.nf} face(s) dont ${r.nt} découpée(s), ${r.nc} courbe(s). Axe vertical ${prefs.stepUp}.`, r.text, 'modele.step', 'model/step'); }, 'Exporter'), {norepeat: true});
+    modal(`Export STEP AP${sc}`, `${r.nf} face(s) dont ${r.nt} découpée(s), ${r.nc} courbe(s). Axe vertical ${prefs.stepUp}. ` + (sc === '214' ? `Couleurs et ${r.nl} calque(s) inclus.` : 'AP203 ne transporte ni couleurs ni calques : choisissez AP214 pour les garder.'), r.text, 'modele.step', 'model/step'); }, 'Exporter'), {norepeat: true});
 defCmd('Properties', ['Propriétés'], 'Propriétés de l’objet sélectionné (F3)', () => { const el = $('#props'); el.scrollIntoView({block: 'nearest'}); ($('#pName') || el).focus?.(); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 700); }, {norepeat: true});
 defCmd('Ortho', [], 'Mode ortho on/off (F8, ou Maj maintenu)', () => toggleOrtho(), {norepeat: true});
 defCmd('Snap', ['GridSnap', 'Grille'], 'Aimantation à la grille on/off (F9)', () => toggleSnap(), {norepeat: true});
@@ -2496,6 +2671,20 @@ defCmd('4View', ['4Vues', 'Quad'], 'Revient aux 4 vues', () => setView('quad'), 
 for (const [v, n, fr] of [['top', 'Top', 'Dessus'], ['front', 'Front', 'Face'], ['right', 'Right', 'Droite'], ['persp', 'Perspective', 'Persp']])
   defCmd(n, [fr], `Agrandit la vue ${n}`, () => setView(v), {norepeat: true});
 defCmd('Help', ['Aide', '?'], 'Raccourcis, souris et liste des commandes (F1)', () => showHelp(), {norepeat: true});
+const layerOpts = () => layerTree().map(([l, d]) => [l.id, '\u00a0\u00a0\u00a0'.repeat(d) + esc(l.name)]);
+function flash(el) { el.scrollIntoView({block: 'nearest'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 700); }
+defCmd('Layer', ['Calque', 'Calques'], 'Panneau des calques (créer, renommer, couleur, ampoule, cadenas, matériau)', () => flash($('#lyrs')), {norepeat: true});
+function moveToLayer(L, id) { const l = layerById(id); if (!l || !L.length) return;
+  L.forEach(o => { o.layer = l.id; refresh(o); }); selObjs = selObjs.filter(x => { const o = byId(x); return o && shown(o) && !locked(o); });
+  record(`${L.length} objet(s) placé(s) sur le calque ${l.name}${layerShown(l) ? '' : ' (masqué)'}.`); }
+defCmd('ChangeLayer', ['ChangerCalque', 'ChangerDeCalque'], 'Place les objets sélectionnés sur un calque', async () => {
+  const L = await selectObjs(() => true, 'les objets à changer de calque'); if (!L) return; prefs.chLayer = lySel ?? curLayer;
+  card('ChangeLayer', `${L.length} objet(s) vers le calque :`, [['chLayer', 'Calque', 'sel', layerOpts()]], () => { closeCard(); moveToLayer(L, +prefs.chLayer); }, 'Changer de calque'); });
+function selLayer(id) { const l = layerById(id); if (!l) return;
+  selObjs = objs.filter(o => o.layer === id && shown(o) && !locked(o)).map(o => o.id); selCV.clear(); objs.forEach(refresh); ui();
+  hint(`${selObjs.length} objet(s) du calque ${l.name} sélectionné(s)${layerShown(l) && !layerLocked(l) ? '' : ' (calque masqué ou verrouillé)'}.`, selObjs.length ? 'ok' : 'err'); }
+defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un calque', () => { prefs.slLayer = lySel ?? curLayer;
+  card('SelLayer', 'Sélectionne les objets visibles et non verrouillés de ce calque.', [['slLayer', 'Calque', 'sel', layerOpts()]], () => { closeCard(); selLayer(+prefs.slLayer); }, 'Sélectionner'); }, {norepeat: true});
 
 /* =================== INTERACTION =================== */
 let snap = false; const STEP = 0.05;
@@ -2507,23 +2696,24 @@ function planeHit(p, e, n, through) { const m = ndc(p, e); ray.setFromCamera(m, 
   return ray.ray.intersectPlane(pl, out) ? [out.x, out.y, out.z] : null; }
 const eachCV = (o, f) => isCrv(o) ? o.cv.forEach((q, i) => f(q, i, 0)) : o.cv.forEach((r, i) => r.forEach((q, j) => f(q, i, j)));
 function cvAt(p, e, only) { const m = ndc(p, e); let best = null, bd = 11;
-  for (const id of only ? [only.id] : pointsOn) { const o = byId(id); if (!o || !o.vis || o.lock) continue;
+  for (const id of only ? [only.id] : pointsOn) { const o = byId(id); if (!o || !shown(o) || locked(o)) continue;
     eachCV(o, (q, i, j) => { const s = proj(p, q, m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < (only ? Infinity : bd) && (!best || d < best.d)) { bd = d; best = {o, i, j, d}; } }); }
   return best; }
-function objHit(p, e, filter = () => true) { const m = ndc(p, e); ray.setFromCamera(m, p.cam);
+// Picking sees what the viewport shows (in Wireframe, a surface is picked by its isocurves, as in Rhino); curves are picked through thin proxies
+function objHit(p, e, filter = () => true, mask = p.cam.layers.mask | 1 << L_PICK) { const m = ndc(p, e); ray.setFromCamera(m, p.cam);
   const wpp = p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(p.ctl.target) * 0.0015 : (p.cam.top - p.cam.bottom) / p.cam.zoom / m.h;
-  ray.params.Line.threshold = wpp * 6; ray.layers.set(0);
-  const hits = ray.intersectObjects(world.children, true).filter(h => { const o = byId(h.object.userData.oid); return o && !o.lock && !h.object.isPoints && filter(o, h); });
+  ray.params.Line.threshold = wpp * 6; ray.layers.mask = mask;
+  const hits = ray.intersectObjects(world.children, true).filter(h => { const o = byId(h.object.userData.oid); return o && !locked(o) && !h.object.isPoints && !h.object.userData.nopick && filter(o, h); });
   hits.sort((a, b) => (a.object.isLine ? 0 : 1) - (b.object.isLine ? 0 : 1) || a.distance - b.distance);
   const h = hits.find(h => h.object.isLine && isCrv(byId(h.object.userData.oid))) || hits.find(h => h.object.isMesh) || hits[0];
   return h ? {o: byId(h.object.userData.oid), pt: [h.point.x, h.point.y, h.point.z], h} : null; }
 const objAt = (p, e) => objHit(p, e)?.o || null;
-function srfHit(p, e) { const r = objHit(p, e, (o, h) => isSrf(o) && h.object.isMesh && h.uv); return r && {o: r.o, uv: [r.h.uv.x, r.h.uv.y], pane: p}; }
+function srfHit(p, e) { const r = objHit(p, e, (o, h) => isSrf(o) && h.object.isMesh && h.uv, 1 << L_PICKSRF); return r && {o: r.o, uv: [r.h.uv.x, r.h.uv.y], pane: p}; }
 function snapPt(p, e, q) { // object snaps (curve ends, surface corners, visible CVs), then grid
   const m = ndc(p, e); let best = null, bd = 12;
   const test = c => { const s = proj(p, c, m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < bd) { bd = d; best = c.slice(0, 3); } };
   if (osnapOn) {
-    for (const o of objs) { if (!o.vis) continue; if (isCrv(o)) { test(crvAt(o, 0)); test(crvAt(o, 1)); }
+    for (const o of objs) { if (!shown(o)) continue; if (isCrv(o)) { test(crvAt(o, 0)); test(crvAt(o, 1)); }
       else { const nu = o.cv.length, nv = o.cv[0].length; [[0, 0], [nu - 1, 0], [0, nv - 1], [nu - 1, nv - 1]].forEach(([i, j]) => test(o.cv[i][j])); }
       if (pointsOn.has(o.id)) eachCV(o, test); }
     if (draw) draw.pts.slice(0, -1).forEach(test);
@@ -2569,7 +2759,8 @@ function endDraw(commit) {
   else if (commit) hint('Il faut au moins 2 points.', 'err');
   updDraw(); d.done?.();
 }
-function setActive(p) { active = p; $$('.pane').forEach(el => el.classList.toggle('act', el === p.el)); }
+function setActive(p) { active = p; $$('.pane').forEach(el => el.classList.toggle('act', el === p.el)); syncDM(); }
+function syncDM() { $('#dmlab').textContent = `Mode de la vue ${active.name}`; $$('#dmseg .b').forEach(b => b.classList.toggle('on', b.dataset.dm === active.dm)); }
 // Selection helpers
 function sampleObj(o, ghost) { const P = [];
   if (isCrv(o)) for (let i = 0; i <= 40; i++) P.push(crvAt(o, i / 40));
@@ -2586,9 +2777,15 @@ for (const p of Object.values(panes)) {
   el.addEventListener('pointerdown', e => { // right button: rotate (Perspective) or pan; Shift = pan; Ctrl = zoom
     if (e.button === 2) p.ctl.mouseButtons.RIGHT = (e.ctrlKey || e.metaKey) ? T.MOUSE.DOLLY : (e.shiftKey || p.id === 'persp') ? T.MOUSE.ROTATE : T.MOUSE.PAN; }, true);
   // The viewport title: keep its presses away from the view controls (they capture the pointer, which would retarget the double-click)
-  const lab = el.querySelector('span'); lab.title = 'Double-clic : agrandir / réduire cette vue';
+  // The viewport title, as in Rhino: click for the display-mode menu, double-click to maximise. Its presses stay away from the
+  // view controls (they capture the pointer, which would retarget the double-click).
+  const lab = el.querySelector('span'); let menuT = 0;
+  Object.assign(lab, {title: 'Clic : mode d’affichage · double-clic : agrandir / réduire', tabIndex: 0}); lab.setAttribute('role', 'button'); lab.setAttribute('aria-haspopup', 'menu');
   lab.addEventListener('pointerdown', e => { e.stopPropagation(); setActive(p); });
-  lab.addEventListener('dblclick', e => { e.preventDefault(); toggleMax(p.id); hint(maxed() ? `Vue ${p.name} agrandie (double-clic sur son nom pour revenir aux 4 vues).` : 'Retour aux 4 vues.'); });
+  lab.addEventListener('click', e => { clearTimeout(menuT); if (e.detail > 1) return; menuT = setTimeout(() => openViewMenu(p), 240); });
+  lab.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); clearTimeout(menuT); openViewMenu(p); });
+  lab.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); setActive(p); openViewMenu(p, true); } });
+  lab.addEventListener('dblclick', e => { e.preventDefault(); clearTimeout(menuT); closeViewMenu(); toggleMax(p.id); hint(maxed() ? `Vue ${p.name} agrandie (double-clic sur son nom pour revenir aux 4 vues).` : 'Retour aux 4 vues.'); });
   el.addEventListener('pointerdown', e => {
     setActive(p); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); closeAC();
     if (e.button === 2) { rdown = {x: e.clientX, y: e.clientY}; return; }
@@ -2621,7 +2818,7 @@ for (const p of Object.values(panes)) {
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (press && press.p === p && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // start dragging objects
       if (!selObjs.includes(press.o.id)) selectIds([press.o.id], e.shiftKey ? e : {});
-      const L = selObjs.map(byId).filter(o => o && !o.lock), dir = new T.Vector3(); p.cam.getWorldDirection(dir);
+      const L = selObjs.map(byId).filter(o => o && !locked(o)), dir = new T.Vector3(); p.cam.getWorldDirection(dir);
       drag = {kind: 'obj', p, n: [dir.x, dir.y, dir.z], start: press.pt, orig: new Map(L.map(o => [o.id, JSON.parse(JSON.stringify(o.cv))])), alt: press.alt, moved: true};
       press = null; objs.forEach(refresh); ui(); }
     if (drag && drag.p === p) {
@@ -2657,18 +2854,35 @@ for (const p of Object.values(panes)) {
     if (Math.abs(e.clientX - b.x) <= 4 && Math.abs(e.clientY - b.y) <= 4) { if (!e.shiftKey && !ctrl) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); } return; }
     const m = {w: b.r.width, h: b.r.height}, x0 = Math.min(b.x, e.clientX) - b.r.left, x1 = Math.max(b.x, e.clientX) - b.r.left, y0 = Math.min(b.y, e.clientY) - b.r.top, y1 = Math.max(b.y, e.clientY) - b.r.top;
     const inside = q => { const s = proj(p, q, m); return s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1 && s[2] < 1; }, crossing = e.clientX < b.x;
-    const keys = []; for (const id of pointsOn) { const o = byId(id); if (o && o.vis && !o.lock) eachCV(o, (q, i, j) => inside(q) && keys.push(key(id, i, j))); }
+    const keys = []; for (const id of pointsOn) { const o = byId(id); if (o && shown(o) && !locked(o)) eachCV(o, (q, i, j) => inside(q) && keys.push(key(id, i, j))); }
     if (keys.length) { if (!e.shiftKey && !ctrl) selCV.clear(); keys.forEach(k => ctrl ? selCV.delete(k) : selCV.add(k)); hint(`${selCV.size} point(s) sélectionné(s).`); }
-    else { const ids = objs.filter(o => o.vis && !o.lock && (crossing ? sampleObj(o, true).some(inside) : sampleObj(o).every(inside))).map(o => o.id);
+    else { const ids = objs.filter(o => shown(o) && !locked(o) && (crossing ? sampleObj(o, true).some(inside) : sampleObj(o).every(inside))).map(o => o.id);
       selectIds(ids, e); hint(`${crossing ? 'Sélection croisée' : 'Fenêtre'} : ${selObjs.length} objet(s) sélectionné(s).`); }
     objs.forEach(refresh); ui();
   });
 }
+const vmenu = $('#vmenu'); let menuPane = null;
+function openViewMenu(p, kbd) {
+  menuPane = p; const lab = p.el.querySelector('span'), r = lab.getBoundingClientRect(), vr = vp.getBoundingClientRect();
+  vmenu.innerHTML = `<div class="t">${esc(p.name)} : mode d’affichage</div>` + Object.entries(DM).map(([k, d]) => `<button type="button" role="menuitemradio" aria-checked="${p.dm === k}" data-dm="${k}"><i>${p.dm === k ? '✓' : ''}</i>${d.n}<kbd>Ctrl+Alt+${d.key}</kbd></button>`).join('')
+    + `<hr><button type="button" role="menuitem" data-vact="all"><i></i>${DM[p.dm].n} dans toutes les vues</button><button type="button" role="menuitem" data-vact="max"><i></i>${maxed() === p.id ? 'Revenir aux 4 vues' : 'Agrandir cette vue'}<kbd>double-clic</kbd></button><button type="button" role="menuitem" data-vact="zoom"><i></i>Cadrer tout<kbd>ZoomExtents</kbd></button><button type="button" role="menuitem" data-vact="set"><i></i>Réglages d’affichage…</button>`;
+  vmenu.hidden = false; vmenu.style.left = Math.max(4, Math.min(r.left - vr.left, vr.width - vmenu.offsetWidth - 4)) + 'px'; vmenu.style.top = Math.min(r.bottom - vr.top + 4, Math.max(4, vr.height - vmenu.offsetHeight - 4)) + 'px';
+  if (kbd) (vmenu.querySelector('[aria-checked=true]') || vmenu.querySelector('button')).focus(); }
+function closeViewMenu(back) { if (vmenu.hidden) return; const p = menuPane; vmenu.hidden = true; menuPane = null; if (back && p) p.el.querySelector('span').focus(); }
+vmenu.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const p = menuPane; closeViewMenu(); if (!p) return;
+  if (b.dataset.dm) return setPaneMode(p, b.dataset.dm);
+  ({all: () => allPanesMode(p.dm), max: () => toggleMax(p.id), zoom: () => frame(), set: () => { $('#dispbox').open = true; flash($('#dispbox')); }})[b.dataset.vact]?.(); });
+vmenu.addEventListener('keydown', e => { e.stopPropagation(); const B = [...vmenu.querySelectorAll('button')], i = B.indexOf(document.activeElement);
+  if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeViewMenu(true); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); B[(i + (e.key === 'ArrowDown' ? 1 : B.length - 1)) % B.length].focus(); }
+  else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); B[e.key === 'Home' ? 0 : B.length - 1].focus(); } });
+document.addEventListener('pointerdown', e => { if (!vmenu.hidden && !vmenu.contains(e.target) && !e.target.closest('.pane span')) closeViewMenu(); }, true);
 // Keyboard (Rhino 8 defaults, within what a browser lets a page intercept)
 const PANES_BY_F = {F1: 'top', F2: 'front', F3: 'right', F4: 'persp'};
 addEventListener('keydown', e => {
   const ae = document.activeElement, inCmd = ae === cmdIn, tag = ae?.tagName, k = e.key, ctrl = e.ctrlKey || e.metaKey, code = e.code;
   if ($('#modal').classList.contains('show')) { if (k === 'Escape') $('#modal').classList.remove('show'); return; }
+  if (!vmenu.hidden && k === 'Escape') { e.preventDefault(); return closeViewMenu(); }
   if (!inCmd && (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) {
     if (opts.contains(ae) && k === 'Escape') { e.preventDefault(); closeCard(); }
     else if (opts.contains(ae) && k === 'Enter' && $('#oapply')) { e.preventDefault(); ae.dispatchEvent(new Event('change', {bubbles: true})); $('#oapply').click(); }
@@ -2692,6 +2906,7 @@ addEventListener('keydown', e => {
     const run = n => { e.preventDefault(); runCmd(n); };
     // The letter typed, so AZERTY and other layouts work (Ctrl+Z on AZERTY is the physical W key); the physical key only for non-Latin layouts
     const letter = /^[a-z]$/i.test(k) ? k.toLowerCase() : code.startsWith('Key') ? code.slice(3).toLowerCase() : '';
+    if (e.altKey && !e.shiftKey) { const dm = Object.keys(DM).find(m => DM[m].key.toLowerCase() === letter); if (dm) { e.preventDefault(); return setPaneMode(active, dm); } }
     switch (letter) {
       case 'z': return run(e.shiftKey ? 'Redo' : 'Undo');
       case 'y': return run('Redo');
@@ -2733,7 +2948,7 @@ function nudge(k, f) { // Alt+arrows: fine move in the view plane, Alt+PageUp/Pa
   const R = toAxis(new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion)), U = toAxis(new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion)), N = active.n;
   const d = mul({ArrowLeft: mul(R, -1), ArrowRight: R, ArrowUp: U, ArrowDown: mul(U, -1), PageUp: N, PageDown: mul(N, -1)}[k], 0.005 * f);
   if (selCV.size) applyX({cvs: true}, q => add(q, d));
-  else { const L = selObjs.map(byId).filter(o => o && !o.lock); if (!L.length) return hint('Alt+flèches déplace les objets ou points sélectionnés.', 'err'); applyX({objs: L}, q => add(q, d)); }
+  else { const L = selObjs.map(byId).filter(o => o && !locked(o)); if (!L.length) return hint('Alt+flèches déplace les objets ou points sélectionnés.', 'err'); applyX({objs: L}, q => add(q, d)); }
   hint(`Déplacé de ${fx(0.005 * f)} m.`); clearTimeout(nudge.t); nudge.t = setTimeout(() => record(), 400);
 }
 function arrowView(k) { // plain arrows: rotate Perspective, pan the parallel views
@@ -2754,9 +2969,9 @@ function deleteSel() {
 function copySel(cut) { const L = selObjs.map(byId).filter(Boolean); if (!L.length) return hint('Rien de sélectionné.', 'err');
   clip = JSON.stringify(L); if (cut) { objs = objs.filter(o => !L.includes(o)); L.forEach(o => pointsOn.delete(o.id)); selObjs = []; selCV.clear(); refreshAll(); record(`${L.length} objet(s) coupé(s).`); }
   else hint(`${L.length} objet(s) copié(s) (Ctrl+V colle en place).`); }
-function paste() { if (!clip) return hint('Le presse-papiers de l’atelier est vide.', 'err'); const L = cloneObjs(JSON.parse(clip)); addMany(L, `${L.length} objet(s) collé(s) en place.`); }
+function paste() { if (!clip) return hint('Le presse-papiers de l’atelier est vide.', 'err'); const L = cloneObjs(JSON.parse(clip)); adoptLayers(L); addMany(L, `${L.length} objet(s) collé(s) en place.`); }
 function frame(selOnly) { // ZoomExtents frames everything, ZoomSelected the selection
-  const list = (selOnly && selObjs.length ? selObjs.map(byId) : objs).filter(o => o && o.vis); if (!list.length) return;
+  const list = (selOnly && selObjs.length ? selObjs.map(byId) : objs).filter(o => o && shown(o)); if (!list.length) return;
   const b = new T.Box3(); list.forEach(o => eachCV(o, q => { b.expandByPoint(new T.Vector3(q[0], q[1], q[2])); if (o.sym) b.expandByPoint(new T.Vector3(q[0], -q[1], q[2])); }));
   const c = b.getCenter(new T.Vector3()), s = Math.max(b.getSize(new T.Vector3()).length(), 0.2);
   for (const p of Object.values(panes)) { const off = p.cam.position.clone().sub(p.ctl.target);
@@ -2777,33 +2992,98 @@ function toggleOsnap() { osnapOn = !osnapOn; status(); hint(osnapOn ? 'Accrochag
 
 /* =================== UI PANELS =================== */
 function hint(t, cls) { const h = $('#hint'); h.textContent = t; h.className = cls || ''; }
-function ui() { outliner(); props(); cvPanel(); $('#selinfo').textContent = `${objs.length} objet(s) · ${selObjs.length} sélect. · ${selCV.size} pt(s)`; }
+function ui() { layersPanel(); outliner(); props(); cvPanel(); $('#selinfo').textContent = `${objs.length} objet(s) · ${selObjs.length} sélect. · ${selCV.size} pt(s)`; }
 function outliner() {
   const el = $('#outl');
   if (!objs.length) { el.innerHTML = '<div class="empty">Scène vide : tapez Curve ou CarBase dans la ligne de commande.</div>'; return; }
-  el.innerHTML = objs.map(o => `<div class="it${selObjs.includes(o.id) ? ' sel' : ''}${o.lock ? ' lk' : ''}" data-id="${o.id}"><i style="background:${esc(o.color)}"></i><span>${esc(o.name)}</span><em>${isCrv(o) ? 'courbe' : 'surface'}${o.sym ? ' · sym' : ''}${o.group ? ' · G' + o.group : ''}${o.lock ? ' · verr.' : ''}</em><button data-eye="${o.id}" title="Afficher / masquer">${o.vis ? 'Vis.' : 'Cach.'}</button></div>`).join('');
+  el.innerHTML = objs.map(o => `<div class="it${selObjs.includes(o.id) ? ' sel' : ''}${locked(o) ? ' lk' : ''}${shown(o) ? '' : ' off'}" data-id="${o.id}"><i style="background:${esc(dcol(o))}"></i><span>${esc(o.name)}</span><em>${esc(layerOf(o).name)} · ${isCrv(o) ? 'courbe' : 'surface'}${o.sym ? ' · sym' : ''}${o.group ? ' · G' + o.group : ''}${locked(o) ? ' · verr.' : ''}</em><button data-eye="${o.id}" title="Afficher / masquer l’objet">${o.vis ? 'Vis.' : 'Cach.'}</button></div>`).join('');
 }
 $('#outl').addEventListener('click', e => {
   const eye = e.target.closest('[data-eye]'); if (eye) { const o = byId(+eye.dataset.eye); o.vis = !o.vis; if (!o.vis) selObjs = selObjs.filter(x => x !== o.id); refresh(o); record(); return; }
   const it = e.target.closest('.it'); if (!it) return; const o = byId(+it.dataset.id);
-  if (o.lock) return hint('Objet verrouillé : Unlock (Ctrl+Alt+L) pour le sélectionner.', 'err');
+  if (!shown(o)) return hint(o.vis ? `Le calque ${layerOf(o).name} est masqué : allumez son ampoule pour sélectionner l’objet.` : 'Objet masqué : Show (Ctrl+Alt+H) pour l’afficher.', 'err');
+  if (locked(o)) return hint(o.lock ? 'Objet verrouillé : Unlock (Ctrl+Alt+L) pour le sélectionner.' : `Le calque ${layerOf(o).name} est verrouillé : ouvrez son cadenas pour sélectionner l’objet.`, 'err');
   selectIds([o.id], e); objs.forEach(refresh); ui();
 });
+const EYEDROP = 'EyeDropper' in window;
 function props() {
   const el = $('#props'), sel = selObjs.map(byId).filter(Boolean);
-  if (sel.length !== 1) { el.innerHTML = `<div class="empty">${sel.length ? sel.length + ' objets sélectionnés.' : 'Sélectionnez un objet.'}</div>`; return; }
-  const o = sel[0], rat = (isCrv(o) ? o.cv : o.cv.flat()).some(q => Math.abs(q[3] - 1) > 1e-9);
-  const kn = k => k.map(x => +x.toFixed(4)).join('  ');
-  el.innerHTML = `<div class="row"><input type="text" class="wide" id="pName" value="${esc(o.name)}" aria-label="Nom"></div>
-  <div class="row"><label for="pCol">Couleur</label><input type="color" id="pCol" value="${esc(o.color)}"></div>
-  <div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>
+  if (!sel.length) { el.innerHTML = '<div class="empty">Sélectionnez un objet.</div>'; return; }
+  const o = sel[0], one = sel.length === 1, same = f => sel.every(x => f(x) === f(o)), lay = same(x => x.layer) ? o.layer : null, cby = same(x => x.colorBy) ? o.colorBy : '';
+  const mt = same(x => x.rmat?.type || '') ? (o.rmat?.type || '') : '*', lmat = RMATS[layerOf(o).mat.type];
+  let html = one ? `<div class="row"><input type="text" class="wide" id="pName" value="${esc(o.name)}" aria-label="Nom"></div>` : `<div class="note" style="margin:0 0 4px">${sel.length} objets : les réglages s’appliquent à tous.</div>`;
+  html += `<div class="row"><label for="pLay">Calque</label><select id="pLay">${lay === null ? '<option value="">(variés)</option>' : ''}${layerOpts().map(([id, t]) => `<option value="${id}"${id === lay ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+  <div class="row"><label for="pCby">Couleur d’affichage</label><select id="pCby">${cby ? '' : '<option value="">(variées)</option>'}<option value="layer"${cby === 'layer' ? ' selected' : ''}>Par calque</option><option value="object"${cby === 'object' ? ' selected' : ''}>Par objet</option></select></div>
+  <div class="row"><label for="pCol">Couleur de l’objet</label>${EYEDROP ? '<button type="button" class="b sm" id="pEye" title="Prendre une couleur n’importe où à l’écran">Pipette</button>' : ''}<input type="color" id="pCol" value="${esc(dcol(o))}"></div>
+  <div class="row"><label for="pMat">Matériau (Rendu)</label><select id="pMat">${mt === '*' ? '<option value="*">(variés)</option>' : ''}<option value=""${mt === '' ? ' selected' : ''}>Par calque (${lmat})</option>${Object.entries(RMATS).map(([k, n]) => `<option value="${k}"${k === mt ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+  <div class="row"><label for="pRcol">Couleur de rendu</label><button type="button" class="b sm" id="pRreset" title="La couleur de rendu suit la couleur d’affichage">= affichage</button><input type="color" id="pRcol" value="${esc(rmatOf(o).color || dcol(o))}"></div>`;
+  if (one) { const rat = (isCrv(o) ? o.cv : o.cv.flat()).some(q => Math.abs(q[3] - 1) > 1e-9), kn = k => k.map(x => +x.toFixed(4)).join('  ');
+    html += `<div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>
   ${isCrv(o) ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
-  : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Untrim</button></div>` : ''}`}`;
+  : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Untrim</button></div>` : ''}`}`; }
+  el.innerHTML = html;
+  const all = (f, msg) => { sel.forEach(x => { f(x); refresh(x); }); record(msg); };
+  const setCol = c => all(x => { x.color = c; x.colorBy = 'object'; }, 'Couleur d’affichage modifiée (par objet).');
+  $('#pLay').onchange = e => { const id = +e.target.value; if (layerById(id)) moveToLayer(sel, id); };
+  $('#pCby').onchange = e => { const v = e.target.value; if (v) all(x => x.colorBy = v, v === 'layer' ? 'Couleur par calque.' : 'Couleur par objet.'); };
+  $('#pCol').onchange = e => setCol(e.target.value);
+  if ($('#pEye')) $('#pEye').onclick = async () => { try { const r = await new EyeDropper().open(); setCol(r.sRGBHex.length === 7 ? r.sRGBHex : '#' + new T.Color(r.sRGBHex).getHexString()); } catch (e) { hint('Pipette annulée.'); } };
+  $('#pMat').onchange = e => { const v = e.target.value; if (v === '*') return; all(x => { if (!v) delete x.rmat; else x.rmat = {type: v, color: x.rmat?.color || ''}; }, v ? `Matériau : ${RMATS[v]}.` : 'Matériau par calque.'); };
+  $('#pRcol').onchange = e => all(x => x.rmat = {type: rmatOf(x).type, color: e.target.value}, 'Couleur de rendu modifiée.');
+  $('#pRreset').onclick = () => all(x => { if (x.rmat) x.rmat.color = ''; }, 'La couleur de rendu suit la couleur d’affichage.');
+  if (!one) return;
   $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
-  $('#pCol').onchange = e => { o.color = e.target.value; refresh(o); record(); };
   if ($('#pUntrim')) $('#pUntrim').onclick = () => { o.trims = []; refresh(o); record('Découpes retirées.'); };
   $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan.' : 'Symétrie désactivée.'); };
 }
+/* Layers panel, as in Rhino: check mark = current layer, bulb = on/off, padlock = locked, swatch = layer colour */
+let lySel = null;
+const ICON = {bulb: on => `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6a4.4 4.4 0 0 0-2.5 8c.4.3.6.7.6 1.2v1h3.8v-1c0-.5.2-.9.6-1.2A4.4 4.4 0 0 0 8 1.6z" fill="${on ? '#ffd76a' : 'none'}" stroke="currentColor" stroke-width="1.2"/><path d="M6.1 13.6h3.8M6.6 15h2.8" stroke="currentColor" stroke-width="1.2"/></svg>`,
+  lock: on => `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0${on ? 'v2' : ''}" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`};
+function layersPanel() {
+  if (!layerById(lySel)) lySel = curLayer;
+  const n = new Map(); objs.forEach(o => n.set(o.layer, (n.get(o.layer) || 0) + 1));
+  $('#lyrs').innerHTML = layerTree().map(([l, d]) => `<div class="ly${l.id === lySel ? ' sel' : ''}${layerShown(l) ? '' : ' off'}" data-ly="${l.id}" role="listitem" style="padding-left:${2 + d * 14}px">
+<button type="button" class="ck" data-lcur title="Calque courant : les nouveaux objets y vont" aria-label="Rendre ${esc(l.name)} courant" aria-pressed="${l.id === curLayer}">${l.id === curLayer ? '✓' : ''}</button><span class="nm" title="${esc(layerPath(l))}">${esc(l.name)}<em>${n.get(l.id) || ''}</em></span><button type="button" data-lvis class="${l.vis ? 'on' : ''}" title="Afficher / masquer le calque" aria-label="${l.vis ? 'Masquer' : 'Afficher'} ${esc(l.name)}" aria-pressed="${l.vis}">${ICON.bulb(l.vis)}</button><button type="button" data-llock class="${l.lock ? 'on' : ''}" title="Verrouiller / déverrouiller le calque" aria-label="${l.lock ? 'Déverrouiller' : 'Verrouiller'} ${esc(l.name)}" aria-pressed="${l.lock}">${ICON.lock(l.lock)}</button><input type="color" data-lcol value="${esc(l.color)}" title="Couleur du calque" aria-label="Couleur du calque ${esc(l.name)}"></div>`).join('');
+  const l = layerById(lySel);
+  $('#lyedit').innerHTML = `<div class="row"><input type="text" class="wide" id="lyName" value="${esc(l.name)}" aria-label="Nom du calque"></div>
+  <div class="row"><label for="lyPar">Calque parent</label><select id="lyPar"><option value="">(aucun)</option>${layerTree().filter(([x]) => !layerChain(x).includes(l)).map(([x, d]) => `<option value="${x.id}"${x.id === l.parent ? ' selected' : ''}>${'\u00a0\u00a0\u00a0'.repeat(d) + esc(x.name)}</option>`).join('')}</select></div>
+  <div class="row"><label for="lyMat">Matériau (Rendu)</label><select id="lyMat">${Object.entries(RMATS).map(([k, nm]) => `<option value="${k}"${k === l.mat.type ? ' selected' : ''}>${nm}</option>`).join('')}</select><input type="color" id="lyRcol" value="${esc(l.mat.color || l.color)}" title="Couleur de rendu du calque (par défaut : sa couleur)" aria-label="Couleur de rendu du calque"></div>
+  <div class="row"><button type="button" class="b" id="lySelO" title="SelLayer : sélectionne les objets de ce calque">Sélectionner</button><button type="button" class="b" id="lyMove" title="ChangeLayer : place les objets sélectionnés sur ce calque">Y placer la sélection</button></div>`;
+  const touch = () => objs.filter(o => layerChain(layerOf(o)).includes(l)).forEach(refresh);
+  $('#lyName').onchange = e => { const v = e.target.value.trim().replace(/::/g, ':'); if (v) { l.name = v; record(`Calque renommé : ${v}.`); } else ui(); };
+  $('#lyPar').onchange = e => { l.parent = e.target.value ? +e.target.value : null; layerChanged(); record(`${l.name} est maintenant ${l.parent ? 'sous-calque de ' + layerById(l.parent).name : 'un calque principal'}.`); };
+  $('#lyMat').onchange = e => { l.mat = {...l.mat, type: e.target.value}; touch(); record(`Matériau du calque ${l.name} : ${RMATS[l.mat.type]}.`); };
+  $('#lyRcol').onchange = e => { l.mat = {...l.mat, color: e.target.value}; touch(); record(`Couleur de rendu du calque ${l.name} modifiée.`); };
+  $('#lySelO').onclick = () => selLayer(l.id);
+  $('#lyMove').onclick = () => { const L = selObjs.map(byId).filter(Boolean); if (!L.length) return hint('Sélectionnez d’abord des objets.', 'err'); moveToLayer(L, l.id); };
+}
+function layerChanged() { selObjs = selObjs.filter(id => { const o = byId(id); return o && shown(o) && !locked(o); }); refreshAll(); }
+const curBlocks = l => layerChain(layerById(curLayer)).includes(l);
+$('#lyrs').addEventListener('click', e => {
+  const row = e.target.closest('.ly'); if (!row) return; const l = layerById(+row.dataset.ly); if (!l) return;
+  if (e.target.closest('[data-lcol]')) { lySel = l.id; return; } // let the colour picker open
+  if (e.target.closest('[data-lcur]')) { if (!layerShown(l) || layerLocked(l)) return hint('Un calque masqué ou verrouillé ne peut pas devenir le calque courant.', 'err');
+    curLayer = lySel = l.id; return record(`Calque courant : ${l.name}.`); }
+  if (e.target.closest('[data-lvis]')) { if (l.vis && curBlocks(l)) return hint('Impossible de masquer le calque courant (ou son parent) : rendez d’abord un autre calque courant.', 'err');
+    l.vis = !l.vis; layerChanged(); return record(`Calque ${l.name} ${l.vis ? 'affiché' : 'masqué'}.`); }
+  if (e.target.closest('[data-llock]')) { if (!l.lock && curBlocks(l)) return hint('Impossible de verrouiller le calque courant (ou son parent) : rendez d’abord un autre calque courant.', 'err');
+    l.lock = !l.lock; layerChanged(); return record(`Calque ${l.name} ${l.lock ? 'verrouillé' : 'déverrouillé'}.`); }
+  lySel = l.id; ui();
+});
+$('#lyrs').addEventListener('dblclick', e => { const row = e.target.closest('.ly'); if (row && !e.target.closest('button,input')) { const l = layerById(+row.dataset.ly); if (l && l.id !== curLayer && layerShown(l) && !layerLocked(l)) { curLayer = lySel = l.id; record(`Calque courant : ${l.name}.`); } $('#lyName')?.select(); } });
+$('#lyrs').addEventListener('change', e => { if (!e.target.matches('[data-lcol]')) return; const l = layerById(+e.target.closest('.ly').dataset.ly); if (!l) return;
+  l.color = e.target.value; objs.filter(o => o.layer === l.id).forEach(refresh); record(`Couleur du calque ${l.name} modifiée.`); });
+const PALETTE = ['#d24c4c', '#3f7fd8', '#e0a43c', '#57b97a', '#9a6ad6', '#4cc3d2', '#d26fa6', '#c9ced6'];
+function uniqueLayerName(base, parent) { for (let i = 1; ; i++) { const nm = `${base} ${String(i).padStart(2, '0')}`; if (!layers.some(x => x.name === nm && (x.parent ?? null) === parent)) return nm; } }
+$('#lyNew').onclick = () => { const l = mkLayer(uniqueLayerName('Calque', null), PALETTE[layers.length % PALETTE.length]); lySel = l.id; record(`Calque ${l.name} créé.`); $('#lyName')?.select(); };
+$('#lySub').onclick = () => { const par = layerById(lySel) || layerById(curLayer), l = mkLayer(uniqueLayerName(par.name, par.id), par.color, {parent: par.id, mat: {...par.mat}}); lySel = l.id; record(`Sous-calque ${l.name} créé dans ${par.name}.`); $('#lyName')?.select(); };
+$('#lyDel').onclick = () => { // objects of a deleted layer are kept and moved to the current layer (never deleted silently)
+  const l = layerById(lySel); if (!l) return; if (layers.length < 2) return hint('Il faut garder au moins un calque.', 'err');
+  const gone = layers.filter(x => layerChain(x).includes(l)); if (gone.some(x => x.id === curLayer)) return hint('Le calque courant (ou un de ses sous-calques) ne peut pas être supprimé : rendez d’abord un autre calque courant.', 'err');
+  const moved = objs.filter(o => gone.some(x => x.id === o.layer)); moved.forEach(o => o.layer = curLayer);
+  layers = layers.filter(x => !gone.includes(x)); lySel = curLayer; layerChanged();
+  record(`Calque ${l.name} supprimé${gone.length > 1 ? ` avec ${gone.length - 1} sous-calque(s)` : ''}${moved.length ? ` ; ${moved.length} objet(s) placé(s) sur le calque courant ${layerById(curLayer).name}` : ''} (Ctrl+Z pour revenir).`); };
 function cvPanel() {
   const el = $('#cvbox'); if (!selCV.size) { el.innerHTML = ''; return; }
   const [id, i, j] = [...selCV][0].split('|').map(Number), o = byId(id); if (!o) { el.innerHTML = ''; return; }
@@ -2841,7 +3121,7 @@ $('#bpbox').addEventListener('change', e => { const t = e.target;
 
 /* =================== EXPORT =================== */
 function expandSym() { const out = [];
-  for (const o of objs) { if (!o.vis) continue; out.push(o);
+  for (const o of objs) { if (!shown(o)) continue; out.push(o);
     if (o.sym) { const c = JSON.parse(JSON.stringify(o)); c.name += ' sym'; const f = q => [q[0], -q[1], q[2], q[3]]; c.cv = c.type === 'curve' ? c.cv.map(f) : c.cv.map(r => r.map(f)); out.push(c); } }
   return out; }
 function toIGES() {
@@ -2850,26 +3130,29 @@ function toIGES() {
   const pack = (tokens, w) => { const out = []; let cur = ''; tokens.forEach((t, i) => { const s = t + (i === tokens.length - 1 ? ';' : ','); if (cur && cur.length + s.length > w) { out.push(cur); cur = ''; } cur += s; }); if (cur) out.push(cur); return out; };
   const d = new Date(), ds = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
   let maxc = 1; list.forEach(o => (o.type === 'curve' ? o.cv : o.cv.flat()).forEach(q => maxc = Math.max(maxc, ...q.slice(0, 3).map(Math.abs))));
-  const S = ['Atelier NURBS - export IGES 5.3 (entites 126, 128, 142, 144)'];
+  const S = ['Atelier NURBS - export IGES 5.3 (entites 126, 128, 142, 144, couleurs 314, calques en niveaux)'];
   const G = pack([Hs(','), Hs(';'), Hs('atelier-nurbs'), Hs('export.igs'), Hs('Atelier NURBS'), Hs('1.0'), '32', '38', '6', '308', '15', Hs('atelier-nurbs'), '1.0', '6', Hs('M'), '1', '0.001', Hs(ds), '1.0E-6', f(maxc * 2), '', '', '11', '0', Hs(ds)], 72);
   const D = [], P = [], F = v => String(v).padStart(8); let cnt = 0;
-  const ent = (type, tok, status, label) => { const de = 2 * cnt + 1; cnt++; const lines = pack(tok.map(String), 64), pStart = P.length + 1;
+  const ent = (type, tok, status, label, lev = 0, col = 0) => { const de = 2 * cnt + 1; cnt++; const lines = pack(tok.map(String), 64), pStart = P.length + 1;
     lines.forEach(l => P.push(l.padEnd(64) + String(de).padStart(8) + 'P' + pad7(P.length + 1)));
-    D.push(F(type) + F(pStart) + F(0) + F(0) + F(0) + F(0) + F(0) + F(0) + status + 'D' + pad7(de));
-    D.push(F(type) + F(0) + F(0) + F(lines.length) + F(0) + ' '.repeat(16) + label.padStart(8) + F(cnt) + 'D' + pad7(de + 1));
+    D.push(F(type) + F(pStart) + F(0) + F(0) + F(lev) + F(0) + F(0) + F(0) + status + 'D' + pad7(de));
+    D.push(F(type) + F(0) + F(col) + F(lines.length) + F(0) + ' '.repeat(16) + label.padStart(8) + F(cnt) + 'D' + pad7(de + 1));
     return de; };
-  for (const o of list) {
+  // layers become numbered levels (tree order), display colours become colour definitions (314) referenced by a negative pointer
+  const lvl = new Map(layerTree().map(([l], i) => [l.id, i + 1])), cols = new Map();
+  const colDE = hex => { if (!cols.has(hex)) cols.set(hex, ent(314, ['314', ...hexRGB(hex).map(x => f(x * 100)), Hs(hex)], '00000200', 'COLOR')); return -cols.get(hex); };
+  for (const o of list) { const lv = lvl.get(layerOf(o).id) || 0, cl = colDE(dcol(o));
     if (o.type === 'curve') { const pts = o.cv, poly = pts.every(q => q[3] === 1) ? 1 : 0, [a, b] = dom(o.k, o.p, pts.length);
-      ent(126, ['126', pts.length - 1, o.p, 0, 0, poly, 0, ...o.k.map(f), ...pts.map(q => f(q[3])), ...pts.flatMap(q => q.slice(0, 3).map(f)), f(a), f(b), '0.0', '0.0', '1.0'], '00000000', 'CURVE'); continue; }
+      ent(126, ['126', pts.length - 1, o.p, 0, 0, poly, 0, ...o.k.map(f), ...pts.map(q => f(q[3])), ...pts.flatMap(q => q.slice(0, 3).map(f)), f(a), f(b), '0.0', '0.0', '1.0'], '00000000', 'CURVE', lv, cl); continue; }
     const nu = o.cv.length, nv = o.cv[0].length, ord = []; for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) ord.push(o.cv[i][j]);
     const poly = ord.every(q => q[3] === 1) ? 1 : 0, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), trimmed = o.trims && o.trims.length;
-    const sde = ent(128, ['128', nu - 1, nv - 1, o.pu, o.pv, 0, 0, poly, 0, 0, ...o.ku.map(f), ...o.kv.map(f), ...ord.map(q => f(q[3])), ...ord.flatMap(q => q.slice(0, 3).map(f)), f(u0), f(u1), f(v0), f(v1)], trimmed ? '00010000' : '00000000', 'SURFACE');
+    const sde = ent(128, ['128', nu - 1, nv - 1, o.pu, o.pv, 0, 0, poly, 0, 0, ...o.ku.map(f), ...o.kv.map(f), ...ord.map(q => f(q[3])), ...ord.flatMap(q => q.slice(0, 3).map(f)), f(u0), f(u1), f(v0), f(v1)], trimmed ? '00010000' : '00000000', 'SURFACE', lv, cl);
     if (!trimmed) continue;
     const loops = trimLoops(o); if (!loops.length) continue;
     const crv = loops.map(L => { const n = L.length, kn = [0, ...L.map((_, i) => i / (n - 1)), 1];
-      const pde = ent(126, ['126', n - 1, 1, 1, 1, 1, 0, ...kn.map(f), ...L.map(() => '1.0'), ...L.flatMap(q => [f(q[0]), f(q[1]), '0.0']), '0.0', '1.0', '0.0', '0.0', '1.0'], '00010500', 'UVCURVE');
-      return ent(142, ['142', 1, sde, pde, 0, 1], '00010000', 'CRVONSRF'); });
-    ent(144, ['144', sde, 1, crv.length - 1, crv[0], ...crv.slice(1)], '00000000', 'TRIMSRF');
+      const pde = ent(126, ['126', n - 1, 1, 1, 1, 1, 0, ...kn.map(f), ...L.map(() => '1.0'), ...L.flatMap(q => [f(q[0]), f(q[1]), '0.0']), '0.0', '1.0', '0.0', '0.0', '1.0'], '00010500', 'UVCURVE', lv);
+      return ent(142, ['142', 1, sde, pde, 0, 1], '00010000', 'CRVONSRF', lv); });
+    ent(144, ['144', sde, 1, crv.length - 1, crv[0], ...crv.slice(1)], '00000000', 'TRIMSRF', lv, cl);
   }
   const out = [...S.map((l, i) => l.padEnd(72) + 'S' + pad7(i + 1)), ...G.map((l, i) => l.padEnd(72) + 'G' + pad7(i + 1)), ...D, ...P,
     ('S' + pad7(S.length) + 'G' + pad7(G.length) + 'D' + pad7(D.length) + 'P' + pad7(P.length)).padEnd(72) + 'T0000001'];
@@ -2877,7 +3160,7 @@ function toIGES() {
 }
 function toOBJ() {
   let s = '# Atelier NURBS - maillage tessellé\n', vo = 1;
-  for (const o of expandSym()) { s += `o ${o.name.replace(/\s+/g, '_')}\n`;
+  for (const o of expandSym()) { s += `o ${o.name.replace(/\s+/g, '_')}\ng ${layerPath(layerOf(o)).replace(/\s+/g, '_')}\n`;
     if (o.type === 'surface') { const t = tessSurface(o, false);
       for (let i = 0; i < t.pos.length; i += 3) s += `v ${fx(t.pos[i], 5)} ${fx(t.pos[i + 1], 5)} ${fx(t.pos[i + 2], 5)}\n`;
       for (let i = 0; i < t.nor.length; i += 3) s += `vn ${fx(t.nor[i], 4)} ${fx(t.nor[i + 1], 4)} ${fx(t.nor[i + 2], 4)}\n`;
@@ -2923,9 +3206,9 @@ function toSTEP(schema, zUp) {
     return add(`B_SPLINE_CURVE_WITH_KNOTS('',1,${list(uv.map(pt2))},.POLYLINE_FORM.,.F.,.F.,${list(m)},${list(t.map(R))},.UNSPECIFIED.)`); };
   const edge = (c3, uv, t, sRef, Ps, Pe) => { const pc = add(`PCURVE('',${sRef},${add(`DEFINITIONAL_REPRESENTATION('',(${line2(uv, t)}),${ctx2})`)})`);
     return add(`EDGE_CURVE('',${vert(Ps)},${vert(Pe)},${add(`SURFACE_CURVE('',${c3},(${pc}),.PCURVE_S1.)`)},.T.)`); };
-  const shells = [], wires = []; let nf = 0, nt = 0;
+  const shells = [], wires = [], deco = []; let nf = 0, nt = 0;
   for (const o of expandSym()) {
-    if (o.type === 'curve') { wires.push(curve3(o, o.name)); continue; }
+    if (o.type === 'curve') { const c = curve3(o, o.name); wires.push(c); deco.push({item: c, o, curve: true}); continue; }
     const s = surf(o), nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), bounds = [];
     const loops = o.trims && o.trims.length ? trimLoops(o) : [];
     if (loops.length) { nt++;
@@ -2940,15 +3223,28 @@ function toSTEP(schema, zUp) {
         oes.push(add(`ORIENTED_EDGE('',*,*,${edge(curve3(c), uv, t, s, c.cv[0], c.cv[c.cv.length - 1])},${sense})`)); }
       bounds.push(add(`FACE_OUTER_BOUND('',${add(`EDGE_LOOP('',${list(oes)})`)},.T.)`));
     }
-    shells.push(add(`OPEN_SHELL(${S(o.name)},(${add(`ADVANCED_FACE(${S(o.name)},${list(bounds)},${s},.T.)`)}))`)); nf++;
+    const face = add(`ADVANCED_FACE(${S(o.name)},${list(bounds)},${s},.T.)`); deco.push({item: face, o});
+    shells.push(add(`OPEN_SHELL(${S(o.name)},(${face}))`)); nf++;
   }
   const sr = add(`SHAPE_REPRESENTATION('',(${axis}),${ctx})`); add(`SHAPE_DEFINITION_REPRESENTATION(${pds},${sr})`);
   if (shells.length) add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',${sr},${add(`MANIFOLD_SURFACE_SHAPE_REPRESENTATION('surfaces',(${axis},${add(`SHELL_BASED_SURFACE_MODEL('',${list(shells)})`)}),${ctx})`)})`);
   if (wires.length) add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',${sr},${add(`GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION('courbes',(${add(`GEOMETRIC_CURVE_SET('',${list(wires)})`)}),${ctx})`)})`);
+  const byLayer = new Map();
+  if (schema !== '203' && deco.length) { // AP214 presentation: display colours (STYLED_ITEM) and layers (PRESENTATION_LAYER_ASSIGNMENT, named by their path)
+    const cc = new Map(), colour = hex => { if (!cc.has(hex)) cc.set(hex, add(`COLOUR_RGB('',${hexRGB(hex).map(R).join(',')})`)); return cc.get(hex); };
+    let font = null; const styled = [];
+    for (const {item, o, curve} of deco) { const c = colour(dcol(o));
+      const st = curve ? add(`CURVE_STYLE('',${font ||= add("DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous')")},POSITIVE_LENGTH_MEASURE(0.1),${c})`)
+        : add(`SURFACE_STYLE_USAGE(.BOTH.,${add(`SURFACE_SIDE_STYLE('',(${add(`SURFACE_STYLE_FILL_AREA(${add(`FILL_AREA_STYLE('',(${add(`FILL_AREA_STYLE_COLOUR('',${c})`)}))`)})`)}))`)})`);
+      styled.push(add(`STYLED_ITEM('color',(${add(`PRESENTATION_STYLE_ASSIGNMENT((${st}))`)}),${item})`));
+      const lp = layerPath(layerOf(o)); if (!byLayer.has(lp)) byLayer.set(lp, []); byLayer.get(lp).push(item); }
+    add(`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',${list(styled)},${ctx})`);
+    for (const [lp, its] of byLayer) add(`PRESENTATION_LAYER_ASSIGNMENT(${S(lp)},'',${list(its)})`);
+  }
   const d = new Date(), iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
   const text = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Atelier NURBS - surfaces NURBS, faces ajustees et courbes'),'2;1');",
     `FILE_NAME('modele.step','${iso}',(''),(''),'Atelier NURBS','Atelier NURBS','');`, `FILE_SCHEMA(('${ap[2]}'));`, 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n') + '\n';
-  return {text, nf, nt, nc: wires.length};
+  return {text, nf, nt, nc: wires.length, nl: byLayer.size};
 }
 
 function parseStep(text) {
@@ -3058,9 +3354,26 @@ function fromSTEP(text, zUp) {
       prev = best; return [best[0], best[1]]; }); }
   const area = Lp => { let s = 0; for (let i = 0, j = Lp.length - 1; i < Lp.length; j = i++) s += (Lp[j][0] - Lp[i][0]) * (Lp[j][1] + Lp[i][1]); return Math.abs(s / 2); };
   const pushOut = Lp => Lp.map(([u, v]) => [u < 1e-4 ? -0.01 : u > 1 - 1e-4 ? 1.01 : u, v < 1e-4 ? -0.01 : v > 1 - 1e-4 ? 1.01 : v]);
+  // AP214 presentation: colours of styled items and layer names; a face inherits them from its shell, solid or model
+  const colOf = new Map(), layOf = new Map(), up = new Map(), PREDEF = {red: '#ff0000', green: '#00ff00', blue: '#0000ff', yellow: '#ffff00', magenta: '#ff00ff', cyan: '#00ffff', black: '#000000', white: '#ffffff'};
+  const rgbIn = (v, seen) => { if (!v || typeof v !== 'object') return null;
+    if (Array.isArray(v)) { for (const x of v) { const c = rgbIn(x, seen); if (c) return c; } return null; }
+    if (v.r !== undefined) { if (seen.has(v.r)) return null; seen.add(v.r); const P = parts(E.get(v.r));
+      if (P.COLOUR_RGB) return '#' + P.COLOUR_RGB.slice(1, 4).map(x => Math.round(clamp(+x || 0, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+      if (P.DRAUGHTING_PRE_DEFINED_COLOUR) return PREDEF[(P.DRAUGHTING_PRE_DEFINED_COLOUR[0]?.s || '').toLowerCase()] || null;
+      for (const k in P) { const c = rgbIn(P[k], seen); if (c) return c; } return null; }
+    return v.a !== undefined ? rgbIn(v.a, seen) : null; };
+  const refs = v => (Array.isArray(v) ? v : []).filter(r => r && r.r !== undefined).map(r => r.r);
+  for (const [id, e] of E) { const P = parts(e), si = P.STYLED_ITEM || P.OVER_RIDING_STYLED_ITEM;
+    if (si && si[2]?.r !== undefined && !colOf.has(si[2].r)) { const c = rgbIn(si[1], new Set()); if (c) colOf.set(si[2].r, c); }
+    if (P.PRESENTATION_LAYER_ASSIGNMENT) for (const r of refs(P.PRESENTATION_LAYER_ASSIGNMENT[2])) layOf.set(r, P.PRESENTATION_LAYER_ASSIGNMENT[0]?.s || 'Calque');
+    for (const t of ['OPEN_SHELL', 'CLOSED_SHELL', 'SHELL_BASED_SURFACE_MODEL', 'GEOMETRIC_CURVE_SET', 'GEOMETRIC_SET']) if (P[t]) for (const r of refs(P[t][1])) up.set(r, id);
+    for (const t of ['MANIFOLD_SOLID_BREP', 'BREP_WITH_VOIDS']) if (P[t]?.[1]?.r !== undefined) up.set(P[t][1].r, id); }
+  const inherit = (m, id) => { for (let g = 0; id !== undefined && g < 8; id = up.get(id), g++) if (m.has(id)) return m.get(id); };
+  const deco = (o, id) => { const c = inherit(colOf, id), l = inherit(layOf, id); if (c) o.stepColor = c; if (l) o.stepLayer = l; return o; };
   const out = [], skipped = {}; let nTrim = 0, fi = 0;
   const prodName = [...E.values()].find(e => e.t === 'PRODUCT')?.a?.[1]?.s || 'Face';
-  for (const [, e] of E) {
+  for (const [eid, e] of E) {
     if (e.t !== 'ADVANCED_FACE' && e.t !== 'FACE_SURFACE') continue; fi++;
     const [nm, bRefs, sRef] = e.a, se = get(sRef), loops = [];
     let srf = readSurf(se), bad = false;
@@ -3076,7 +3389,7 @@ function fromSTEP(text, zUp) {
       srf = {pu: 1, pv: 1, ku: [0, 0, 1, 1], kv: [0, 0, 1, 1], cv: [[at(s0, t0), at(s0, t1)], [at(s1, t0), at(s1, t1)]], map: ([a, b]) => [(a * scale - s0) / (s1 - s0), (b * scale - t0) / (t1 - t0)]}; }
     const st = se ? (se.t === 'COMPLEX' ? Object.keys(se.parts).find(k => k.endsWith('SURFACE')) : se.t) : '?';
     if (!srf) { skipped[st] = (skipped[st] || 0) + 1; continue; }
-    const o = mkSurf(srf, nm?.s || `${prodName} ${fi}`); delete o.map;
+    const o = deco(mkSurf(srf, nm?.s || `${prodName} ${fi}`), eid); delete o.map;
     if (!bad && loops.length) {
       const uvl = loops.map(l => { let uv = [];
         for (const e of l.edges) { let seg;
@@ -3096,11 +3409,15 @@ function fromSTEP(text, zUp) {
   for (const [, e] of E) { if (e.t !== 'GEOMETRIC_CURVE_SET' && e.t !== 'GEOMETRIC_SET') continue;
     for (const r of e.a[1]) { if (used.has(r.r)) continue; used.add(r.r); const it = get(r), P = parts(it);
       const base = P.TRIMMED_CURVE ? get(P.TRIMMED_CURVE[1]) : it, c = readCurve(base);
-      if (c) { out.push(mkCurve(c, (P.TRIMMED_CURVE ? it.a[0] : base.a?.[0] || P.REPRESENTATION_ITEM?.[0])?.s || `Courbe ${++nc}`)); continue; }
-      if (P.POLYLINE) { const Q = P.POLYLINE[1].map(point); out.push(mkCurve({p: 1, k: knotsClamped(Q.length, 1), cv: Q.map(q => [...q, 1])}, P.POLYLINE[0]?.s || 'Polyligne')); continue; }
-      const s = readSurf(it); if (s) out.push(mkSurf(s, it.a?.[0]?.s || 'Surface')); } }
+      if (c) { out.push(deco(mkCurve(c, (P.TRIMMED_CURVE ? it.a[0] : base.a?.[0] || P.REPRESENTATION_ITEM?.[0])?.s || `Courbe ${++nc}`), r.r)); continue; }
+      if (P.POLYLINE) { const Q = P.POLYLINE[1].map(point); out.push(deco(mkCurve({p: 1, k: knotsClamped(Q.length, 1), cv: Q.map(q => [...q, 1])}, P.POLYLINE[0]?.s || 'Polyligne'), r.r)); continue; }
+      const s = readSurf(it); if (s) out.push(deco(mkSurf(s, it.a?.[0]?.s || 'Surface'), r.r)); } }
   return {objs: out, nTrim, skipped, scale, faces: fi};
 }
+// Imported layers join this scene's layers by their path (Parent::Child)
+function mergeLayers(src) { const m = new Map(), get = id => src.find(x => x.id === id);
+  for (const l of src) { const names = []; for (let x = l, g = 0; x && g < 64; x = get(x.parent), g++) names.unshift(String(x.name)); m.set(l.id, ensureLayerPath(names.join('::'), l.color || '#c9ced6', l.mat).id); }
+  return m; }
 let dlName = '', dlMime = '';
 function modal(title, desc, text, name, mime) { $('#mt').textContent = title; $('#mp').textContent = desc; $('#mx').hidden = false; $('#mk').hidden = true; $('#mx').value = text; dlName = name; dlMime = mime;
   $('#mcopy').hidden = $('#mdl').hidden = false; $('#modal').classList.add('show'); }
@@ -3119,13 +3436,22 @@ function showHelp() {
     ['Molette', 'Zoom'], ['Clic droit simple', 'Entrée : termine l’étape, sinon répète la dernière commande'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'],
-    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire']])
+    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
     ['Alt+flèches', 'Déplacement fin de 5 mm (Maj : ×10) · Alt+Page préc./suiv. : selon la normale'], ['Flèches', 'Tourner la Perspective, déplacer les vues parallèles'],
-    ['Ctrl+F1 / F2 / F3 / F4', 'Agrandir Top / Front / Right / Perspective'], ['Ctrl+Tab', 'Vue suivante'], ['Ctrl+H · Ctrl+Alt+H', 'Masquer · tout afficher'], ['Ctrl+L · Ctrl+Alt+L', 'Verrouiller · tout déverrouiller'], ['Ctrl+G · Ctrl+Maj+G', 'Grouper · dégrouper'],
+    ['Ctrl+F1 / F2 / F3 / F4', 'Agrandir Top / Front / Right / Perspective'], ['Ctrl+Alt+W / S / R / G / X', 'Vue active en Filaire / Ombré / Rendu / Semi-transparent / Rayons X'], ['Ctrl+Tab', 'Vue suivante'], ['Ctrl+H · Ctrl+Alt+H', 'Masquer · tout afficher'], ['Ctrl+L · Ctrl+Alt+L', 'Verrouiller · tout déverrouiller'], ['Ctrl+G · Ctrl+Maj+G', 'Grouper · dégrouper'],
     ['Saisie de points', 'x,y,z · x,y (plan de la vue) · @dx,dy,dz (relatif) · un nombre = distance dans la direction de la souris']])
+  + sec('Modes d’affichage (par vue)', [['Filaire · Wireframe', 'Isoparmes et bords seulement, dans la couleur de l’objet'], ['Ombré · Shaded', 'Surfaces ombrées pour modéliser ; les analyses (zébrures, courbure) s’y affichent'],
+    ['Rendu · Rendered', 'Matériaux physiques, studio HDR, reflets, ombres portées au sol'], ['Semi-transparent · Ghosted', 'Surfaces transparentes (opacité réglable), arêtes visibles au travers'], ['Rayons X · XRay', 'Surfaces ombrées, toutes les arêtes visibles au travers'],
+    ['Courbes', 'Visibles dans tous les modes ; épaisseur réglable dans Affichage'], ['SetDisplayMode', 'Choisit le mode de la vue active ou de toutes les vues']])
+  + sec('Calques et couleurs', [['Panneau Calques', '✓ calque courant (les nouveaux objets y vont) · ampoule : afficher/masquer · cadenas : verrouiller · pastille : couleur · double-clic : rendre courant'],
+    ['+ Calque · + Sous-calque', 'Crée un calque, ou un sous-calque du calque sélectionné ; nom, parent et matériau se règlent sous la liste'],
+    ['Supprimer', 'Supprime le calque et ses sous-calques ; leurs objets passent sur le calque courant (Ctrl+Z pour revenir)'],
+    ['ChangeLayer · SelLayer', 'Place la sélection sur un calque · sélectionne les objets d’un calque'],
+    ['Propriétés (F3)', 'Calque, couleur d’affichage « Par calque » ou « Par objet » (pipette), matériau et couleur de rendu'],
+    ['Fichiers', 'JSON : tout. STEP AP214 : couleurs et calques. IGES : couleurs et calques en niveaux numérotés. OBJ : un groupe par calque']])
   + `<h4>Raccourcis réservés par le navigateur</h4><span class="full">Dans un onglet, Chrome, Edge et Firefox gardent Ctrl+N, Ctrl+Tab, Ctrl+F4 et F11 (et Safari Cmd+N, Cmd+H). Tapez plutôt New, NextViewport, Perspective ou PointsOff. Installée comme application, l’atelier reçoit davantage de raccourcis.</span>`
   + sec('Commandes', Object.values(cmds).map(c => [c.name, c.desc + (c.aliases.length ? ` <em>(${c.aliases.map(esc).join(', ')})</em>` : '')]));
   $('#modal').classList.add('show');
@@ -3136,14 +3462,21 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
     if (/\.(step|stp)$/i.test(f.name) || /^\s*ISO-10303-21/.test(t)) { try {
       const r = fromSTEP(t, prefs.stepUp === 'Z');
       if (!r.objs.length) return hint('Aucune géométrie prise en charge dans ce fichier.' + (Object.keys(r.skipped).length ? ' Types ignorés : ' + Object.keys(r.skipped).join(', ') : ''), 'err');
-      if (mode2 === 'open') { objs = []; pointsOn.clear(); }
-      objs.push(...r.objs); selObjs = r.objs.map(o => o.id); selCV.clear(); refreshAll(); frame();
+      if (mode2 === 'open') { objs = []; pointsOn.clear(); layers = []; adoptLayers([]); }
+      const tally = new Map(); // a new layer takes the most frequent colour of its objects
+      for (const o of r.objs) if (o.stepLayer && o.stepColor) { const t = tally.get(o.stepLayer) || new Map(); t.set(o.stepColor, (t.get(o.stepColor) || 0) + 1); tally.set(o.stepLayer, t); }
+      const top = path => [...(tally.get(path) || new Map())].sort((x, y) => y[1] - x[1])[0]?.[0] || '#c9ced6';
+      for (const o of r.objs) { // STEP layers and colours become layers and display colours ("par calque" when they agree)
+        if (o.stepLayer) o.layer = ensureLayerPath(o.stepLayer, top(o.stepLayer)).id; else o.layer = curLayer;
+        if (o.stepColor && o.stepColor !== layerOf(o).color) { o.color = o.stepColor; o.colorBy = 'object'; } else o.colorBy = 'layer';
+        delete o.stepLayer; delete o.stepColor; }
+      adoptLayers(r.objs); objs.push(...r.objs); selObjs = r.objs.map(o => o.id); selCV.clear(); refreshAll(); frame();
       const sk = Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
       record(`STEP : ${r.objs.filter(isSrf).length} surface(s) dont ${r.nTrim} découpée(s), ${r.objs.filter(isCrv).length} courbe(s)` + (r.scale !== 1 ? `, unités ×${r.scale}` : '') + (sk ? `. Ignorées : ${sk}.` : '.'));
     } catch (err) { hint('Import STEP impossible : ' + err.message, 'err'); } return; }
     try { const d = JSON.parse(t); if (!Array.isArray(d.objs)) throw 0; if (!(d.v >= 2)) migrateYup(d.objs);
-      if (mode2 === 'open') { objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; selObjs = []; pointsOn.clear(); }
-      else { const L = cloneObjs(d.objs); objs.push(...L); selObjs = L.map(o => o.id); }
+      if (mode2 === 'open') { objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; adoptLayers(objs); selObjs = []; pointsOn.clear(); }
+      else { const map = mergeLayers(Array.isArray(d.layers) ? d.layers : []), L = cloneObjs(d.objs); L.forEach(o => o.layer = map.get(o.layer) ?? curLayer); adoptLayers(L); objs.push(...L); selObjs = L.map(o => o.id); }
       selCV.clear(); refreshAll(); record(mode2 === 'open' ? 'Scène ouverte.' : 'Scène importée.'); frame(); }
     catch (err) { hint('Fichier non reconnu : attendu un .json enregistré par Atelier NURBS ou un .step.', 'err'); } }); });
 
@@ -3151,21 +3484,26 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
 document.addEventListener('click', e => {
   const r = e.target.closest('[data-run]'); if (r) { r.blur(); runCmd(r.dataset.run); return; }
   const v = e.target.closest('[data-view]'); if (v) { v.blur(); setView(v.dataset.view); return; }
-  const m = e.target.closest('[data-mode]'); if (m) { m.blur(); setMode(m.dataset.mode); }
+  const m = e.target.closest('[data-mode]'); if (m) { m.blur(); setAnalysis(m.dataset.mode); return; }
+  const d = e.target.closest('[data-dm]'); if (d && !vmenu.contains(d)) { d.blur(); setPaneMode(active, d.dataset.dm); }
 });
 $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
 for (const b of $$('[data-run]')) if (!b.title) b.title = b.dataset.run + ' — ' + (cmds[b.dataset.run.toLowerCase()]?.desc || '');
 $('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
 $('#zd').onchange = e => { zebraMat.uniforms.dir.value = +e.target.value; req(); };
-$('#ks').onchange = e => { kScale = +e.target.value; if (mode === 'gauss' || mode === 'mean') objs.forEach(refresh); };
+$('#ks').onchange = e => { kScale = +e.target.value; if (analysis === 'gauss' || analysis === 'mean') objs.forEach(refresh); };
+$('#cw').value = view.curveW; $('#gt').value = view.ghost;
+$('#cw').oninput = e => { view.curveW = fatW.value = +e.target.value; req(); }; $('#cw').onchange = saveView;
+$('#gt').oninput = e => { view.ghost = +e.target.value; world.traverse(x => { if (x.userData.ghostMat) x.material.opacity = view.ghost; }); req(); }; $('#gt').onchange = saveView;
 $('#iso').onchange = e => { showIso = e.target.checked; objs.forEach(refresh); };
 $('#tq').onchange = e => { tessQ = +e.target.value; objs.forEach(refresh); };
 
 let saved = null, migrated = false;
 try { saved = localStorage.getItem(SKEY);
   if (!saved) { const old = localStorage.getItem('atelier-nurbs-scene-v1'); if (old) { const d = JSON.parse(old); migrateYup(d.objs); saved = JSON.stringify(d); migrated = true; } } } catch (e) { saved = null; }
-if (saved) { try { const d = JSON.parse(saved); objs = d.objs; nextId = d.nextId; } catch (e) { saved = null; } }
-if (!saved) { objs = carTemplate(); }
+if (saved) { try { const d = JSON.parse(saved); objs = d.objs; nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; } catch (e) { saved = null; } }
+if (!saved) { layers = []; adoptLayers([]); objs = carTemplate(); }
+adoptLayers(objs); lySel = curLayer; Object.values(panes).forEach(applyDM); syncDM();
 resize(); objs.forEach(refresh); hist = []; hi = -1; record(); frame(); setPrompt(); status();
 hint(migrated ? 'Scène précédente restaurée et convertie en Z vers le haut.' : saved ? 'Scène précédente restaurée.' : 'Exemple : base de voiture en NURBS, Z vers le haut. Tapez une commande Rhino (PointsOn, Loft, Trim…) ou cliquez un outil.');
 loop();
