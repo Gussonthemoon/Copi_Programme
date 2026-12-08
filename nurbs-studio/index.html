@@ -1642,8 +1642,8 @@ function interp(pts, p, t) {
   return {p, k: U, cv: solve(A, pts.map(q => q.slice(0, 3))).map(q => [...q, 1])};
 }
 // Least-squares fit with fixed end points (A9.7)
-function lsq(Q, t, n, p) {
-  p = Math.min(p, n - 1); const U = knotsClamped(n, p);
+function lsq(Q, t, n, p, U) { // U: a clamped knot vector of n control points (default: uniform)
+  p = Math.min(p, n - 1); U = U || knotsClamped(n, p);
   if (n === 2 || Q.length <= n) { if (Q.length === n) return {p, k: U, cv: solve(t.map(x => basisRow(n, p, U, x)), Q).map(q => [...q, 1])}; }
   const rows = t.map(x => basisRow(n, p, U, x)), m = Q.length, Pa = Q[0], Pb = Q[m - 1];
   const R = Q.map((q, k) => sub(sub(q, mul(Pa, rows[k][0])), mul(Pb, rows[k][n - 1])));
@@ -1685,7 +1685,7 @@ const layerOf = o => layerById(o.layer) || layerById(curLayer) || layers[0];
 function layerChain(l) { const c = []; for (let x = l, g = 0; x && g < 64; x = layerById(x.parent), g++) c.push(x); return c; }
 const layerShown = l => layerChain(l).every(x => x.vis), layerLocked = l => layerChain(l).some(x => x.lock);
 const layerPath = l => layerChain(l).reverse().map(x => x.name).join('::');
-const shown = o => o.vis && layerShown(layerOf(o)), locked = o => !!o.lock || layerLocked(layerOf(o));
+const shown = o => o.vis && !o.proj?.idle && layerShown(layerOf(o)), locked = o => !!o.lock || layerLocked(layerOf(o));
 const dcol = o => o.colorBy === 'object' ? o.color : layerOf(o).color;
 const rmatOf = o => o.rmat || layerOf(o).mat;
 function mkLayer(name, color, extra = {}) {
@@ -2005,6 +2005,7 @@ const drawSig = o => JSON.stringify([geomSum(o), o.type, shown(o), locked(o), se
 function refresh(o, force) {
   if (force !== true && o && disp.has(o.id) && objs.includes(o) && dispSig.get(o.id) === drawSig(o)) return; // forEach(refresh) passes an index: only true forces
   if (o && isCrv(o) && objs.includes(o)) updateHistory(o);
+  if (o && objs.includes(o)) updateProj(o);           // projected curves follow their curve and their surface
   if (o && isSrf(o) && !linking && objs.includes(o)) propagateLinks(o);
   contDirty = true;
   unbatch(o.id); dispSig.delete(o.id); const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
@@ -2576,9 +2577,105 @@ function updateHistory(c) {
     if (n0 !== o.cv.length + 'x' + o.cv[0].length) for (const k of [...selCV]) if (k.startsWith(o.id + '|')) selCV.delete(k);
     histBusy = true; try { refresh(o); } finally { histBusy = false; } h.out = srfSig(o); } }
 
+/* =================== PROJECTION (Rhino Project) ===================
+   A curve is projected along a direction onto surfaces: each of its points goes where the line through it meets the
+   surface. The hits make runs (the curve may leave the surface or cross a trimmed-away part); each run becomes a fitted
+   cubic curve. With history, the projected curves remember their curve, surface and direction (o.proj) and are
+   projected again whenever one of them changes: drag a control point of the curve, or of the surface, and the
+   projection follows live. History ends when the projected curve is edited directly, or its curve or surface deleted. */
+function projectCrvOnSrf(c, o, dir) {
+  dir = norm(dir); const e1 = norm(Math.abs(dir[0]) < 0.9 ? cross(dir, [1, 0, 0]) : cross(dir, [0, 1, 0])), e2 = cross(dir, e1);
+  const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const row of o.cv) for (const q of row) for (let d = 0; d < 3; d++) { if (q[d] < lo[d]) lo[d] = q[d]; if (q[d] > hi[d]) hi[d] = q[d]; }
+  const size = Math.max(dist(lo, hi), 1e-9), tolHit = 1e-6 * size, L = loopsOf(o);
+  // the surface lies inside the hull of its control points: seen along the direction, nothing hits outside its box
+  const box = [Infinity, Infinity, -Infinity, -Infinity], tb_ = 1e-6 * size; for (const row of o.cv) for (const q of row) { const a = dot(q, e1), b = dot(q, e2);
+    if (a < box[0]) box[0] = a; if (b < box[1]) box[1] = b; if (a > box[2]) box[2] = a; if (b > box[3]) box[3] = b; }
+  const inBox = P => { const a = dot(P, e1), b = dot(P, e2); return a > box[0] - tb_ && a < box[2] + tb_ && b > box[1] - tb_ && b < box[3] + tb_; };
+  if (!c.cv.some(inBox)) { const cb = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of c.cv) { const a = dot(q, e1), b = dot(q, e2); cb[0] = Math.min(cb[0], a); cb[1] = Math.min(cb[1], b); cb[2] = Math.max(cb[2], a); cb[3] = Math.max(cb[3], b); }
+    if (cb[0] > box[2] || cb[2] < box[0] || cb[1] > box[3] || cb[3] < box[1]) return []; } // the curve's hull misses the surface's hull
+  // a grid of surface points seen along the direction, made when first needed: start values for the points whose
+  // neighbour does not help (the first one, and those after a gap)
+  let grid = null; const mkGrid = () => { const GU = clamp(2 * nu, 12, 48), GV = clamp(2 * nv, 12, 48); grid = new Float64Array((GU + 1) * (GV + 1) * 4);
+    for (let i = 0, g = 0; i <= GU; i++) for (let j = 0; j <= GV; j++, g += 4) { const u = u0 + (u1 - u0) * i / GU, v = v0 + (v1 - v0) * j / GV, S = srfPt(o, u, v);
+      grid[g] = u; grid[g + 1] = v; grid[g + 2] = dot(S, e1); grid[g + 3] = dot(S, e2); } };
+  // Newton on the two coordinates across the direction: S(u, v) and P on the same line
+  const newton = (P, u, v) => { const a0 = dot(P, e1), b0 = dot(P, e2); let r, res = Infinity;
+    for (let it = 0; it < 30; it++) { r = srfD(o, u, v, 1); const F1 = dot(r.S, e1) - a0, F2 = dot(r.S, e2) - b0; res = Math.hypot(F1, F2); if (res < 1e-12 * size) break;
+      const a = dot(r.Su, e1), b = dot(r.Sv, e1), cc = dot(r.Su, e2), d = dot(r.Sv, e2), det = a * d - b * cc; if (Math.abs(det) < 1e-30) break;
+      const nu_ = clamp(u - (d * F1 - b * F2) / det, u0, u1), nv_ = clamp(v - (-cc * F1 + a * F2) / det, v0, v1); if (nu_ === u && nv_ === v) break; u = nu_; v = nv_; r = null; }
+    if (!r) { r = srfD(o, u, v, 0); res = Math.hypot(dot(r.S, e1) - a0, dot(r.S, e2) - b0); }
+    return {u, v, S: r.S, res}; };
+  const hit = (P, from) => { if (!inBox(P)) return {u: from ? from.u : u0, v: from ? from.v : v0, S: P, res: Infinity, on: false};
+    let r = newton(P, from ? from.u : (u0 + u1) / 2, from ? from.v : (v0 + v1) / 2);
+    if (r.res > tolHit) { if (!grid) mkGrid(); const a = dot(P, e1), b = dot(P, e2); let bd = Infinity, bk = 0;
+      for (let k = 0; k < grid.length; k += 4) { const d = (grid[k + 2] - a) ** 2 + (grid[k + 3] - b) ** 2; if (d < bd) { bd = d; bk = k; } }
+      const g = newton(P, grid[bk], grid[bk + 1]); if (g.res < r.res) r = g; }
+    r.on = r.res < tolHit && (!L.length || trimKeep(L, r.u, r.v)); return r; };
+  const [t0, t1] = dom(c.k, c.p, c.cv.length), K = [...new Set(c.k)].filter(k => k > t0 && k < t1);
+  const N = clamp(16 * (K.length + 1) + 48, 96, 900), T_ = i => t0 + (t1 - t0) * i / N, R = [];
+  for (let i = 0; i <= N; i++) { R.push(hit(crvPt(c, T_(i)), R[i - 1])); R[i].t = T_(i); }
+  const runs = []; for (let i = 0; i <= N; i++) if (R[i].on) { const r = runs[runs.length - 1]; if (r && r[1] === i - 1) r[1] = i; else runs.push([i, i]); }
+  // where the projection leaves the surface (its edge, or a trim), by bisection on the curve parameter
+  const edge = (tin, tout, rin) => { for (let it = 0; it < 32; it++) { const tm = (tin + tout) / 2, r = hit(crvPt(c, tm), rin); if (r.on) { tin = tm; rin = r; rin.t = tm; } else tout = tm; } return rin; };
+  // each run: its samples, with the exact edge points at its ends
+  let spans = runs.map(([i, j]) => { const S = R.slice(i, j + 1); if (i > 0) { const e = edge(T_(i), T_(i - 1), R[i]); if (e.t < S[0].t) S.unshift(e); }
+    if (j < N) { const e = edge(T_(j), T_(j + 1), R[j]); if (e.t > S[S.length - 1].t) S.push(e); } return S; });
+  const closed = dist(crvPt(c, t0), crvPt(c, t1)) < 1e-9 * size;
+  if (closed && spans.length > 1 && runs[0][0] === 0 && runs[runs.length - 1][1] === N) { // a closed curve: its seam is not a cut
+    const a = spans.pop(); spans[0] = [...a, ...spans[0].slice(1).map(r => ({...r, t: r.t + t1 - t0}))]; }
+  const out = [];
+  for (const S of spans) { const ta = S[0].t, tb = S[S.length - 1].t; if (S.length < 2 || tb - ta < 1e-12 * (t1 - t0)) continue;
+    // the projected curve keeps the parametrization and the knots of the curve: exact on a plane, smooth elsewhere
+    const brk = [...K, t1, ...K.map(k => k + t1 - t0)].filter(k => k > ta && k < tb).map(k => (k - ta) / (tb - ta)), Q = S.map(r => r.S);
+    if (polyLen(Q) > 1e-5 * size) out.push(fitProj(Q, S.map(r => (r.t - ta) / (tb - ta)), brk, Math.min(1e-4, 2e-5 * size))); } // 0.1 mm (finer on a small model)
+  return out;
+}
+// Cubic through the points Q (at parameters ts on [0, 1]) within tol: least squares on the given interior
+// knots; the knot spans where it strays are halved until it fits
+function fitProj(Q, ts, brk, tol) { const M = Q.length - 1; let B = brk.filter(x => x > 1e-9 && x < 1 - 1e-9).sort((a, b) => a - b), r;
+  B = B.filter((x, i) => !i || x - B[i - 1] > 1e-9);
+  if (M < 4) return lsq(Q, ts, Q.length, 3);  // a few points (a tiny piece): through them
+  for (let it = 0; it < 10; it++) {
+    const U = [0, 0, 0, 0, ...B, 1, 1, 1, 1], n = U.length - 4; r = lsq(Q, ts, n, 3, U);
+    const bad = new Set(); for (let k = 0; k <= M; k++) if (dist(crvPt(r, ts[k]), Q[k]) > tol) bad.add(B.findIndex(x => x > ts[k]));
+    if (!bad.size || 3 * (n + bad.size) > M) return r;
+    const all = [0, ...B, 1]; for (const b of bad) { const i = b < 0 ? B.length : b; B.push((all[i] + all[i + 1]) / 2); } B.sort((a, b) => a - b); }
+  return r; }
+// Which objects have projected curves following them: rebuilt only when the scene's object list changes
+let projIdx = null, projIdxOf = null, projIdxN = -1, projBusy = new Set();
+function projIndex() { if (projIdx && projIdxOf === objs && projIdxN === objs.length) return projIdx;
+  projIdx = new Set(); projIdxOf = objs; projIdxN = objs.length; for (const o of objs) if (o.proj) projIdx.add(o.proj.src).add(o.proj.srf); return projIdx; }
+const projSig = (c, s) => crvSig(c) + ':' + srfSig(s);
+// The projected curves of group g, after their curve or surface x changed: projected again, as many curves as pieces
+function updateProj(x) {
+  if (!projIndex().has(x.id)) return; const groups = new Map();
+  for (const o of objs) { const P = o.proj; if (P && (P.src === x.id || P.srf === x.id) && !projBusy.has(P.g)) { if (!groups.has(P.g)) groups.set(P.g, []); groups.get(P.g).push(o); } }
+  for (const [g, outs] of groups) {
+    const P = outs[0].proj, c = byId(P.src), s = byId(P.srf);
+    if (!c || !s || !isCrv(c) || !isSrf(s)) { // the curve or the surface is gone: the projected curves keep their shape
+      const idle = outs.filter(o => o.proj.idle); outs.forEach(o => delete o.proj); if (idle.length) objs = objs.filter(o => !idle.includes(o)); continue; }
+    const sig = projSig(c, s);
+    const live = outs.filter(o => { if (o.proj.idle || crvSig(o) === o.proj.out) return true;
+      delete o.proj; hint(`Historique de « ${o.name} » arrêté : la courbe projetée a été modifiée directement.`); return false; });
+    if (!live.length || live.every(o => o.proj.in === sig)) continue;
+    let pieces = []; try { pieces = projectCrvOnSrf(c, s, P.d); } catch (e) { console.error(e); }
+    live.sort((a, b) => a.proj.k - b.proj.k); projBusy.add(g);
+    try {
+      pieces.forEach((pc, i) => { let o = live[i];
+        if (!o) { const m = live[0]; o = mkCurve(pc, P.nm + ' ' + (i + 1)); Object.assign(o, {color: m.color, colorBy: m.colorBy, layer: m.layer}); if (m.rmat) o.rmat = {...m.rmat}; o.proj = {...m.proj}; objs.push(o); }
+        else { if (o.cv.length !== pc.cv.length) for (const k of [...selCV]) if (k.startsWith(o.id + '|')) selCV.delete(k); Object.assign(o, {p: pc.p, k: pc.k, cv: pc.cv}); }
+        Object.assign(o.proj, {k: i, in: sig}); delete o.proj.idle; refresh(o); o.proj.out = crvSig(o); });
+      // fewer pieces: the extra curves go; with none at all (the curve has left the surface), one waits, hidden, to come back
+      const extra = live.slice(pieces.length), keep = pieces.length ? null : extra.shift();
+      if (keep) { keep.proj.idle = true; keep.proj.in = sig; selObjs = selObjs.filter(i => i !== keep.id); refresh(keep); }
+      if (extra.length) { objs = objs.filter(o => !extra.includes(o)); selObjs = selObjs.filter(i => !extra.some(o => o.id === i)); extra.forEach(refresh); }
+    } finally { projBusy.delete(g); } } }
+const PROJ_DIRS = [['cplane', 'Plan de construction de la vue (comme Rhino)'], ['view', 'Direction de la caméra'], ['x', 'Axe X'], ['y', 'Axe Y'], ['z', 'Axe Z']];
+
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
-  insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', linkT: 1, scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3};
+  insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', linkT: 1, scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3, projDir: 'cplane', projHist: 'on'};
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
@@ -2603,7 +2700,7 @@ const addMany = (L, msg) => { lastIds = L.map(o => o.id); objs.push(...L); selOb
 const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
 const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
 function cloneObjs(L) { const g = new Map();
-  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; delete c.hist; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
+  return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; delete c.hist; delete c.proj; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
   return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && shown(o) && !locked(o)).map(o => o.id)])]; };
 const viewDir = p => { if (!p.cam.isPerspectiveCamera) return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
@@ -2811,9 +2908,26 @@ defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure
   closeCard(); if (!gs) { if (objs.includes(F)) { reset(); refresh(F); } return hint('Raccord annulé : la surface est remise comme avant.'); }
   if (gs !== prefs.linkG) { prefs.linkG = gs; go(); }
   record(msg()); });
-defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes', async () => {
-  const L = await selectObjs(o => isSrf(o) && !!o.hist, 'les surfaces dont arrêter l’historique'); if (!L) return;
-  L.forEach(o => delete o.hist); ui(); record(`Historique arrêté sur ${L.length} surface(s).`); });
+defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes, la courbe projetée ne suit plus sa courbe ni sa surface', async () => {
+  const L = await selectObjs(o => (isSrf(o) && !!o.hist) || !!o.proj, 'les surfaces ou courbes projetées dont arrêter l’historique'); if (!L) return;
+  L.forEach(o => { delete o.hist; delete o.proj; }); ui(); record(`Historique arrêté sur ${L.length} objet(s).`); });
+defCmd('Project', ['Projeter', 'ProjectCrv', 'ProjeterCourbe'], 'Projette des courbes sur une ou plusieurs surfaces ; avec l’historique, la projection suit en direct la courbe et les surfaces', async () => {
+  const pre = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); let cs, ss;
+  if (pre.some(isCrv) && pre.some(isSrf)) { cs = pre.filter(isCrv); ss = pre.filter(isSrf); } // curves and surfaces preselected together
+  else { cs = await selectObjs(isCrv, 'les courbes à projeter'); if (!cs) return;
+    selObjs = []; selCV.clear(); objs.forEach(refresh); ui();
+    ss = await selectObjs(o => isSrf(o) && !cs.includes(o), 'les surfaces sur lesquelles projeter'); if (!ss) return; }
+  const pane = active;
+  card('Project', `${cs.length} courbe(s) sur ${ss.length} surface(s). Avec l’historique, bougez la courbe ou un point de contrôle de la surface : la projection suit en temps réel.`,
+    [['projDir', 'Direction', 'sel', PROJ_DIRS], ['projHist', 'Historique', 'sel', [['on', 'Enregistrer (la projection suit)'], ['off', 'Non (courbes figées)']]]], () => {
+    closeCard(); const D = prefs.projDir, d = D === 'cplane' ? pane.n : D === 'view' ? viewDir(pane) : AX[D.toUpperCase()], made = [], miss = [], waiting = [];
+    let g = Math.max(0, ...objs.map(o => o.proj?.g || 0));
+    for (const c of cs) for (const s of ss) { const pieces = projectCrvOnSrf(c, s, d), nm = `${c.name} sur ${s.name}`, P = prefs.projHist === 'on' ? {g: ++g, src: c.id, srf: s.id, d: d.slice(), nm, in: projSig(c, s)} : null;
+      if (!pieces.length) { miss.push(`${c.name} → ${s.name}`); // with history, a hidden curve waits: the projection appears when the curve comes over the surface
+        if (P) { const o = mkCurve({p: c.p, k: c.k.slice(), cv: c.cv.map(q => q.slice())}, nm); o.proj = {...P, k: 0, idle: true}; waiting.push(o); } continue; }
+      pieces.forEach((pc, k) => { const o = mkCurve(pc, pieces.length > 1 ? nm + ' ' + (k + 1) : nm); if (P) o.proj = {...P, k, out: crvSig(o)}; made.push(o); }); }
+    if (!made.length) return hint('Project : aucune courbe ne tombe sur ces surfaces dans cette direction (changez de vue ou de direction).', 'err');
+    objs.push(...waiting); addMany(made, `${made.length} courbe(s) projetée(s)` + (prefs.projHist === 'on' ? ' avec historique : elles suivent leur courbe et leur surface.' : '.') + (miss.length ? ` Sans résultat pour l’instant : ${miss.join(', ')}` + (waiting.length ? ' (la projection apparaîtra si la courbe passe dessus).' : '.') : '')); }, 'Projeter'); });
 defCmd('Unlink', ['Délier', 'Delier'], 'Retire les raccords vivants des surfaces sélectionnées (leur forme reste)', async () => {
   const L = await selectObjs(isSrf, 'les surfaces à délier'); if (!L) return; let n = 0;
   for (const f of objs) if (f.links) { const k = f.links.length; f.links = f.links.filter(l => !L.includes(f) && !L.some(o => o.id === l.ref)); n += k - f.links.length; if (!f.links.length) delete f.links; }
@@ -3682,6 +3796,8 @@ function props() {
     const lk = isSrf(o) ? (o.links || []).map((l, i) => `<div class="row"><span class="knots" style="flex:1">Bord ${EDGE_N[l.ef]} → « ${esc(byId(l.ref)?.name || '?')} » · G${l.g}</span><button type="button" class="b sm" data-unlink="${i}" title="Retirer ce raccord vivant (la forme reste)">Délier</button></div>`).join('') : '';
     if (isSrf(o) && o.hist) { const names = o.hist.ids.map(byId).filter(Boolean).map(c => esc(c.name));
       html += `<div class="knots">Historique : ${HIST_N[o.hist.op]} de ${names.length} courbe(s) (${names.join(', ')}) — la surface suit leurs changements.</div><button type="button" class="b" id="pHistOff" style="margin:2px 0 6px">Arrêter l’historique</button>`; }
+    if (isCrv(o) && o.proj) { const c = byId(o.proj.src), s = byId(o.proj.srf);
+      html += `<div class="knots">Historique : projection de « ${esc(c?.name || '?')} » sur « ${esc(s?.name || '?')} » — la courbe suit leurs changements.</div><button type="button" class="b" id="pHistOff" style="margin:2px 0 6px">Arrêter l’historique</button>`; }
     html += `${lk ? '<div class="knots">Raccords vivants (maintenus) :</div>' + lk : ''}<div class="row"><label for="pSym">Symétrie live (y = 0)</label><input type="checkbox" id="pSym" ${o.sym ? 'checked' : ''}></div>${isSrf(o) && o.sym ? `<div class="row"><label for="pSymS">Sans cassure au plan de symétrie</label><input type="checkbox" id="pSymS" ${o.symFree ? '' : 'checked'}></div>` : ''}
   ${isCrv(o) ? `<div class="knots">Degré ${o.p} · ${o.cv.length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds : ${kn(o.k)}</div>`
   : `<div class="knots">Degré U ${o.pu} · V ${o.pv} · ${o.cv.length} × ${o.cv[0].length} points · ${rat ? 'rationnelle' : 'polynomiale'}</div><div class="knots">Nœuds U : ${kn(o.ku)}</div><div class="knots">Nœuds V : ${kn(o.kv)}</div>${o.trims && o.trims.length ? `<div class="row"><label>${o.trims.length} découpe(s)</label><button class="b" id="pUntrim">Untrim</button></div>` : ''}`}`; }
@@ -3698,7 +3814,7 @@ function props() {
   if (!one) return;
   $('#pName').onchange = e => { o.name = e.target.value || o.name; record(); };
   if ($('#pUntrim')) $('#pUntrim').onclick = () => { o.trims = []; refresh(o); record('Découpes retirées.'); };
-  if ($('#pHistOff')) $('#pHistOff').onclick = () => { delete o.hist; ui(); record('Historique arrêté : la surface ne suit plus ses courbes.'); };
+  if ($('#pHistOff')) $('#pHistOff').onclick = () => { const p = !!o.proj; delete o.hist; delete o.proj; ui(); record(p ? 'Historique arrêté : la courbe projetée garde sa forme.' : 'Historique arrêté : la surface ne suit plus ses courbes.'); };
   $('#pSym').onchange = e => { o.sym = e.target.checked; refresh(o); histSettle(o); record(o.sym ? 'Symétrie live activée : les points sur y = 0 restent sur le plan' + (isSrf(o) && !o.symFree ? ', et la surface le traverse sans cassure.' : '.') : 'Symétrie désactivée.'); };
   if ($('#pSymS')) $('#pSymS').onchange = e => { if (e.target.checked) delete o.symFree; else o.symFree = true; refresh(o); histSettle(o); record(o.symFree ? 'Pli autorisé au plan de symétrie.' : 'Sans cassure au plan de symétrie : la rangée voisine du plan lui reste perpendiculaire.'); };
   $$('#props [data-unlink]').forEach(b => b.onclick = () => { o.links.splice(+b.dataset.unlink, 1); if (!o.links.length) delete o.links; refresh(o); record('Raccord retiré ; la forme est conservée.'); });
@@ -4206,6 +4322,8 @@ const IC = (() => {
     sphere: sph(SRF, '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="#9cc8f2" stroke-width=".9"/><ellipse cx="12" cy="12" rx="3.2" ry="8.5" fill="none" stroke="#9cc8f2" stroke-width=".9"/>'),
     cylinder: `<path d="M5 6v12a7 2.6 0 0 0 14 0V6" ${SRF}/><ellipse cx="12" cy="6" rx="7" ry="2.6" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/>`,
     carbase: '<path d="M2 15.5c0-2 1-3 3-3.4l3.6-3.4c1-.9 2.2-1.2 3.6-1.2h2.6c1.4 0 2.6.6 3.4 1.6l2.2 2.9c1.2.2 1.6 1 1.6 2.2v1.3z" fill="#b8302c" stroke="#ffb0a6" stroke-width=".9" stroke-linejoin="round"/><path d="M9.3 11.6l2.4-2.5h4l1.9 2.5z" fill="#9ed3ff" opacity=".8"/><circle cx="7" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/><circle cx="17.5" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/>',
+    project: `<path d="M2 20.5c4-3.2 15-3.2 20 0l-2.6-6.6c-4.4-2.2-10.4-2.2-14.8 0z" ${SRF}/><path d="M5.8 16.6c3.4-1.7 9-1.7 12.4 0" fill="none" stroke="#ffd27a" stroke-width="1.7" stroke-linecap="round"/><path d="M5.8 3.6c3.4-1.7 9-1.7 12.4 0" ${L}/><path d="M7.5 5v7.6m9-7.6v7.6" fill="none" stroke="#fff" stroke-width="1.1" stroke-dasharray="1.6 1.3"/><path d="M5.6 11l1.9 2.2 1.9-2.2m5.2 0l1.9 2.2 1.9-2.2" fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`,
+    breakhistory: `<path d="M3 18C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 18C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="1.5"/><path d="M14 8l6 6m0-6l-6 6" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>`,
     loft: `<path d="M4 19C6 14 6 9 4 5L20 3c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M4 19C6 14 6 9 4 5M12 20c1.8-5 1.8-11 0-16.5M20 21c1.6-7 1.6-13 0-18" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
     edgesrf: `<path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" ${SRF}/><path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
     networksrf: `<path d="M3 18L6 5l15-1-2 15z" ${SRF}/><path d="M4.5 11.5c5 1 10-1 15.5-.5M3 18c5 1 11-1 16 1M6 5c5 1 10-1 15-1M11 4.5c-1 5 1 10-1 14.5M16 4.2c1 5-1 10 .5 14.7" fill="none" stroke="#ffd27a" stroke-width="1.3"/>`,
@@ -4279,7 +4397,7 @@ IC['!esc'] = IC.select;
 const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
-  Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
+  Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
   Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G3, rondeur, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
@@ -4291,6 +4409,7 @@ const SIDEBAR = [
   {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot', 'Refine']},
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
+  {t: 'Courbes depuis des objets', m: 'Project', r: 'BreakHistory', f: ['Project', 'BreakHistory']},
   {m: 'Circle'}, {m: 'Plane'},
   0,
   {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
