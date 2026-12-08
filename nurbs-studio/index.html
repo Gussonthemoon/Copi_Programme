@@ -86,6 +86,8 @@ h2:first-child{margin-top:2px}
 #band.cross{border:1px dashed #6fdc8c;background:#6fdc8c14}
 #band.pts{border:1.5px solid #ffd27a;background:#ffd27a1c;box-shadow:0 0 0 1px #0006}
 #band.pts.cross{border-style:dashed}
+#gzin{position:absolute;z-index:6;background:var(--pan);border:1px solid var(--acc);border-radius:6px;padding:5px 7px;box-shadow:0 8px 22px #000a;display:flex;flex-direction:column;gap:3px}
+#gzin label{font-size:11px;color:var(--mut)}#gzin input{width:140px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:3px 6px;font-variant-numeric:tabular-nums}
 footer{grid-column:1/-1;display:flex;gap:16px;align-items:center;padding:0 10px;background:var(--pan);border-top:1px solid var(--line);color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden}
 #hint{flex:1;overflow:hidden;text-overflow:ellipsis}#hint.err{color:var(--warn)}#hint.ok{color:var(--acc)}
 #coord{font-variant-numeric:tabular-nums}
@@ -235,7 +237,7 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
   </details>
 </aside>
 
-<footer><span id="hint">Prêt.</span><span id="selinfo"></span><button class="b tg" id="snapBtn" title="F9 — aimanter à la grille de 5 cm">Grille</button><button class="b tg" id="orthoBtn" title="F8 — ou Maj maintenu">Ortho</button><button class="b tg on" id="osnapBtn" title="Accrochage aux extrémités et points">Osnap</button><span id="coord"></span></footer>
+<footer><span id="hint">Prêt.</span><span id="selinfo"></span><button class="b tg" id="snapBtn" title="F9 — aimanter à la grille de 5 cm">Grille</button><button class="b tg" id="orthoBtn" title="F8 — ou Maj maintenu">Ortho</button><button class="b tg on" id="osnapBtn" title="Accrochage aux extrémités et points">Osnap</button><button class="b tg on" id="gumBtn" title="Gumball : flèches X/Y/Z pour déplacer la sélection (commande Gumball)">Gumball</button><span id="coord"></span></footer>
 </div>
 
 <div id="modal"><div>
@@ -1748,10 +1750,10 @@ for (const el of $$('.pane')) {
   panes[id] = {id, el, cam, ctl, n: d.n, e1: d.e1, e2: d.e2, name: d.name, grid: d.grid, bp: d.bp, dm: d.dm};
 }
 // Viewport display settings are kept in this browser (Rhino defaults: parallel views in wireframe, Perspective shaded)
-const VKEY = 'atelier-nurbs-view-v1', view = {curveW: 2, ghost: 0.3};
+const VKEY = 'atelier-nurbs-view-v1', view = {curveW: 2, ghost: 0.3, gumball: true};
 try { const v = JSON.parse(localStorage.getItem(VKEY) || 'null');
-  if (v) { if (+v.curveW) view.curveW = clamp(+v.curveW, 1, 6); if (+v.ghost) view.ghost = clamp(+v.ghost, 0.08, 0.9); for (const id in v.dm || {}) if (panes[id] && DM[v.dm[id]]) panes[id].dm = v.dm[id]; } } catch (e) {}
-const saveView = () => { try { localStorage.setItem(VKEY, JSON.stringify({curveW: view.curveW, ghost: view.ghost, dm: Object.fromEntries(Object.values(panes).map(p => [p.id, p.dm]))})); } catch (e) {} };
+  if (v) { if (+v.curveW) view.curveW = clamp(+v.curveW, 1, 6); if (+v.ghost) view.ghost = clamp(+v.ghost, 0.08, 0.9); if (v.gumball === false) view.gumball = false; for (const id in v.dm || {}) if (panes[id] && DM[v.dm[id]]) panes[id].dm = v.dm[id]; } } catch (e) {}
+const saveView = () => { try { localStorage.setItem(VKEY, JSON.stringify({curveW: view.curveW, ghost: view.ghost, gumball: view.gumball, dm: Object.fromEntries(Object.values(panes).map(p => [p.id, p.dm]))})); } catch (e) {} };
 function applyDM(p) { const c = p.cam.layers; c.disableAll(); [0, p.bp, ...DM[p.dm].ls].forEach(l => c.enable(l)); if (p.dm !== 'render') c.enable(p.grid);
   p.el.querySelector('span').innerHTML = `${esc(p.name)}<em> · ${DM[p.dm].n}</em> ▾`; req(); }
 let active = panes.persp, needs = true;
@@ -1765,7 +1767,7 @@ function resize() {
 }
 new ResizeObserver(resize).observe(vp);
 function loop() {
-  requestAnimationFrame(loop); if (!needs) return; needs = false;
+  requestAnimationFrame(loop); if (!needs) return; needs = false; gzUpdate();
   const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
   for (const p of Object.values(panes)) {
     const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
@@ -1775,7 +1777,7 @@ function loop() {
     // the shadow pass of a Rendered view leaves a white clear colour and no scissor: restore both for every view
     renderer.setScissorTest(true); renderer.setClearColor(0, 0);
     renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
-    renderer.clear(); renderer.render(scene, p.cam);
+    gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam);
   }
 }
 
@@ -2628,6 +2630,7 @@ defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte
 defCmd('Properties', ['Propriétés'], 'Propriétés de l’objet sélectionné (F3)', () => { const el = $('#props'); el.scrollIntoView({block: 'nearest'}); ($('#pName') || el).focus?.(); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 700); }, {norepeat: true});
 defCmd('Ortho', [], 'Mode ortho on/off (F8, ou Maj maintenu)', () => toggleOrtho(), {norepeat: true});
 defCmd('Snap', ['GridSnap', 'Grille'], 'Aimantation à la grille on/off (F9)', () => toggleSnap(), {norepeat: true});
+defCmd('Gumball', ['Gizmo', 'Manipulateur'], 'Gumball on/off : flèches X/Y/Z pour déplacer la sélection', () => toggleGumball(), {norepeat: true});
 defCmd('Osnap', ['Accrochage'], 'Accrochage aux objets on/off', () => toggleOsnap(), {norepeat: true});
 defCmd('ZoomExtents', ['Zoom', 'ZE', 'Cadrer'], 'Cadre tous les objets dans toutes les vues', () => frame(), {norepeat: true});
 defCmd('ZoomSelected', ['ZS'], 'Cadre la sélection dans toutes les vues', () => frame(true), {norepeat: true});
@@ -2651,6 +2654,85 @@ function selLayer(id) { const l = layerById(id); if (!l) return;
   hint(`${selObjs.length} objet(s) du calque ${l.name} sélectionné(s)${layerShown(l) && !layerLocked(l) ? '' : ' (calque masqué ou verrouillé)'}.`, selObjs.length ? 'ok' : 'err'); }
 defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un calque', () => { prefs.slLayer = lySel ?? curLayer;
   card('SelLayer', 'Sélectionne les objets visibles et non verrouillés de ce calque.', [['slLayer', 'Calque', 'sel', layerOpts()]], () => { closeCard(); selLayer(+prefs.slLayer); }, 'Sélectionner'); }, {norepeat: true});
+
+
+/* =================== GUMBALL (Rhino-style move gizmo) =================== */
+// Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
+// Arrows move along X/Y/Z, squares in a plane, the ball in the view plane; a click on an arrow types an exact distance.
+const GZ_AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], GZ_COL = [0xe5484d, 0x3fbf6f, 0x4c8dff], GZ_HOT = 0xffd27a, GZ_PX = 78;
+const gz = new T.Group(); gz.visible = false; gz.renderOrder = 40; helpers.add(gz);
+const gzMat = c => new T.MeshBasicMaterial({color: c, depthTest: false, depthWrite: false, transparent: true});
+const gzParts = [];
+GZ_AX.forEach((a, k) => {
+  const g = new T.Group(), m = gzMat(GZ_COL[k]), v = new T.Vector3(...a), q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), v);
+  const shaft = new T.Mesh(new T.CylinderGeometry(.014, .014, .8, 8), m); shaft.position.copy(v.clone().multiplyScalar(.5)); shaft.quaternion.copy(q);
+  const head = new T.Mesh(new T.ConeGeometry(.055, .2, 16), m); head.position.copy(v.clone().multiplyScalar(.98)); head.quaternion.copy(q);
+  g.add(shaft, head); gzParts.push({type: 'axis', k, obj: g, mat: m, base: GZ_COL[k]});
+  const u = GZ_AX[(k + 1) % 3], w = GZ_AX[(k + 2) % 3], pm = gzMat(GZ_COL[k]); pm.opacity = .55; pm.side = T.DoubleSide;
+  const sq = new T.Mesh(new T.PlaneGeometry(.16, .16), pm); sq.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), v);
+  sq.position.set(...add(mul(u, .38), mul(w, .38))); gzParts.push({type: 'plane', k, obj: sq, mat: pm, base: GZ_COL[k]});
+  gz.add(g, sq); });
+{ const m = gzMat(0xf2f4f6), ball = new T.Mesh(new T.SphereGeometry(.06, 16, 12), m); gz.add(ball); gzParts.push({type: 'free', obj: ball, mat: m, base: 0xf2f4f6}); }
+gz.traverse(x => { x.renderOrder = 40; });
+let gzC = null, gzHot = null; const gzScale = {};
+function gzCenter() {
+  if (selCV.size) { let s = [0, 0, 0], n = 0; for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o || !shown(o)) continue; s = add(s, getCV(o, i, j).slice(0, 3)); n++; } return n ? mul(s, 1 / n) : null; }
+  const L = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); if (!L.length) return null;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  L.forEach(o => eachCV(o, q => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); } }));
+  return mul(add(lo, hi), .5); }
+function gzUpdate() { gzC = view.gumball && !draw && !pending && !curCmd && !band ? gzCenter() : null; gz.visible = !!gzC; if (gzC) gz.position.set(...gzC); }
+// world units per pixel at the gizmo, per view, so that it keeps a constant size on screen
+function gzWpp(p, h) { return p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(gz.position) * 2 * Math.tan(p.cam.fov * Math.PI / 360) / h : (p.cam.top - p.cam.bottom) / p.cam.zoom / h; }
+function gzPane(p, b) { if (!gzC) return; const s = gzWpp(p, b.height) * GZ_PX; gz.scale.setScalar(s); gzScale[p.id] = s;
+  gzParts.forEach(g => { g.obj.visible = gzVis(p, g); }); }
+// an arrow seen end-on, or a plane seen edge-on, cannot be dragged in that view: hide it there (per view, as each view is drawn)
+function gzVis(p, g) { const d = new T.Vector3(); p.cam.getWorldDirection(d); const c = Math.abs(d.getComponent(g.k ?? 0));
+  return g.type === 'axis' ? c < .97 : g.type === 'plane' ? c > .2 : true; }
+// Screen-space picking of the handles
+function gzHit(p, e) {
+  if (!gzC || gzScale[p.id] == null) return null; const m = ndc(p, e), s = gzScale[p.id], P = q => proj(p, q, m), c = P(gzC);
+  if (c[2] >= 1) return null;
+  if (Math.hypot(c[0] - m.px, c[1] - m.py) < 10) return gzParts.find(g => g.type === 'free');
+  let best = null, bd = 9;
+  for (const g of gzParts) { if (!gzVis(p, g)) continue;
+    if (g.type === 'axis') { const a = P(add(gzC, mul(GZ_AX[g.k], s * .15))), z = P(add(gzC, mul(GZ_AX[g.k], s * 1.08))), dx = z[0] - a[0], dy = z[1] - a[1], L2 = dx * dx + dy * dy || 1;
+      const t = clamp(((m.px - a[0]) * dx + (m.py - a[1]) * dy) / L2, 0, 1), d = Math.hypot(a[0] + t * dx - m.px, a[1] + t * dy - m.py); if (d < bd) { bd = d; best = g; } }
+    else if (g.type === 'plane') { const u = GZ_AX[(g.k + 1) % 3], w = GZ_AX[(g.k + 2) % 3], Q = [[.3, .3], [.46, .3], [.46, .46], [.3, .46]].map(([x, y]) => P(add(gzC, mul(add(mul(u, x), mul(w, y)), s))));
+      let sgn = 0, inside = true; for (let i = 0; i < 4; i++) { const A = Q[i], B = Q[(i + 1) % 4], cr = (B[0] - A[0]) * (m.py - A[1]) - (B[1] - A[1]) * (m.px - A[0]); if (cr && sgn && Math.sign(cr) !== sgn) inside = false; if (cr) sgn = Math.sign(cr); }
+      if (inside && !best) best = g; } }
+  return best; }
+function gzSetHot(g) { if (g === gzHot) return; gzHot = g; gzParts.forEach(x => x.mat.color.setHex(x === g ? GZ_HOT : x.base)); req(); }
+// The point of the handle's line or plane under the cursor
+function gzPoint(p, e, g, c) {
+  if (g.type === 'plane') return planeHit(p, e, GZ_AX[g.k], c);
+  const dv = new T.Vector3(); p.cam.getWorldDirection(dv);
+  if (g.type === 'free') return planeHit(p, e, [dv.x, dv.y, dv.z], c);
+  ray.setFromCamera(ndc(p, e), p.cam); const ro = ray.ray.origin, rd = ray.ray.direction, a = GZ_AX[g.k], w0 = [ro.x - c[0], ro.y - c[1], ro.z - c[2]];
+  const b = rd.x * a[0] + rd.y * a[1] + rd.z * a[2], dd = rd.x * w0[0] + rd.y * w0[1] + rd.z * w0[2], ee = dot(a, w0), den = 1 - b * b;
+  return den < 1e-6 ? null : add(c, mul(a, (ee - b * dd) / den)); }
+function gzStart(p, e, g) {
+  const c = gzC.slice(), start = gzPoint(p, e, g, c); if (!start) return false; const dv = new T.Vector3(); p.cam.getWorldDirection(dv);
+  const orig = new Map();
+  if (selCV.size) { for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); } }
+  else selObjs.map(byId).filter(o => o && shown(o) && !locked(o)).forEach(o => orig.set(o.id, JSON.parse(JSON.stringify(o.cv))));
+  drag = {kind: selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig, moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
+  p.el.setPointerCapture(e.pointerId); return true; }
+// Click on an arrow: type the distance along that axis, as in Rhino
+function gzNumber(g, e) {
+  const box = document.createElement('div'), vr = vp.getBoundingClientRect(), ax = 'XYZ'[g.k];
+  box.id = 'gzin'; box.innerHTML = `<label>Déplacer en ${ax} (m)</label><input type="text" inputmode="decimal" value="0" aria-label="Distance de déplacement en ${ax}">`;
+  box.style.left = clamp(e.clientX - vr.left + 12, 4, vr.width - 170) + 'px'; box.style.top = clamp(e.clientY - vr.top - 14, 4, vr.height - 60) + 'px'; vp.appendChild(box);
+  const inp = box.querySelector('input'), done = () => { if (box.dataset.gone) return; box.dataset.gone = 1; box.remove(); }; // removing it blurs the input: close once
+  setTimeout(() => { inp.focus(); inp.select(); inp.addEventListener('blur', done); }); // after the click that opened it has settled
+  inp.addEventListener('keydown', ev => { ev.stopPropagation();
+    if (ev.key === 'Escape') { ev.preventDefault(); done(); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); const v = parseFloat(inp.value.replace(',', '.')); done();
+      if (!isFinite(v)) return hint('Distance non valide.', 'err'); if (!v) return;
+      const t = selCV.size ? {cvs: true} : {objs: selObjs.map(byId).filter(o => o && shown(o) && !locked(o))}, d = mul(GZ_AX[g.k], v);
+      applyX(t, q => add(q, d)); record(`Déplacement de ${fx(v)} m en ${ax}.`); } });
+}
+function toggleGumball() { view.gumball = !view.gumball; saveView(); status(); gzSetHot(null); req(); hint(view.gumball ? 'Gumball activé : glissez une flèche pour déplacer en X, Y ou Z.' : 'Gumball désactivé.'); }
 
 /* =================== INTERACTION =================== */
 let snap = false; const STEP = 0.05;
@@ -2767,6 +2849,7 @@ for (const p of Object.values(panes)) {
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
       const o = objAt(p, e); if (!o) return; const c = cvAt(p, e, o); if (!c) return; pointsOn.add(o.id); const k = key(o.id, c.i, c.j); selCV.has(k) ? selCV.delete(k) : selCV.add(k); refresh(o); ui(); return; }
+    if (!ctrl && !e.shiftKey) { const g = gzHit(p, e); if (g && gzStart(p, e, g)) return; }
     const hit = cvAt(p, e);
     if (hit) {
       const k = key(hit.o.id, hit.i, hit.j);
@@ -2788,6 +2871,7 @@ for (const p of Object.values(panes)) {
     if (draw) { const s = hoverPick(p, e); if (s) { draw.hover = s.q; showSnap(s); updDraw(); } return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
+    if (!drag && !band && !press && e.buttons === 0) { const g = gzHit(p, e); gzSetHot(g); el.style.cursor = g ? 'pointer' : ''; }
     if (press && press.p === p && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // start dragging objects
       clearTimeout(press.t);
       if (!selObjs.includes(press.o.id)) selectIds([press.o.id], e.shiftKey ? e : {});
@@ -2797,8 +2881,8 @@ for (const p of Object.values(panes)) {
     if (drag && drag.p === p) {
       if (!drag.moved && Math.hypot(e.clientX - drag.ex, e.clientY - drag.ey) < 3) return;
       drag.moved = true;
-      const hp = planeHit(p, e, drag.n, drag.start); if (!hp) return;
-      let d = sub(constrain(hp, drag.start, e, false), drag.start);
+      const hp = drag.gz ? gzPoint(p, e, drag.gz, drag.gzc) : planeHit(p, e, drag.n, drag.start); if (!hp) return;
+      let d = drag.gz ? sub(hp, drag.start) : sub(constrain(hp, drag.start, e, false), drag.start);
       if (snap) d = d.map(x => Math.round(x / STEP) * STEP);
       drag.d = d; hoverDir = len(d) > 1e-9 ? norm(d) : hoverDir;
       if (drag.kind === 'obj') { for (const [id, cv0] of drag.orig) { const o = byId(id), g = q => [...add(q, d), q[3]]; o.cv = isCrv(o) ? cv0.map(g) : cv0.map(r => r.map(g)); refresh(o); }
@@ -2816,7 +2900,7 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) doEnter(); return; }
-    if (drag) { const d = drag; drag = null; dirLock = null; if (!d.moved) return;
+    if (drag) { const d = drag; drag = null; dirLock = null; if (!d.moved) { if (d.gz?.type === 'axis') gzNumber(d.gz, e); return; }
       if (d.kind === 'obj' && (e.altKey || d.alt)) { // Alt: leave the originals, keep moved copies
         const moved = [...d.orig.keys()].map(byId), copies = cloneObjs(moved);
         moved.forEach(o => { o.cv = d.orig.get(o.id); refresh(o); }); objs.push(...copies); selObjs = copies.map(o => o.id); objs.forEach(refresh); record(`${copies.length} objet(s) copié(s).`); }
@@ -2964,7 +3048,7 @@ function setView(v) { const ps = $('#panes'); ps.classList.toggle('single', v !=
   $$('#viewseg .b').forEach(b => b.classList.toggle('on', b.dataset.view === v)); resize(); }
 const toggleMax = v => setView(maxed() === v ? 'quad' : v);
 function nextViewport() { const order = ['top', 'persp', 'front', 'right'], v = order[(order.indexOf(active.id) + 1) % 4]; if (maxed()) setView(v); else setActive(panes[v]); hint(`Vue active : ${panes[v].name}.`); }
-function status() { $('#snapBtn').classList.toggle('on', snap); $('#orthoBtn').classList.toggle('on', orthoOn); $('#osnapBtn').classList.toggle('on', osnapOn); }
+function status() { $('#snapBtn').classList.toggle('on', snap); $('#orthoBtn').classList.toggle('on', orthoOn); $('#osnapBtn').classList.toggle('on', osnapOn); $('#gumBtn').classList.toggle('on', view.gumball); }
 function toggleSnap() { snap = !snap; status(); hint(snap ? 'Aimantation grille 0,05 m activée.' : 'Aimantation grille désactivée.'); }
 function toggleOrtho() { orthoOn = !orthoOn; status(); hint(orthoOn ? 'Ortho activé (Maj maintenu le suspend).' : 'Ortho désactivé (Maj maintenu l’active).'); }
 function toggleOsnap() { osnapOn = !osnapOn; status(); hint(osnapOn ? 'Accrochage aux extrémités et points activé.' : 'Accrochage désactivé.'); }
@@ -3414,7 +3498,7 @@ function showHelp() {
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
     ['Molette', 'Zoom'], ['Clic droit simple', 'Entrée : termine l’étape, sinon répète la dernière commande'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
-    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
+    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
@@ -3633,7 +3717,7 @@ fly.addEventListener('keydown', e => {
   else if (e.key === 'Tab') closeFly(); });
 addEventListener('pointerdown', e => { if (!fly.hidden && !fly.contains(e.target) && !flyFrom?.contains(e.target)) closeFly(); }, true);
 addEventListener('resize', () => closeFly());
-$('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
+$('#gumBtn').onclick = toggleGumball; $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
 for (const b of $$('[data-run]')) if (!b.title) b.title = b.dataset.run + ' — ' + (cmds[b.dataset.run.toLowerCase()]?.desc || '');
 $('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
 $('#zd').onchange = e => { zebraMat.uniforms.dir.value = +e.target.value; req(); };
