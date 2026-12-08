@@ -18,7 +18,7 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
-#app{display:grid;grid-template:44px 36px minmax(0,1fr) 28px/228px minmax(0,1fr) 272px;height:100vh;height:100dvh}
+#app{display:grid;grid-template:44px 36px minmax(0,1fr) 28px/80px minmax(0,1fr) 272px;height:100vh;height:100dvh}
 #cmdbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 10px;background:#181b1f;border-bottom:1px solid var(--line);position:relative;z-index:6}
 #cmdprompt{white-space:nowrap;font-size:12.5px;max-width:62%;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
 #cmdprompt .def{color:var(--acc)}#cmdprompt .opts{color:var(--mut)}
@@ -43,8 +43,21 @@ aside{background:var(--pan);overflow-y:auto;padding:10px}
 #left{border-right:1px solid var(--line)}#right{border-left:1px solid var(--line)}
 h2{font-size:11px;font-weight:600;color:var(--mut);margin:14px 0 6px;letter-spacing:.02em}
 h2:first-child{margin-top:2px}
-.tools{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.tools .b{text-align:left;padding:6px 8px;font-size:12.5px}
+#left{padding:6px 7px;scrollbar-width:thin}
+.sbar{display:grid;grid-template-columns:32px 32px;gap:3px 2px;justify-content:center}
+.sbar .sep{grid-column:1/-1;width:auto;height:1px;margin:3px 2px}
+.tb{position:relative;width:32px;height:32px;padding:3px;border:1px solid transparent;border-radius:5px;background:none;cursor:pointer;color:#dfe5ea;display:grid;place-items:center}
+.tb svg{width:24px;height:24px;display:block;pointer-events:none}
+.tb:hover{background:var(--pan2);border-color:#47505a}
+.tb:focus-visible{outline:2px solid var(--acc);outline-offset:0}
+.tb.open,.tb:active{background:var(--acc2);border-color:var(--acc)}
+.tb.fly::after{content:"";position:absolute;right:2px;bottom:2px;border:3.5px solid transparent;border-right-color:#9aa6b2;border-bottom-color:#9aa6b2;pointer-events:none}
+.tb.fly:hover::after{border-right-color:var(--acc);border-bottom-color:var(--acc)}
+#fly{position:fixed;z-index:20;background:var(--pan);border:1px solid #47505a;border-radius:7px;box-shadow:0 12px 32px #000b;padding:5px 6px 6px;min-width:150px}
+#fly .ft{font-size:11px;font-weight:600;color:var(--mut);margin:0 2px 4px;letter-spacing:.02em}
+#fly .fi{display:flex;gap:2px;flex-wrap:wrap;max-width:300px}
+#fly .fc{font-size:11.5px;color:var(--ink);margin:5px 2px 0;min-height:15px;max-width:290px}
+#fly .fc em{font-style:normal;color:var(--mut)}
 #opts{position:absolute;left:8px;top:34px;z-index:4;width:min(290px,calc(100% - 16px));max-height:calc(100% - 44px);overflow-y:auto;background:var(--pan);border:1px solid var(--acc);border-radius:8px;padding:10px;display:none;box-shadow:0 12px 32px #000b}
 #opts .x{position:absolute;right:4px;top:4px;background:none;border:0;color:var(--mut);font-size:18px;line-height:1;cursor:pointer;min-width:28px;min-height:28px}
 #opts .x:hover{color:var(--ink)}
@@ -127,7 +140,7 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
  #app{grid-template:44px 36px 62vh auto auto 28px/minmax(0,1fr);height:auto}
  #vp{grid-row:3}#left{grid-row:4;border:0;border-top:1px solid var(--line)}#right{grid-row:5;border:0;border-top:1px solid var(--line)}
  #cmdprompt{max-width:45%}
- .tools{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+ .sbar{grid-template-columns:repeat(auto-fill,32px);justify-content:start}.sbar .sep{display:none}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -161,59 +174,10 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
   <div id="cmdwrap"><input id="cmdin" type="text" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="ac"><div id="ac" role="listbox"></div></div>
 </div>
 
-<aside id="left">
-  <h2>Créer</h2>
-  <div class="tools">
-    <button class="b" data-run="Curve">Courbe</button>
-    <button class="b" data-run="InterpCrv">Interpolée</button>
-    <button class="b" data-run="Polyline">Polyligne</button>
-    <button class="b" data-run="Circle">Cercle</button>
-    <button class="b" data-run="Plane">Plan</button>
-    <button class="b" data-run="Sphere">Sphère</button>
-    <button class="b" data-run="Cylinder">Cylindre</button>
-    <button class="b" data-run="CarBase">Base voiture</button>
-  </div>
-  <h2>Surfaces</h2>
-  <div class="tools">
-    <button class="b" data-run="Loft">Loft</button>
-    <button class="b" data-run="NetworkSrf">Réseau</button>
-    <button class="b" data-run="EdgeSrf">Bords</button>
-    <button class="b" data-run="Revolve">Révolution</button>
-    <button class="b" data-run="ExtrudeCrv">Extrusion</button>
-    <button class="b" data-run="Sweep1">Balayage</button>
-    <button class="b" data-run="MatchSrf">Raccord G0/G1</button>
-    <button class="b" data-run="BlendSrf">Congé G1</button>
-    <button class="b" data-run="Trim">Ajuster</button>
-    <button class="b" data-run="Split">Diviser</button>
-    <button class="b" data-run="Untrim">Sans découpe</button>
-    <button class="b" data-run="Join">Joindre</button>
-  </div>
-  <h2>Édition</h2>
-  <div class="tools">
-    <button class="b" data-run="PointsOn">Points on</button>
-    <button class="b" data-run="PointsOff">Points off</button>
-    <button class="b" data-run="InsertKnot">Isoparme</button>
-    <button class="b" data-run="Rebuild">Reconstruire</button>
-    <button class="b" data-run="Move">Déplacer</button>
-    <button class="b" data-run="Copy">Copier</button>
-    <button class="b" data-run="Rotate">Rotation</button>
-    <button class="b" data-run="Scale">Échelle</button>
-    <button class="b" data-run="Mirror">Miroir</button>
-    <button class="b" data-run="Dir">Inverser</button>
-    <button class="b" data-run="SwapUV">Échanger U/V</button>
-    <button class="b" data-run="Delete">Supprimer</button>
-  </div>
-  <h2>Objets</h2>
-  <div class="tools">
-    <button class="b" data-run="Hide">Masquer</button>
-    <button class="b" data-run="Show">Tout afficher</button>
-    <button class="b" data-run="Lock">Verrouiller</button>
-    <button class="b" data-run="Unlock">Déverrouiller</button>
-    <button class="b" data-run="Group">Grouper</button>
-    <button class="b" data-run="Ungroup">Dégrouper</button>
-  </div>
-  <p class="note">Survolez un bouton pour voir le nom de la commande Rhino à taper.</p>
+<aside id="left" aria-label="Barre latérale d’outils">
+  <div class="sbar" id="sbar" role="toolbar" aria-orientation="vertical" aria-label="Outils"></div>
 </aside>
+<div id="fly" role="toolbar" aria-label="Sous-menu d’outils" hidden></div>
 
 <main id="vp">
   <canvas id="cv3d"></canvas>
@@ -2883,6 +2847,7 @@ addEventListener('keydown', e => {
   const ae = document.activeElement, inCmd = ae === cmdIn, tag = ae?.tagName, k = e.key, ctrl = e.ctrlKey || e.metaKey, code = e.code;
   if ($('#modal').classList.contains('show')) { if (k === 'Escape') $('#modal').classList.remove('show'); return; }
   if (!vmenu.hidden && k === 'Escape') { e.preventDefault(); return closeViewMenu(); }
+  if (!fly.hidden && k === 'Escape') { e.preventDefault(); return closeFly(true); }
   if (!inCmd && (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) {
     if (opts.contains(ae) && k === 'Escape') { e.preventDefault(); closeCard(); }
     else if (opts.contains(ae) && k === 'Enter' && $('#oapply')) { e.preventDefault(); ae.dispatchEvent(new Event('change', {bubbles: true})); $('#oapply').click(); }
@@ -3436,7 +3401,7 @@ function showHelp() {
     ['Molette', 'Zoom'], ['Clic droit simple', 'Entrée : termine l’étape, sinon répète la dernière commande'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'],
-    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire']])
+    ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
@@ -3487,6 +3452,173 @@ document.addEventListener('click', e => {
   const m = e.target.closest('[data-mode]'); if (m) { m.blur(); setAnalysis(m.dataset.mode); return; }
   const d = e.target.closest('[data-dm]'); if (d && !vmenu.contains(d)) { d.blur(); setPaneMode(active, d.dataset.dm); }
 });
+/* =================== SIDEBAR (Rhino-style toolbar with flyouts) =================== */
+const IC = (() => {
+  const L = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+  const SRF = 'fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" stroke-linejoin="round"';
+  const pt = (x, y) => `<rect x="${x - 1.6}" y="${y - 1.6}" width="3.2" height="3.2" fill="#fff" stroke="#15181b" stroke-width=".7"/>`;
+  const pts = a => a.map(([x, y]) => pt(x, y)).join('');
+  const no = '<path d="M4 20L20 4" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round"/>';
+  const sph = (f, extra = '') => `<circle cx="12" cy="12" r="8.5" ${f}/>${extra}`;
+  const sheets = `<path d="M3 15l9 4 9-4-9-4z" fill="#2f5f96" stroke="#9cc8f2" stroke-width="1"/><path d="M3 11.5l9 4 9-4-9-4z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1"/><path d="M3 8l9 4 9-4-9-4z" fill="#ffd27a" stroke="#fff3" stroke-width="1"/>`;
+  const glass = '<circle cx="10" cy="10" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M14 14l6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
+  const arrow = (x = 0, y = 0, s = 1) => `<path transform="translate(${x} ${y}) scale(${s})" d="M5 2.5v15.5l4-4 2.8 6.3 2.6-1.1-2.8-6.2h5.6z" fill="#fff" stroke="#15181b" stroke-width="1" stroke-linejoin="round"/>`;
+  return {
+    select: arrow(),
+    selall: arrow(-2, 2, .8) + '<rect x="12" y="3" width="9" height="9" rx="1" fill="none" stroke="#7fd6ff" stroke-width="1.5" stroke-dasharray="2 1.5"/>',
+    selnone: arrow(-2, 2, .8) + '<path d="M13 4l7 7M20 4l-7 7" stroke="#e5484d" stroke-width="2" stroke-linecap="round"/>',
+    selcrv: arrow(-2, 2, .8) + `<path d="M12 11c2-7 6-7 9-5" ${L} stroke="#ffd27a"/>`,
+    selsrf: arrow(-2, 2, .8) + `<path d="M12 4h9l-1 7h-9z" ${SRF}/>`,
+    selpt: arrow(-2, 2, .8) + pts([[14, 5], [19, 5], [14, 10], [19, 10]]),
+    points: `<path d="M3 17C7 5 15 21 21 7" ${L}/><path d="M3 17L7 6l7 13 7-12" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/>` + pts([[3, 17], [7, 6], [14, 19], [21, 7]]),
+    pointsoff: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + pts([[3, 17], [7, 6], [14, 19], [21, 7]]) + no,
+    line: `<path d="M4 19L20 5" ${L}/>` + pts([[4, 19], [20, 5]]),
+    polyline: `<path d="M3 19l5-12 5 9 4-11 4 7" ${L}/>` + pts([[3, 19], [8, 7], [13, 16], [17, 5], [21, 12]]),
+    curve: `<path d="M3 18L8 4l8 17 5-14" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/><path d="M3 18C6 8 9 6 12 12s6 5 9-5" ${L}/>` + pts([[3, 18], [8, 4], [16, 21], [21, 7]]),
+    interpcrv: `<path d="M3 17C5 7 9 6 12 12s6 6 9-4" ${L}/>` + pts([[3, 17], [7.5, 8.5], [12, 12], [16.5, 15.5], [21, 8]]),
+    circle: `<circle cx="12" cy="12" r="8" ${L}/>` + pt(12, 12),
+    plane: `<path d="M3 17l5-10h13l-5 10z" ${SRF}/>` + pts([[3, 17], [21, 7]]),
+    sphere: sph(SRF, '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="#9cc8f2" stroke-width=".9"/><ellipse cx="12" cy="12" rx="3.2" ry="8.5" fill="none" stroke="#9cc8f2" stroke-width=".9"/>'),
+    cylinder: `<path d="M5 6v12a7 2.6 0 0 0 14 0V6" ${SRF}/><ellipse cx="12" cy="6" rx="7" ry="2.6" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/>`,
+    carbase: '<path d="M2 15.5c0-2 1-3 3-3.4l3.6-3.4c1-.9 2.2-1.2 3.6-1.2h2.6c1.4 0 2.6.6 3.4 1.6l2.2 2.9c1.2.2 1.6 1 1.6 2.2v1.3z" fill="#b8302c" stroke="#ffb0a6" stroke-width=".9" stroke-linejoin="round"/><path d="M9.3 11.6l2.4-2.5h4l1.9 2.5z" fill="#9ed3ff" opacity=".8"/><circle cx="7" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/><circle cx="17.5" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/>',
+    loft: `<path d="M4 19C6 14 6 9 4 5L20 3c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M4 19C6 14 6 9 4 5M12 20c1.8-5 1.8-11 0-16.5M20 21c1.6-7 1.6-13 0-18" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
+    edgesrf: `<path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" ${SRF}/><path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
+    networksrf: `<path d="M3 18L6 5l15-1-2 15z" ${SRF}/><path d="M4.5 11.5c5 1 10-1 15.5-.5M3 18c5 1 11-1 16 1M6 5c5 1 10-1 15-1M11 4.5c-1 5 1 10-1 14.5M16 4.2c1 5-1 10 .5 14.7" fill="none" stroke="#ffd27a" stroke-width="1.3"/>`,
+    sweep1: `<path d="M4 19c4-1 8-6 9-14l6 2c-1 7-5 12-10 14z" ${SRF}/><path d="M4 19c4-1 8-6 9-14" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M13 5c2 0 4 .5 6 2" fill="none" stroke="#ff8f6b" stroke-width="1.6"/>`,
+    revolve: `<path d="M12 3v18" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M12 4c5 2 5 6 2 8s-2 6 1 8" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M5 14a7 2.4 0 1 0 2-3.6" fill="none" stroke="#7fd6ff" stroke-width="1.5"/><path d="M7 8.2l.2 2.4-2.4.3" fill="none" stroke="#7fd6ff" stroke-width="1.5" stroke-linecap="round"/>`,
+    extrudecrv: `<path d="M4 18c3-3 6-3 9-1s5 1 7-1V6c-2 2-4 3-7 1S7 5 4 8z" ${SRF}/><path d="M4 18c3-3 6-3 9-1s5 1 7-1" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M12 14V4m-2.5 2.5L12 4l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
+    matchsrf: `<path d="M2 17l4-11h6l-2 11z" ${SRF}/><path d="M13 17l2-11h7l-3 11z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M15.5 11.5h-4.5m1.8-1.8L11 11.5l1.8 1.8" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>`,
+    blendsrf: `<path d="M2 18l3-12h4l-2 12z" ${SRF}/><path d="M17 18l2-12h3l-2 12z" ${SRF}/><path d="M9 6c4 0 6 0 10 0l-2 12H7z" fill="#e8913a" stroke="#ffd27a" stroke-width="1.1"/>`,
+    trim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><path d="M11 6c-2 4 2 8 0 12" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M11 6h10l-3 12h-7c2-4-2-8 0-12z" fill="#1f2328" stroke="#9cc8f2" stroke-width="1" stroke-dasharray="2 1.5"/>`,
+    split: `<path d="M3 18l3-12h6c-2 4 2 8 0 12z" ${SRF}/><path d="M13 18c2-4-2-8 0-12h8l-3 12z" fill="#5fae6e" stroke="#bde5c4" stroke-width="1.1"/>`,
+    untrim: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><ellipse cx="12" cy="12" rx="3.6" ry="2.6" fill="#1f2328" stroke="#ffd27a" stroke-width="1.2" stroke-dasharray="2 1.5"/>`,
+    join: `<path d="M3 15c3-6 6-6 9-3" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round"/><path d="M12 12c3 3 6 3 9-4" fill="none" stroke="#7fd6ff" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="2.2" fill="#3fbf8f" stroke="#fff" stroke-width=".8"/>`,
+    dir: `<path d="M3 17C7 7 13 7 19 9" ${L}/><path d="M15.5 5.5L20 9l-4.5 3" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+    rebuild: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + pts([[3, 17], [6, 10.6], [9, 10.5], [12, 13], [15, 14.6], [18, 12], [21, 7]]),
+    insertknot: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><path d="M13.5 6l-3 12" stroke="#ffd27a" stroke-width="1.8"/>` + pts([[13.5, 6], [12, 12], [10.5, 18]]),
+    swapuv: `<path d="M5 19V5m-2.5 2.5L5 5l2.5 2.5" fill="none" stroke="#ff8f6b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 19h14m-2.5-2.5L19 19l-2.5 2.5" fill="none" stroke="#7fd6ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 14c1-3 3-4 5-4m-1.6-1.5L15 10l-1.4 1.6" fill="none" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>`,
+    move: '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5" fill="none" stroke="#ffd27a" stroke-width="1.6" stroke-linecap="round"/>',
+    copy: '<rect x="3" y="3" width="11" height="11" rx="1.5" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><rect x="10" y="10" width="11" height="11" rx="1.5" fill="#5a98dc" stroke="#fff" stroke-width="1.1" stroke-dasharray="2 1.5"/>',
+    rotate: '<rect x="8" y="8" width="8" height="8" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" transform="rotate(20 12 12)"/><path d="M19 8.5A8 8 0 1 0 20 13" fill="none" stroke="#ffd27a" stroke-width="1.6" stroke-linecap="round"/><path d="M19.8 4.5l-.8 4-4-.6" fill="none" stroke="#ffd27a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    scale: '<rect x="3" y="11" width="10" height="10" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><rect x="3" y="3" width="18" height="18" fill="none" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M11 13l8-8m-4.5 0H19v4.5" fill="none" stroke="#ffd27a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    mirror: '<path d="M12 2v20" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M10 6L3 17h7z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" stroke-linejoin="round"/><path d="M14 6l7 11h-7z" fill="none" stroke="#9cc8f2" stroke-width="1.1" stroke-dasharray="2 1.5" stroke-linejoin="round"/>',
+    group: '<circle cx="9" cy="9" r="5" fill="#3d7cc4" stroke="#9cc8f2"/><circle cx="15" cy="9" r="5" fill="#b8302c" stroke="#ffb0a6" opacity=".9"/><circle cx="12" cy="15" r="5" fill="#3fbf8f" stroke="#bde5c4" opacity=".85"/><rect x="2" y="2" width="20" height="20" rx="3" fill="none" stroke="#fff" stroke-width="1" stroke-dasharray="2 1.5"/>',
+    ungroup: '<circle cx="6.5" cy="7" r="4" fill="#3d7cc4" stroke="#9cc8f2"/><circle cx="17.5" cy="7" r="4" fill="#b8302c" stroke="#ffb0a6"/><circle cx="12" cy="17.5" r="4" fill="#3fbf8f" stroke="#bde5c4"/>',
+    delete: '<path d="M5 5l14 14M19 5L5 19" stroke="#e5484d" stroke-width="2.6" stroke-linecap="round"/>',
+    hide: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2.8" fill="#7fd6ff"/>' + no,
+    show: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3.2" fill="#7fd6ff"/><circle cx="13" cy="11" r="1" fill="#fff"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#e8b93a" stroke="#fff3"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="15.5" r="1.5" fill="#15181b"/>',
+    unlock: '<rect x="5" y="10.5" width="14" height="10" rx="1.6" fill="#9aa6b2" stroke="#fff3"/><path d="M8 10.5V7a4 4 0 0 1 7.6-1.7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="15.5" r="1.5" fill="#15181b"/>',
+    zebra: '<defs><clipPath id="icz"><ellipse cx="12" cy="12" rx="9.5" ry="8"/></clipPath></defs><g clip-path="url(#icz)"><rect x="0" y="0" width="24" height="24" fill="#f4f4f4"/><path d="M-2 6c6-3 10 3 28-2M-2 11c6-3 10 3 28-2M-2 16c6-3 10 3 28-2M-2 21c6-3 10 3 28-2" stroke="#111" stroke-width="2.6" fill="none"/></g><ellipse cx="12" cy="12" rx="9.5" ry="8" fill="none" stroke="#9cc8f2" stroke-width="1"/>',
+    curvature: '<defs><linearGradient id="icg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e5484d"/><stop offset=".35" stop-color="#f5d33c"/><stop offset=".65" stop-color="#3fbf6f"/><stop offset="1" stop-color="#3d6fe0"/></linearGradient></defs><path d="M3 17c2-9 6-13 10-11s7 1 8 6-4 9-9 8-8-1-9-3z" fill="url(#icg)" stroke="#fff6" stroke-width=".8"/>',
+    display: '<defs><clipPath id="icd"><rect x="12" y="0" width="12" height="24"/></clipPath></defs>' + sph('fill="none" stroke="currentColor" stroke-width="1.1"', '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="currentColor" stroke-width=".8"/><ellipse cx="12" cy="12" rx="3.2" ry="8.5" fill="none" stroke="currentColor" stroke-width=".8"/>') + '<circle cx="12" cy="12" r="8.5" fill="#3d7cc4" clip-path="url(#icd)"/>',
+    wireframe: sph('fill="none" stroke="currentColor" stroke-width="1.1"', '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="currentColor" stroke-width=".8"/><ellipse cx="12" cy="12" rx="3.2" ry="8.5" fill="none" stroke="currentColor" stroke-width=".8"/><path d="M3.5 12h17M12 3.5v17" stroke="currentColor" stroke-width=".6"/>'),
+    shaded: sph('fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1"', '<circle cx="9" cy="9" r="3" fill="#7fb2ea" opacity=".8"/>'),
+    rendered: '<defs><radialGradient id="icr" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".18" stop-color="#e0605a"/><stop offset=".7" stop-color="#8e1f1b"/><stop offset="1" stop-color="#3a0b09"/></radialGradient></defs><ellipse cx="12" cy="20.5" rx="7" ry="1.6" fill="#000" opacity=".5"/>' + sph('fill="url(#icr)"'),
+    ghosted: sph('fill="#3d7cc4" fill-opacity=".35" stroke="#9cc8f2" stroke-width="1"', '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="#9cc8f2" stroke-width=".8" stroke-dasharray="1.6 1.2"/><rect x="9" y="9" width="6" height="6" fill="none" stroke="#ffd27a" stroke-width="1.1"/>'),
+    xray: sph('fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1"', '<ellipse cx="12" cy="12" rx="8.5" ry="3.2" fill="none" stroke="#fff" stroke-width=".9"/><ellipse cx="12" cy="12" rx="3.2" ry="8.5" fill="none" stroke="#fff" stroke-width=".9"/>'),
+    layer: sheets,
+    changelayer: sheets + '<path d="M15 21h7m-2.5-2.5L22 21l-2.5 2.5" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
+    sellayer: sheets + arrow(9, 8, .65),
+    properties: '<rect x="4" y="2.5" width="16" height="19" rx="1.5" fill="#2a2f35" stroke="currentColor" stroke-width="1.3"/><path d="M7.5 7h9M7.5 11h9M7.5 15h5" stroke="#7fd6ff" stroke-width="1.5" stroke-linecap="round"/><rect x="14" y="14" width="3" height="3" fill="#b8302c"/>',
+    zoomextents: glass + '<path d="M2 6V2h4M22 6V2h-4M2 18v4h4M22 18v4h-4" fill="none" stroke="#ffd27a" stroke-width="1.5"/>',
+    zoomselected: glass + '<circle cx="10" cy="10" r="2.2" fill="#ffd27a"/>',
+    maxviewport: '<rect x="3" y="3" width="18" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 8l8 8M8 8v3.5M8 8h3.5M16 16v-3.5M16 16h-3.5" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>',
+    '4view': '<rect x="3" y="3" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="13" y="3" width="8" height="8" rx="1" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.2"/><rect x="3" y="13" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="13" y="13" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+    help: '<circle cx="12" cy="12" r="9" fill="#2a2f35" stroke="currentColor" stroke-width="1.4"/><path d="M9.3 9.3a2.8 2.8 0 1 1 4 2.5c-1 .5-1.3 1.1-1.3 2.2" fill="none" stroke="#7fd6ff" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="#7fd6ff"/>',
+  };
+})();
+IC.zebraoff = IC.zebra.replace(/icz/g, 'icz2') + '<path d="M4 20L20 4" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round"/>';
+IC.curvatureanalysisoff = IC.curvature.replace(/icg/g, 'icg2') + '<path d="M4 20L20 4" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round"/>';
+IC.curvatureanalysis = IC.curvature;
+IC.setdisplaymode = IC.display;
+IC.pointson = IC.points;
+IC['!esc'] = IC.select;
+const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
+  PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
+  Join: 'Joindre', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
+  Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', MatchSrf: 'Raccord de surface G0/G1', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Untrim: 'Retirer les découpes',
+  Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
+  Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Déverrouiller', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
+  SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
+  Layer: 'Calques', ChangeLayer: 'Changer de calque', Properties: 'Propriétés', ZoomExtents: 'Cadrer tout', ZoomSelected: 'Cadrer la sélection', MaxViewport: 'Agrandir la vue', '4View': '4 vues', Help: 'Aide'};
+// m: left click; r: right click; f: flyout (Rhino: hold, right-click without r, or the corner triangle)
+const SIDEBAR = [
+  {t: 'Sélection', m: '!esc', r: 'SelNone', f: ['SelAll', 'SelNone', 'SelCrv', 'SelSrf', 'SelPt', 'SelLayer']},
+  {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot']},
+  {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
+  {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
+  {m: 'Circle'}, {m: 'Plane'},
+  {t: 'Outils de courbe', m: 'Join', f: ['Join', 'Dir']},
+  {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'InsertKnot', 'SwapUV', 'Dir']},
+  0,
+  {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
+  {t: 'Surfaces par balayage', m: 'Sweep1', f: ['Sweep1', 'Revolve', 'ExtrudeCrv']},
+  {t: 'Solides', m: 'Sphere', f: ['Sphere', 'Cylinder']}, {m: 'CarBase'},
+  {t: 'Outils de surface', m: 'MatchSrf', f: ['MatchSrf', 'BlendSrf']},
+  {t: 'Découpe', m: 'Trim', r: 'Untrim', f: ['Trim', 'Split', 'Untrim']},
+  0,
+  {t: 'Transformer', m: 'Move', r: 'Copy', f: ['Move', 'Copy']},
+  {t: 'Transformer', m: 'Rotate', f: ['Rotate', 'Scale', 'Mirror']},
+  {t: 'Groupes', m: 'Group', r: 'Ungroup', f: ['Group', 'Ungroup']}, {m: 'Delete'},
+  {t: 'Visibilité', m: 'Hide', r: 'Show', f: ['Hide', 'Show']},
+  {t: 'Verrouillage', m: 'Lock', r: 'Unlock', f: ['Lock', 'Unlock']},
+  0,
+  {t: 'Analyse', m: 'Zebra', r: 'ZebraOff', f: ['Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff']},
+  {t: 'Modes d’affichage', m: 'SetDisplayMode', f: ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay']},
+  {t: 'Calques', m: 'Layer', f: ['Layer', 'ChangeLayer', 'SelLayer']}, {m: 'Properties'},
+  {t: 'Zoom et vues', m: 'ZoomExtents', r: 'ZoomSelected', f: ['ZoomExtents', 'ZoomSelected', 'MaxViewport', '4View']}, {m: 'Help'},
+];
+const icon = c => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[c.toLowerCase()] || IC.help}</svg>`;
+const tlbl = c => TLBL[c] || cmds[c.toLowerCase()]?.name || c;
+const tdesc = c => c === '!esc' ? 'Termine la commande en cours (Échap)' : cmds[c.toLowerCase()]?.desc || '';
+const runTool = c => { if (c === '!esc') { escape(); return; } runCmd(c); };
+const sbar = $('#sbar'), fly = $('#fly');
+let flyFrom = null;
+sbar.innerHTML = SIDEBAR.map((s, i) => !s ? '<span class="sep" role="separator"></span>' :
+  `<button type="button" class="tb${s.f ? ' fly' : ''}" data-sb="${i}" aria-label="${esc(tlbl(s.m))}"${s.f ? ' aria-haspopup="true" aria-expanded="false"' : ''} title="${esc(
+    `${tlbl(s.m)}${s.m === '!esc' ? '' : ' (' + (cmds[s.m.toLowerCase()]?.name || s.m) + ')'}\nClic gauche : ${tdesc(s.m)}` + (s.r ? `\nClic droit : ${tlbl(s.r)}` : '') + (s.f ? `\n${s.r ? 'Maintenir' : 'Clic droit, maintenir'} ou ◢ : ${s.t}` : ''))}">${icon(s.m)}</button>`).join('');
+function openFly(b, focus) {
+  const s = SIDEBAR[+b.dataset.sb]; if (!s?.f) return;
+  closeFly(); flyFrom = b; b.classList.add('open'); b.setAttribute('aria-expanded', 'true');
+  fly.innerHTML = `<div class="ft">${esc(s.t)}</div><div class="fi">` + s.f.map(c => `<button type="button" class="tb" data-ft="${esc(c)}" aria-label="${esc(tlbl(c))}" title="${esc(tlbl(c) + ' — ' + tdesc(c))}">${icon(c)}</button>`).join('') + `</div><div class="fc" aria-live="polite"></div>`;
+  fly.hidden = false; const r = b.getBoundingClientRect(), w = fly.offsetWidth, h = fly.offsetHeight;
+  fly.style.left = Math.min(r.right + 4, innerWidth - w - 4) + 'px'; fly.style.top = Math.max(4, Math.min(r.top - 4, innerHeight - h - 4)) + 'px';
+  capFly(fly.querySelector('[data-ft]')); if (focus) fly.querySelector('[data-ft]').focus();
+}
+function capFly(t) { if (t) fly.querySelector('.fc').innerHTML = `${esc(tlbl(t.dataset.ft))} <em>· ${esc(cmds[t.dataset.ft.toLowerCase()]?.name || t.dataset.ft)}</em>`; }
+function closeFly(refocus) { if (fly.hidden) return; fly.hidden = true; fly.innerHTML = ''; if (flyFrom) { flyFrom.classList.remove('open'); flyFrom.setAttribute('aria-expanded', 'false'); if (refocus) flyFrom.focus(); } flyFrom = null; }
+let holdT = 0, held = false;
+sbar.addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-sb]'); if (!b || e.button !== 0) return; held = false;
+  if (SIDEBAR[+b.dataset.sb].f) holdT = setTimeout(() => { held = true; openFly(b); }, 380); });
+const unhold = () => clearTimeout(holdT);
+sbar.addEventListener('pointerup', unhold); sbar.addEventListener('pointerleave', unhold); sbar.addEventListener('pointercancel', unhold);
+sbar.addEventListener('click', e => {
+  const b = e.target.closest('[data-sb]'); if (!b) return; const s = SIDEBAR[+b.dataset.sb];
+  if (held) { held = false; return; }
+  const r = b.getBoundingClientRect();
+  if (s.f && e.detail && e.clientX > r.right - 11 && e.clientY > r.bottom - 11) return flyFrom === b ? closeFly() : openFly(b);
+  closeFly(); b.blur(); runTool(s.m); });
+sbar.addEventListener('contextmenu', e => {
+  const b = e.target.closest('[data-sb]'); if (!b) return; e.preventDefault(); unhold(); const s = SIDEBAR[+b.dataset.sb];
+  if (s.r) { closeFly(); runTool(s.r); } else if (s.f) openFly(b); });
+sbar.addEventListener('keydown', e => {
+  const b = e.target.closest('[data-sb]'); if (!b) return; const all = [...sbar.querySelectorAll('[data-sb]')], i = all.indexOf(b);
+  if (e.key === 'ArrowRight' && SIDEBAR[+b.dataset.sb].f) { e.preventDefault(); openFly(b, true); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 2 : -2) + all.length) % all.length].focus(); }
+  else if (e.key === 'ArrowLeft' && i % 2) { e.preventDefault(); all[i - 1].focus(); } });
+fly.addEventListener('click', e => { const t = e.target.closest('[data-ft]'); if (!t) return; const c = t.dataset.ft; closeFly(); runTool(c); });
+fly.addEventListener('pointerover', e => capFly(e.target.closest('[data-ft]')));
+fly.addEventListener('focusin', e => capFly(e.target.closest('[data-ft]')));
+fly.addEventListener('keydown', e => {
+  const all = [...fly.querySelectorAll('[data-ft]')], i = all.indexOf(document.activeElement);
+  if (e.key === 'Escape' || (e.key === 'ArrowLeft' && i <= 0)) { e.preventDefault(); e.stopPropagation(); closeFly(true); }
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); all[(i + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length].focus(); }
+  else if (e.key === 'Tab') closeFly(); });
+addEventListener('pointerdown', e => { if (!fly.hidden && !fly.contains(e.target) && !flyFrom?.contains(e.target)) closeFly(); }, true);
+addEventListener('resize', () => closeFly());
 $('#snapBtn').onclick = toggleSnap; $('#orthoBtn').onclick = toggleOrtho; $('#osnapBtn').onclick = toggleOsnap;
 for (const b of $$('[data-run]')) if (!b.title) b.title = b.dataset.run + ' — ' + (cmds[b.dataset.run.toLowerCase()]?.desc || '');
 $('#zf').oninput = e => { zebraMat.uniforms.freq.value = +e.target.value; req(); };
