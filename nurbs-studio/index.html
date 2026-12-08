@@ -3228,7 +3228,9 @@ function escape() {
   if (draw) { endDraw(false); return hint('Annulé.'); }
   if (pending || curCmd) { cancelCmd(); return hint('Commande annulée.'); }
   if (opts.classList.contains('show')) return closeCard();
-  selObjs = []; selCV.clear(); objs.forEach(refresh); ui();
+  // control points shown: Escape hides them (and their selection) in one press
+  const hadPts = pointsOn.size > 0; pointsOn.clear();
+  selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); if (hadPts) hint('Points masqués (Échap).');
 }
 function toggleDirLock() {
   if (dirLock) { dirLock = null; return hint('Verrou de direction libéré.'); }
@@ -3733,7 +3735,7 @@ function showHelp() {
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
     ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
-  + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
+  + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis masquer les points de contrôle et désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
     ['Alt+flèches', 'Déplacement fin de 5 mm (Maj : ×10) · Alt+Page préc./suiv. : selon la normale'], ['Flèches', 'Tourner la Perspective, déplacer les vues parallèles'],
