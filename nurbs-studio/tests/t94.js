@@ -1,0 +1,23 @@
+const L=require('./lib.js');
+// Control points of a curve whose end lies on another curve: the joint keeps its continuity (auto = as measured, or G0..G4 chosen in the point panel)
+(async()=>{const T=await L();const {pg,W,ev,type,ok,P}=T;await T.fresh();
+const mk=async Q=>{await type('Curve');for(const q of Q)await type(q);await pg.keyboard.press('Enter');await W(150);};
+await mk(['-2,0,0','-1.6,.4,0','-1.2,.2,0','-.8,0,0']);await mk(['-.8,0,0','-.4,-.2,0','0,0,0','.4,.4,0','.8,0,0','1.2,.2,0']);
+const ids=await ev(()=>__t.objs.map(o=>o.id));const B=ids[1];
+const joint=()=>ev(([a,b])=>{const A=__t.objs.find(o=>o.id===a),Bo=__t.objs.find(o=>o.id===b),dA=__t.crvDn(A,1,2),dB=__t.crvDn(Bo,0,2);
+  const k=d=>(d[1][0]*d[2][1]-d[1][1]*d[2][0])/Math.hypot(d[1][0],d[1][1])**3,ang=Math.acos(Math.min(1,(dA[1][0]*dB[1][0]+dA[1][1]*dB[1][1])/Math.hypot(...dA[1])/Math.hypot(...dB[1])))*180/Math.PI;
+  return {gap:Math.hypot(dA[0][0]-dB[0][0],dA[0][1]-dB[0][1]),ang,kA:k(dA),kB:k(dB),cv:Bo.cv.map(q=>q.slice(0,3))}},[ids[0],B]);
+const drag=async(i,dx,dy)=>{await ev(([b,i])=>{__t.sel([]);},[B,i]);const q=await ev(([b,i])=>__t.objs.find(o=>o.id===b).cv[i].slice(0,3),[B,i]);const [x,y]=await P('top',q);
+  await pg.mouse.move(x,y);await pg.mouse.down();await pg.mouse.move(x+dx,y+dy,{steps:6});await pg.mouse.up();await W(200);};
+await ev(id=>__t.sel([id]),B);await type('PointsOn');await type('SelNone');
+let j0=await joint();console.log(j0);ok(j0.gap<1e-9&&j0.ang<1e-4,'start: the two curves meet in tangency');
+await drag(1,0,-20);let j=await joint();console.log(j);
+ok(j.gap<1e-9&&j.ang<1e-3&&Math.hypot(j.cv[1][0]-j0.cv[1][0],j.cv[1][1]-j0.cv[1][1])>1e-3,'auto: point 2 dragged sideways slides on the tangent, tangency kept');
+ok(await ev(()=>!!document.querySelector('#cvHold')),'the point panel offers « Bouts reliés »');
+await pg.selectOption('#cvHold','2');await W(80);
+await drag(2,15,25);j=await joint();console.log(j);
+ok(j.gap<1e-9&&j.ang<1e-3&&Math.abs(j.kA-j.kB)<1e-6*Math.max(1,Math.abs(j.kA)),'G2 chosen: tangency and curvature equal at the joint after a drag');
+await drag(4,0,20);const j2=await joint();ok(Math.abs(j2.kA-j2.kB)<1e-6*Math.max(1,Math.abs(j2.kA))&&j2.ang<1e-3,'a far point moved: G2 still held');
+await drag(0,30,30);j=await joint();console.log(j);ok(j.gap<1e-9,'the joint end point cannot leave the end of the other curve');
+await pg.selectOption('#cvHold','libre');await W(80);await drag(1,0,30);j=await joint();ok(j.ang>1,'Libres: the point moves without constraint');
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();

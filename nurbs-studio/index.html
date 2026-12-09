@@ -2016,9 +2016,13 @@ function kColors(kv) {
   for (const k of kv) { const t = clamp((isFinite(k) ? k : 0) / s, -1, 1); c.setHSL((1 - (t + 1) / 2) * 0.68, 0.85, 0.52); out.push(c.r, c.g, c.b); }
   return out;
 }
+const EDGE_C = 0xb4e61e;
+const isoTint = c => { const h = {}; new T.Color(c).getHSL(h); return new T.Color().setHSL(h.h, Math.min(1, h.s * 1.15 + 0.1), h.l > 0.18 ? h.l * 0.5 : Math.min(0.8, h.l * 1.8 + 0.2)); };
 function isoLines(o) {
   const nu = o.cv.length, nv = o.cv[0].length, P = [], [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
   const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48, L = loopsOf(o), keep = (u, v) => !L.length || trimKeep(L, u, v);
+  // a single span shows its middle isocurve as well, as Rhino does, so a plain patch is never just its outline
+  if (uk.length === 2) uk.push((u0 + u1) / 2); if (vk.length === 2) vk.push((v0 + v1) / 2);
   for (const u of uk) for (let j = 0; j < SEG; j++) { const va = v0 + (v1 - v0) * j / SEG, vb = v0 + (v1 - v0) * (j + 1) / SEG; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
   for (const v of vk) for (let i = 0; i < SEG; i++) { const ua = u0 + (u1 - u0) * i / SEG, ub = u0 + (u1 - u0) * (i + 1) / SEG; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
   return P;
@@ -2049,7 +2053,7 @@ function refresh(o, force) {
   const lm = (color, o2) => new T.LineBasicMaterial({color, ...o2});
   if (o.type === 'surface') {
     const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, {t, iso, E} = surfData(o, wantK);
-    const geo = new T.BufferGeometry(), off = {side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1};
+    const geo = new T.BufferGeometry(), off = {side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6};
     geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(t.uv, 2)); geo.setIndex(t.idx);
     let mat; // Shaded (and X-ray): the modelling look, or the active surface analysis
     if (analysis === 'zebra') mat = zebraMat;
@@ -2061,9 +2065,13 @@ function refresh(o, force) {
     gm.renderOrder = 1; gm.userData.ghostMat = true;
     put(new T.Mesh(geo, pickSrfMat), L_PICKSRF);
     const wc = sel ? SELC : readable(col), all = E.length ? iso.concat(E) : iso;
-    segs(all, lm(wc), L_WIRE); // Wireframe and Ghosted: isocurves and edges in the object colour
-    if (showIso || sel) segs(iso, lm(sel ? SELC : 0x15181b, {transparent: true, opacity: sel ? 0.4 : 0.6}), L_DARK);
-    if (E.length) segs(E, lm(sel ? SELC : 0x0b0d0f), L_DARK);
+    segs(iso, lm(wc), L_WIRE); // Wireframe and Ghosted: isocurves thin, borders drawn thicker, in the object colour
+    { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else for (const Q of natBorders(o)) B.push(Q.flat());
+      if (B.length && !sel) put(fatSegs(B, wc, fatW), L_WIRE).renderOrder = 3; else if (!B.length) segs(E, lm(wc), L_WIRE); }
+    // Shaded: the isocurves (one per knot, as in Rhino) in a deeper, saturated tint of the object colour, readable on any
+    // colour, and the surface borders in yellow-green
+    if (showIso || sel) segs(iso, lm(sel ? SELC : isoTint(col), {transparent: true, opacity: sel ? 0.45 : 0.9}), L_DARK);
+    segs(E.length ? E : natBorders(o).flatMap(Q => Q.slice(1).flatMap((q, i) => [...Q[i], ...q])), lm(sel ? SELC : EDGE_C), L_DARK);
     segs(all, lm(wc, {depthTest: false, transparent: true, opacity: 0.75}), L_XRAY).renderOrder = 6; // X-ray: wires seen through
     if (sel) { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else for (const Q of natBorders(o)) B.push(Q.flat()); // the pink outline, in every display mode
       if (B.length) put(fatSegs(B, SELC, selW), 0).renderOrder = 4; else segs(all, lm(SELC), L_REND); }
@@ -2785,10 +2793,10 @@ async function selectObjs(filter, what, min = 1) {
 // CVs if some are selected, otherwise objects
 async function xformTargets(what) { if (selCV.size) return {cvs: true}; const L = await selectObjs(() => true, what); return L && {objs: L}; }
 function applyX(t, f, copy) {
-  if (t.cvs) { const touched = new Set();
+  if (t.cvs) { const touched = new Set(), H = holdBegin();
     for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue; const q = getCV(o, i, j), nq = [...f(q), q[3]];
       if (o.sym && Math.abs(q[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); }
-    touched.forEach(refresh); cvPanel(); return []; }
+    touched.forEach(o => { holdApply(H, o); refresh(o); }); cvPanel(); return []; }
   const L = copy ? cloneObjs(t.objs) : t.objs, g = q => [...f(q), q[3]];
   for (const o of L) o.cv = isCrv(o) ? o.cv.map(g) : o.cv.map(r => r.map(g));
   if (copy) { objs.push(...L); } L.forEach(refresh); return L;
@@ -3900,6 +3908,48 @@ function crvDn(c, t, nd) { const [a, b] = dom(c.k, c.p, c.cv.length), u = a + (b
   return C.map((v, k) => k ? mul(v, L ** k) : v); }
 const binom = (m, i) => { let r = 1; for (let j = 1; j <= i; j++) r = r * (m - i + j) / j; return r; }, fact = k => k < 2 ? 1 : k * fact(k - 1);
 const G_LBL = ['Position', 'Tangence', 'Courbure', 'G3', 'G4'];
+// Ends of a curve joined to another curve keep their continuity (G0 to G4) while its control points are edited:
+// the joint end point stays on the other curve and the next CVs follow the reparametrised derivatives of that curve
+// (Faà di Bruno), keeping the free part of what the user dragged (tangent length, the free terms of curvature…).
+const HOLD_OPTS = ['auto', 'libre', '0', '1', '2', '3', '4'];
+const holdPref = () => HOLD_OPTS.includes(prefs.cvHold) ? prefs.cvHold : 'auto';
+function holdTargets(E, Bd, g, sg) { const B1 = Bd[1], bb = dot(B1, B1); if (bb < 1e-18) return null;
+  const pr = v => dot(v, B1) / bb, T = [Bd[0]]; let a = pr(E[1]);
+  if (!(a * sg > 0)) a = sg * Math.max(Math.abs(a), 1e-3 * Math.sqrt(dot(E[1], E[1]) / bb) || 1e-3);
+  T[1] = mul(B1, a); if (g < 2) return T;
+  const t2 = mul(Bd[2], a * a), b = pr(sub(E[2], t2)); T[2] = add(t2, mul(B1, b)); if (g < 3) return T;
+  const t3 = add(mul(Bd[3], a ** 3), mul(Bd[2], 3 * a * b)), c = pr(sub(E[3], t3)); T[3] = add(t3, mul(B1, c)); if (g < 4) return T;
+  const t4 = add(add(mul(Bd[4], a ** 4), mul(Bd[3], 6 * a * a * b)), mul(Bd[2], 4 * a * c + 3 * b * b)); T[4] = add(t4, mul(B1, pr(sub(E[4], t4)))); return T; }
+// derivatives of curve o at its end e, taken going away from the joint (s = t at the start, 1 - t at the end)
+const endDers = (o, e, g) => crvDn(o, e, g).map((v, k) => e && k % 2 ? mul(v, -1) : v);
+function holdMeasure(o, e, J) { const E = endDers(o, e, 4), Bd = crvDn(J.B, J.t, 4), T = holdTargets(E, Bd, 4, J.sg); if (!T) return 0; let g = 0;
+  for (let k = 1; k <= Math.min(4, o.p, J.B.p); k++) { const d = len(sub(E[k], T[k])), s = len(E[k]) + len(T[k]); if (d > (k === 1 ? 2e-3 : 1e-2) * s + 1e-9) break; g = k; } return g; }
+function crvJoins(o) { if (!isGeoCrv(o) || isClosedCrv(o) || o.cv.some(q => Math.abs((q[3] ?? 1) - 1) > 1e-9)) return [];
+  const R = [], tol = Math.max(1e-5, 1e-4 * crvLength(o, 64));
+  for (const e of [0, 1]) { const P = crvAt(o, e); let best = null;
+    for (const B of objs) { if (B === o || !isGeoCrv(B) || !shown(B)) continue; const [a, b] = dom(B.k, B.p, B.cv.length), u = crvClosest(B, P), d = dist(crvPt(B, u), P);
+      if (d < tol && (!best || d < best.d)) { let t = (u - a) / (b - a); if (t < 1e-6) t = 0; else if (t > 1 - 1e-6) t = 1; best = {B, t, d}; } }
+    if (!best) continue; const B1 = crvDn(best.B, best.t, 1)[1], E1 = endDers(o, e, 1)[1], J = {e, B: best.B, t: best.t, sg: dot(E1, B1) < 0 ? -1 : 1};
+    const m = holdPref(); J.g = m === 'auto' ? holdMeasure(o, e, J) : +m; R.push(J); }
+  // both ends held: they must not share control points
+  const n = o.cv.length; if (R.length === 2) while (R[0].g + R[1].g + 2 > n && (R[0].g || R[1].g)) R[R[0].g >= R[1].g ? 0 : 1].g--;
+  R.forEach(J => J.g = Math.min(J.g, o.p, n - 1)); return R; }
+// joins of every curve that has selected CVs, taken before the edit (a dragged end must not lose its joint)
+function holdBegin() { if (holdPref() === 'libre') return null; const H = new Map();
+  for (const sk of selCV) { const id = +sk.split('|')[0], o = byId(id); if (!o || H.has(id) || !isCrv(o)) continue; const J = crvJoins(o); if (J.length) H.set(id, J); }
+  return H.size ? H : null; }
+function holdApply(H, o) { const L = H?.get(o.id); if (!L) return;
+  const n = o.cv.length - 1, p = o.p, [a, b] = dom(o.k, o.p, o.cv.length), Ln = b - a;
+  for (const J of L) { const B = byId(J.B.id); if (!B) continue; J.B = B; const e = J.e;
+    // a joint in the middle of the other curve slides along it with the dragged end point; a joint at its end stays
+    if (J.t > 0 && J.t < 1) { const [c0, c1] = dom(B.k, B.p, B.cv.length); J.t = clamp((crvClosest(B, o.cv[e ? n : 0].slice(0, 3)) - c0) / (c1 - c0), 1e-6, 1 - 1e-6); }
+    const g = J.g, E = endDers(o, e, g), T = holdTargets(E, crvDn(B, J.t, g), g, J.sg); if (!T) continue;
+    const D = T.map((v, k) => e && k % 2 ? mul(v, -1) : v), u = e ? b : a, N = ders(span(n, p, u, o.k), u, p, g, o.k);
+    const idx = i => e ? n - i : i, col = i => e ? p - i : i;
+    o.cv[idx(0)] = [...D[0], 1];
+    for (let k = 1; k <= g; k++) { const s = Ln ** k; let v = D[k]; for (let i = 0; i < k; i++) v = sub(v, mul(o.cv[idx(i)].slice(0, 3), N[k][col(i)] * s));
+      o.cv[idx(k)] = [...mul(v, 1 / (N[k][col(k)] * s)), 1]; } } }
+const holdMsg = H => H ? ' · bout(s) relié(s) gardé(s) en ' + [...H.values()].flat().map(J => G_LBL[J.g]).join(', ') : '';
 // Blend (Rhino BlendCrv): one Bézier between a point of curve A and a point of curve B. At each end its derivatives up to
 // the chosen order g are those of the curve, continued past the blend point (sA, sB: +1 = along the curve's direction),
 // scaled so that the first handle is bulge × chord / 3 long. Equal derivatives (C^g) give G^g.
@@ -5361,7 +5411,7 @@ function gzStart(p, e, g) {
   if (selCV.size) { for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); } }
   else selObjs.map(byId).filter(o => o && shown(o) && !locked(o)).forEach(o => orig.set(o.id, JSON.parse(JSON.stringify(o.cv))));
   const rel = (e.ctrlKey || e.metaKey) && !(e.shiftKey && g.type === 'rot'); // Ctrl + a handle: relocate the gumball, the objects stay (Shift+Ctrl on an arc: 10° steps)
-  drag = {kind: rel ? 'gzmove' : selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig: rel ? new Map() : orig, off0: gzOff.v.slice(), A: gzOff.A, moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
+  drag = {kind: rel ? 'gzmove' : selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig: rel ? new Map() : orig, hold: !rel && selCV.size ? holdBegin() : null, off0: gzOff.v.slice(), A: gzOff.A, moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
   p.el.setPointerCapture(e.pointerId); return true; }
 // Click on an arrow: type the distance along that axis, as in Rhino
 function gzNumber(g, e) {
@@ -5530,7 +5580,7 @@ for (const p of Object.values(panes)) {
       if (e.shiftKey) selCV.add(k); else if (!selCV.has(k)) { selCV.clear(); selCV.add(k); }
       const q = getCV(hit.o, hit.i, hit.j), dir = new T.Vector3(); p.cam.getWorldDirection(dir);
       const orig = new Map(); for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); }
-      drag = {kind: 'cv', p, n: [dir.x, dir.y, dir.z], start: q.slice(0, 3), orig, moved: false, ex: e.clientX, ey: e.clientY};
+      drag = {kind: 'cv', p, n: [dir.x, dir.y, dir.z], start: q.slice(0, 3), orig, hold: holdBegin(), moved: false, ex: e.clientX, ey: e.clientY};
       el.setPointerCapture(e.pointerId); new Set([...selCV].map(s => +s.split('|')[0])).forEach(id => refresh(byId(id))); ui(); return;
     }
     // In Wireframe a surface shows only its edges and isocurves: a click inside it still picks it (soft hit), but a drag
@@ -5577,7 +5627,7 @@ for (const p of Object.values(panes)) {
         const R = rotAbout(c, a, deg * Math.PI / 180), X = q => [...R(q), q[3]];
         if (drag.kind === 'obj') for (const [id, cv0] of drag.orig) { const o = byId(id); o.cv = isCrv(o) ? cv0.map(X) : cv0.map(r => r.map(X)); refresh(o); }
         else { const touched = new Set(); for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
-          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(refresh); cvPanel(); }
+          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(o => { holdApply(drag.hold, o); refresh(o); }); cvPanel(); }
         return hint(`Rotation ${fx(deg, 1)}° autour de ${'XYZ'[drag.gz.k]} (Maj : 45° · Maj+Ctrl : 10°)`); }
       if (drag.gz?.type === 'scale') { // a scale box: stretch along its axis from the gumball centre; Shift: the same in 3D
         const c = drag.gzc, a = drag.A[drag.gz.k], d0 = dot(sub(drag.start, c), a); if (Math.abs(d0) < 1e-12) return;
@@ -5585,7 +5635,7 @@ for (const p of Object.values(panes)) {
         const uni = e.shiftKey, X = q => [...(uni ? add(c, mul(sub(q, c), f)) : add(q, mul(a, (f - 1) * dot(sub(q, c), a)))), q[3]]; drag.f = f; drag.uni = uni;
         if (drag.kind === 'obj') for (const [id, cv0] of drag.orig) { const o = byId(id); o.cv = isCrv(o) ? cv0.map(X) : cv0.map(r => r.map(X)); refresh(o); }
         else { const touched = new Set(); for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
-          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(refresh); cvPanel(); }
+          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(o => { holdApply(drag.hold, o); refresh(o); }); cvPanel(); }
         return hint(`Échelle ×${fx(f, 3)} ${uni ? 'en 3D (Maj)' : 'en ' + 'XYZ'[drag.gz.k] + ' (Maj : uniforme)'}`); }
       let d = drag.gz ? sub(hp, drag.start) : sub(constrain(hp, drag.start, e, false), drag.start);
       if (snap) d = d.map(x => Math.round(x / STEP) * STEP);
@@ -5600,7 +5650,7 @@ for (const p of Object.values(panes)) {
       for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
         const nq = [...add(q0, d), q0[3]]; if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0;
         if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); }
-      touched.forEach(refresh); cvPanel(); return;
+      touched.forEach(o => { holdApply(drag.hold, o); refresh(o); }); cvPanel(); if (drag.hold) hint(`Déplacement ${fx(len(d))} m${holdMsg(drag.hold)}`); return;
     }
     if (band && band.p === p) { if (!band.moved && Math.hypot(e.clientX - band.x, e.clientY - band.y) > 4) { band.moved = true; if (!band.pts) clearTimeout(band.t); }
       const b = $('#band'), vr = vp.getBoundingClientRect(), x0 = Math.min(band.x, e.clientX), y0 = Math.min(band.y, e.clientY);
@@ -5970,10 +6020,12 @@ function cvPanel() {
   const q = getCV(o, i, j), multi = selCV.size > 1;
   el.innerHTML = `<h2>Point${multi ? 's' : ''} de contrôle ${multi ? `(${selCV.size}, valeurs du premier)` : isCrv(o) ? `[${i}]` : `[${i}, ${j}]`}</h2>
   <div class="xyz">${['X', 'Y', 'Z', 'Poids'].map((l, d) => `<div><label for="cv${d}">${l}</label><input id="cv${d}" type="number" step="${d === 3 ? 0.05 : 0.01}" value="${fx(q[d], 4)}"></div>`).join('')}</div>
-  <p class="note">Une valeur saisie s’applique à tous les points sélectionnés. Poids &gt; 1 attire la surface vers le point.</p>`;
-  for (let d = 0; d < 4; d++) $('#cv' + d).onchange = e => { let v = +e.target.value; if (d === 3) v = Math.max(1e-3, v); const touched = new Set();
+  <p class="note">Une valeur saisie s’applique à tous les points sélectionnés. Poids &gt; 1 attire la surface vers le point.</p>` +
+  ([...selCV].some(sk => isCrv(byId(+sk.split('|')[0]) || {})) ? `<div class="row" title="Un bout de courbe posé sur une autre courbe garde sa continuité quand vous bougez les points : le bout reste sur l’autre courbe, les points suivants glissent pour tenir la tangence, la courbure…"><label for="cvHold">Bouts reliés</label><select id="cvHold">${HOLD_OPTS.map(k => `<option value="${k}"${holdPref() === k ? ' selected' : ''}>${k === 'auto' ? 'Garder la continuité actuelle' : k === 'libre' ? 'Libres' : 'G' + k + ' · ' + G_LBL[+k]}</option>`).join('')}</select></div>` : '');
+  const hs = $('#cvHold'); if (hs) hs.onchange = () => { prefs.cvHold = hs.value; hint(hs.value === 'libre' ? 'Bouts reliés libres : les points bougent sans contrainte.' : `Bouts reliés tenus ${hs.value === 'auto' ? 'dans leur continuité actuelle' : 'en G' + hs.value}, même en bougeant les points voisins.`); };
+  for (let d = 0; d < 4; d++) $('#cv' + d).onchange = e => { let v = +e.target.value; if (d === 3) v = Math.max(1e-3, v); const touched = new Set(), H = d < 3 ? holdBegin() : null;
     for (const sk of selCV) { const [id2, a, b] = sk.split('|').map(Number), o2 = byId(id2); if (!o2) continue; getCV(o2, a, b)[d] = v; touched.add(o2); }
-    touched.forEach(refresh); record(d === 3 ? 'Poids modifié.' : 'Point modifié.'); };
+    touched.forEach(o => { holdApply(H, o); refresh(o); }); record(d === 3 ? 'Poids modifié.' : 'Point modifié.' + holdMsg(H)); };
 }
 
 /* =================== BLUEPRINTS =================== */
