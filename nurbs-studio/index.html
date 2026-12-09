@@ -3939,11 +3939,17 @@ const crvDev = (c, P) => P.reduce((d, q) => Math.max(d, dist(crvPt(c, crvClosest
 const isClosedCrv = c => dist(crvAt(c, 0), crvAt(c, 1)) < 1e-6;
 const copyLook = (o, from) => { for (const f of ['layer', 'color', 'colorBy']) if (from[f] !== undefined) o[f] = from[f]; return o; };
 // Best plane through points: centre, axes (largest spread first), normal; line: the points are on a line
+// Best plane of points: principal axes of their covariance (Jacobi eigen-decomposition, robust for circles and other isotropic sets)
+function eigSym3(M0) { const A = M0.map(r => r.slice()), V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sw = 0; sw < 50; sw++) { let off = 0; for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) off += A[p][q] * A[p][q]; if (off < 1e-30 * (1 + A[0][0] ** 2 + A[1][1] ** 2 + A[2][2] ** 2)) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) { if (Math.abs(A[p][q]) < 1e-300) continue; const th = (A[q][q] - A[p][p]) / (2 * A[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const a = A[k][p], b = A[k][q]; A[k][p] = c * a - s * b; A[k][q] = s * a + c * b; }
+      for (let k = 0; k < 3; k++) { const a = A[p][k], b = A[q][k]; A[p][k] = c * a - s * b; A[q][k] = s * a + c * b; }
+      for (let k = 0; k < 3; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - s * b; V[k][q] = s * a + c * b; } } }
+  return [0, 1, 2].map(i => ({l: A[i][i], v: [V[0][i], V[1][i], V[2][i]]})).sort((a, b) => b.l - a.l); }
 function planeFit(P) { const m = P.length, C = mul(P.reduce((s, q) => add(s, q), [0, 0, 0]), 1 / m), M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   for (const q of P) { const d = sub(q, C); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i][j] += d[i] * d[j]; }
-  const mv = v => [dot(M[0], v), dot(M[1], v), dot(M[2], v)], pw = (v, f) => { for (let i = 0; i < 100; i++) { const w = f(v); if (len(w) < 1e-300) return v; v = norm(w); } return v; };
-  const e1 = pw(norm([.577, .613, .539]), mv), l1 = dot(e1, mv(e1)), perp = norm(cross(e1, Math.abs(e1[0]) < .9 ? [1, 0, 0] : [0, 1, 0]));
-  const e2 = pw(perp, v => { const w = mv(v); return sub(w, mul(e1, dot(e1, w))); }), l2 = dot(e2, mv(e2)), n = norm(cross(e1, e2));
+  const [E1, E2] = eigSym3(M), e1 = norm(E1.v), n = norm(cross(e1, E2.v)), e2 = cross(n, e1), l1 = Math.max(E1.l, 0), l2 = Math.max(E2.l, 0);
   return {c: C, e1, e2, n, line: !(l2 > 1e-14 * (l1 + 1e-300)), dev: Math.max(...P.map(q => Math.abs(dot(sub(q, C), n)))), size: Math.sqrt(l1 / m) || 1}; }
 // Normal of the plane of a curve (towards the view's side), or the construction plane's when the curve is straight or not planar
 function crvN(c) { const f = planeFit(samples(c, 64)), cp = cplane().n; if (f.line || f.dev > 1e-6 * (1 + f.size)) return cp; return dot(f.n, cp) < 0 ? mul(f.n, -1) : f.n; }
@@ -4221,6 +4227,176 @@ defCmd('CreateUVCrv', ['CourbesUV', 'DéplierUV'], 'Dessine à plat (plan XY) le
     out.push(mkCurve(polyCrv([[0, 0, 0], [W, 0, 0], [W, H, 0], [0, H, 0], [0, 0, 0]]), o.name + ' UV'));
     for (const t of o.trims || []) out.push(mkCurve(polyCrv([...t.uv, t.uv[0]].map(X)), o.name + ' découpe UV')); }
   addMany(out, `${out.length} courbe(s) dans le plan XY.`); });
+
+/* =================== CRÉATION DE SURFACES ET DE SOLIDES (Rhino) =================== */
+const perpOf = n => norm(cross(n, Math.abs(n[0]) < .9 ? [1, 0, 0] : [0, 1, 0]));
+const grp = L => { const g = nextGroup(); L.forEach(o => o.group = g); return L; };
+const revSeg = (P, Q, c, n) => revolve({p: 1, k: [0, 0, 1, 1], cv: [[...P, 1], [...Q, 1]]}, c, n); // cone, disc, cylinder or ring about the axis (c, n)
+// Rectangular plane a + X·s + Y·t with the Plane command's point count and degree
+function planeGrid(a, X, Y, n = clamp(Math.round(prefs.planeN), 2, 30), p = clamp(Math.round(prefs.planeDeg), 1, Math.min(7, n - 1))) { const cv = [];
+  for (let i = 0; i < n; i++) { cv.push([]); for (let j = 0; j < n; j++) cv[i].push([...add(a, add(mul(X, i / (n - 1)), mul(Y, j / (n - 1)))), 1]); }
+  return {pu: p, pv: p, ku: knotsClamped(n, p), kv: knotsClamped(n, p), cv}; }
+const rect4 = (a, X, Y) => [a, add(a, X), add(add(a, X), Y), add(a, Y), a];
+
+defCmd('SrfPt', ['SurfacePoints', 'Surface3Points', 'Surface4Points', 'SurfaceParPoints'], 'Surface par 3 ou 4 points d’angle', async () => {
+  const P = []; for (let i = 0; i < 4; i++) { const q = await getPoint(i < 3 ? `Point d’angle ${i + 1}` : 'Point d’angle 4 (Entrée : surface à 3 côtés)', {from: P[i - 1], optional: i === 3, preview: i ? q => [...P, q, P[0]] : null}); if (!q) return; if (q === 'enter') break; P.push(q); }
+  const D = P[3] || P[2]; add1(mkSurf({pu: 1, pv: 1, ku: [0, 0, 1, 1], kv: [0, 0, 1, 1], cv: [[[...P[0], 1], [...P[1], 1]], [[...D, 1], [...P[2], 1]]]}, 'Surface par points'), `Surface par ${P.length} points.`); });
+defCmd('PlanarSrf', ['SurfacePlane', 'Remplir', 'PlanarSurface', 'Fond'], 'Surface plane qui remplit des courbes fermées planes (les courbes intérieures font des trous)', async () => {
+  const L = await selectObjs(o => isGeoCrv(o) && isClosedCrv(o), 'les courbes fermées planes'); if (!L) return;
+  const loops = L.map(c => ({c, P: sampleClosed(c, 240)})), f = planeFit(loops.flatMap(l => l.P)); if (f.line || f.dev > 1e-5 * (1 + f.size)) return hint('Les courbes doivent être fermées et dans un même plan.', 'err');
+  const n = dot(f.n, cplane().n) < 0 ? mul(f.n, -1) : f.n, e1 = f.e1, e2 = cross(n, e1), loc = q => [dot(sub(q, f.c), e1), dot(sub(q, f.c), e2)];
+  const area = Q => { let s = 0; for (let i = 0, j = Q.length - 1; i < Q.length; j = i++) s += (Q[j][0] - Q[i][0]) * (Q[j][1] + Q[i][1]); return Math.abs(s / 2); };
+  const Ls = loops.map(l => ({...l, Q: l.P.map(loc)})).map(l => ({...l, a: area(l.Q)})).sort((x, y) => y.a - x.a), outers = [];
+  for (const l of Ls) { const host = outers.find(o => inPoly(l.Q[0], o.Q) && !o.holes.some(h => inPoly(l.Q[0], h.Q))); if (host) host.holes.push(l); else outers.push({...l, holes: []}); }
+  const out = outers.map(o => { const xs = o.Q.map(q => q[0]), ys = o.Q.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), A = (x, y) => [...add(f.c, add(mul(e1, x), mul(e2, y))), 1];
+    const uv = Q => Q.map(([x, y]) => [(x - x0) / (x1 - x0), (y - y0) / (y1 - y0)]), s = mkSurf({pu: 1, pv: 1, ku: [0, 0, 1, 1], kv: [0, 0, 1, 1], cv: [[A(x0, y0), A(x0, y1)], [A(x1, y0), A(x1, y1)]]}, 'Surface plane');
+    s.trims = [{uv: uv(o.Q), keep: 'in'}, ...o.holes.map(h => ({uv: uv(h.Q)}))]; return s; });
+  addMany(out, `${out.length} surface(s) plane(s)${outers.some(o => o.holes.length) ? ' avec trous' : ''}.`); });
+defCmd('Plane3Pt', ['Plan3Points', 'Rectangle3Points'], 'Plan rectangulaire par 3 points : un bord, puis la largeur', async () => {
+  const a = await getPoint('Début du bord'); if (!a) return; const b = await getPoint('Fin du bord', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Bord de longueur nulle.')) return;
+  const X = sub(b, a), Yof = q => { const d = sub(q, a); return sub(d, mul(X, dot(d, X) / dot(X, X))); };
+  const c = await getPoint('Largeur (point de l’autre bord)', {from: b, preview: q => rect4(a, X, Yof(q))}); if (!c) return; const Y = Yof(c); if (!need(len(Y) > 1e-9, 'Largeur nulle.')) return;
+  add1(mkSurf(planeGrid(a, X, Y), 'Plan'), 'Plan créé.'); });
+defCmd('PlaneVertical', ['PlanVertical', 'RectangleVertical'], 'Plan vertical (perpendiculaire au plan de la vue) : un bord, puis la hauteur', async () => {
+  const a = await getPoint('Début du bord'); if (!a) return; const cp = pickPane || active, b = await getPoint('Fin du bord', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Bord de longueur nulle.')) return;
+  const h = await getNumber('Hauteur', {def: prefs.cylH, from: b, pointOk: true, measure: q => dot(sub(q, b), cp.n) || dist(q, b)}); if (h === null || !need(Math.abs(h) > 1e-9, 'Hauteur nulle.')) return;
+  add1(mkSurf(planeGrid(a, sub(b, a), mul(cp.n, h)), 'Plan vertical'), 'Plan vertical créé.'); });
+function planeOver(P, margin = .05) { const f = planeFit(P), n = dot(f.n, cplane().n) < 0 ? mul(f.n, -1) : f.n, e1 = f.e1, e2 = cross(n, e1), xs = P.map(q => dot(sub(q, f.c), e1)), ys = P.map(q => dot(sub(q, f.c), e2));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), mx = (x1 - x0) * margin || .1, my = (y1 - y0) * margin || .1;
+  return planeGrid(add(f.c, add(mul(e1, x0 - mx), mul(e2, y0 - my))), mul(e1, x1 - x0 + 2 * mx), mul(e2, y1 - y0 + 2 * my)); }
+defCmd('PlaneThroughPt', ['PlanParPoints', 'PlanMoyen'], 'Plan moyen passant au plus près des courbes ou des points de contrôle sélectionnés', async () => {
+  const L = await selectObjs(() => true, 'les objets (courbes, surfaces)'); if (!L) return; const P = L.flatMap(o => isCrv(o) ? samples(o, 64) : o.cv.flat().map(q => q.slice(0, 3)));
+  if (!need(P.length > 2 && !planeFit(P).line, 'Il faut des points qui ne sont pas tous alignés.')) return; add1(mkSurf(planeOver(P), 'Plan moyen'), `Plan moyen (écart max ${fmtLen(planeFit(P).dev)} mm).`); });
+defCmd('CutPlane', ['PlanDeCoupe', 'PlanCoupe'], 'Plan de coupe à travers les objets, le long d’une ligne tracée dans la vue', async () => {
+  const sel = selObjs.map(byId).filter(o => o && shown(o)), L = sel.length ? sel : objs.filter(o => shown(o) && !o.dim); if (!need(L.length, 'Rien à couper.')) return;
+  const a = await getPoint('Début de la ligne de coupe'); if (!a) return; const pane = pickPane || active, b = await getPoint('Fin de la ligne de coupe', {from: a}); if (!b) return;
+  const D = norm(sub(b, a)), V = norm(sub(viewDir(pane), mul(D, dot(viewDir(pane), D)))); if (!need(dist(a, b) > 1e-9 && len(V) > .5, 'Tracez la ligne dans une vue.')) return;
+  const P = L.flatMap(o => isCrv(o) ? o.cv : o.cv.flat()), s = P.map(q => dot(sub(q, a), D)), t = P.map(q => dot(sub(q, a), V)), s0 = Math.min(0, ...s), s1 = Math.max(dist(a, b), ...s), t0 = Math.min(...t), t1 = Math.max(...t), m = .05 * Math.max(s1 - s0, t1 - t0, .1);
+  add1(mkSurf(planeGrid(add(a, add(mul(D, s0 - m), mul(V, t0 - m))), mul(D, s1 - s0 + 2 * m), mul(V, t1 - t0 + 2 * m)), 'Plan de coupe'), 'Plan de coupe créé.'); });
+
+// Arc-length point of a rail at fraction f
+const arcTable = c => { const N = 400, S = [0]; let q0 = crvAt(c, 0); for (let i = 1; i <= N; i++) { const q = crvAt(c, i / N); S.push(S[i - 1] + dist(q, q0)); q0 = q; } return f => { const L = S[N] * clamp(f, 0, 1); let i = 1; while (i < N && S[i] < L) i++; const a = S[i - 1], b = S[i]; return (i - 1 + (b > a ? (L - a) / (b - a) : 0)) / N; }; };
+defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le profil glisse en s’appuyant sur les deux rails (plusieurs profils : la forme passe de l’un à l’autre)', async () => {
+  const a = await pickCrv('Premier rail'); if (!a) return; const b = await pickCrv('Second rail'); if (!b) return; if (a.o === b.o) return hint('Deux rails différents.', 'err');
+  const prs = await selectObjs(o => isGeoCrv(o) && o !== a.o && o !== b.o, 'les profils (un ou plusieurs)'); if (!prs) return;
+  const [R1, R2] = orientChain([a.o, b.o]), f1 = arcTable(R1), f2 = arcTable(R2), near1 = q => dist(crvPt(R1, crvClosest(R1, q)), q);
+  const P0 = prs.map(c => near1(crvAt(c, 0)) <= near1(crvAt(c, 1)) ? c : reverseCurve(c)), PC = compat(P0);
+  const frame = (A, B, T) => { const X = sub(B, A), s = len(X), Z0 = sub(T, mul(X, dot(T, X) / (s * s))), Z = norm(Z0), Y = cross(Z, mul(X, 1 / s)); return {A, X, s, Y, Z}; };
+  const tanAt = (R, u) => norm(crvD(R, u, 1)[1]), [a1, b1] = dom(R1.k, R1.p, R1.cv.length), [a2, b2] = dom(R2.k, R2.p, R2.cv.length);
+  const fracOf = (R, q) => { const N = 400, S = [0], P = [crvAt(R, 0)]; for (let k = 1; k <= N; k++) { P.push(crvAt(R, k / N)); S.push(S[k - 1] + dist(P[k], P[k - 1])); } let bi = 0; P.forEach((p, k) => { if (dist(p, q) < dist(P[bi], q)) bi = k; }); return S[N] > 0 ? S[bi] / S[N] : 0; };
+  const loc = PC.map(c => { const A = crvAt(c, 0), B = crvAt(c, 1), fr = fracOf(R1, A), F = frame(A, B, tanAt(R1, a1 + (b1 - a1) * f1(fr))); return {fr, L: c.cv.map(q => { const d = sub(q, A); return [dot(d, F.X) / (F.s * F.s), dot(d, F.Y) / F.s, dot(d, F.Z) / F.s, q[3] ?? 1]; })}; }).sort((x, y) => x.fr - y.fr);
+  const M = Math.max(16, 2 * Math.max(R1.cv.length, R2.cv.length)), secs = [];
+  for (let i = 0; i <= M; i++) { const f = i / M, u1 = a1 + (b1 - a1) * f1(f), u2 = a2 + (b2 - a2) * f2(f), A = crvPt(R1, u1), B = crvPt(R2, u2), F = frame(A, B, mul(add(tanAt(R1, u1), tanAt(R2, u2)), .5));
+    let k = loc.findIndex(l => l.fr > f); const lo = loc[k < 0 ? loc.length - 1 : Math.max(0, k - 1)], hi = loc[k < 0 ? loc.length - 1 : k], g = hi.fr > lo.fr ? clamp((f - lo.fr) / (hi.fr - lo.fr), 0, 1) : 0;
+    secs.push({p: PC[0].p, k: PC[0].k, cv: lo.L.map((l, j) => { const m = l.map((x, d) => x + (hi.L[j][d] - x) * g); return [...add(F.A, add(mul(F.X, m[0]), add(mul(F.Y, m[1] * F.s), mul(F.Z, m[2] * F.s)))), m[3]]; })}); }
+  add1(mkSurf(loft(secs, true, 3), 'Balayage 2 rails'), `Balayage sur 2 rails (${prs.length} profil(s)).`); });
+defCmd('RailRevolve', ['RévolutionRail', 'RevolutionRail'], 'Révolution d’un profil autour d’un axe, sa taille suivant un rail', async () => {
+  const pr = await pickCrv('Courbe profil'); if (!pr) return; const rl = await pickCrv('Rail (le profil s’y appuie)'); if (!rl) return; if (pr.o === rl.o) return hint('Profil et rail différents.', 'err');
+  const a = await getPoint('Début de l’axe'); if (!a) return; const b = await getPoint('Fin de l’axe', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe nul.')) return;
+  const A = norm(sub(b, a)), ht = q => dot(sub(q, a), A), rv = q => sub(sub(q, a), mul(A, ht(q))), prof = pr.o, rail = rl.o;
+  const E = [crvAt(prof, 0), crvAt(prof, 1)].sort((x, y) => dist(crvAt(rail, crvClosest(rail, x)), x) - dist(crvAt(rail, crvClosest(rail, y)), y))[0], r0 = len(rv(E)); if (!need(r0 > 1e-9, 'Le profil doit toucher le rail hors de l’axe.')) return;
+  const X0 = norm(rv(E)), Y0 = cross(A, X0), f = arcTable(rail), [ra, rb] = dom(rail.k, rail.p, rail.cv.length), M = Math.max(24, rail.cv.length * 3), secs = []; let prev = null;
+  for (let i = 0; i <= M; i++) { const R = crvPt(rail, ra + (rb - ra) * f(i / M)), r = rv(R); let th = Math.atan2(dot(r, Y0), dot(r, X0)); if (prev !== null) { while (th - prev > Math.PI) th -= 2 * Math.PI; while (th - prev < -Math.PI) th += 2 * Math.PI; } prev = th;
+    const c = Math.cos(th), s = Math.sin(th), k = len(r) / r0, dh = ht(R) - ht(E), Xr = add(mul(X0, c), mul(Y0, s)), Yr = add(mul(X0, -s), mul(Y0, c));
+    secs.push({p: prof.p, k: prof.k, cv: prof.cv.map(q => { const v = rv(q); return [...add(add(a, mul(A, ht(q) + dh)), add(mul(Xr, dot(v, X0) * k), mul(Yr, dot(v, Y0)))), q[3] ?? 1]; })}); }
+  add1(mkSurf(loft(secs, true, 3), 'Révolution sur rail'), 'Révolution sur rail créée.'); });
+defCmd('ExtrudeCrvAlongCrv', ['ExtrusionSurCourbe', 'ExtruderLeLong'], 'Extrusion d’une courbe le long d’un chemin (translation, sans rotation)', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const h = await pickCrv('Chemin (cliquez près de son départ)'); if (!h) return;
+  const path = h.t > .5 ? reverseCurve(h.o) : h.o, P0 = path.cv[0], out = L.filter(c => c !== h.o).map(c => mkSurf({pu: path.p, pv: c.p, ku: path.k.slice(), kv: c.k.slice(), cv: path.cv.map(r => c.cv.map(q => [...add(q, sub(r, P0)), (q[3] ?? 1) * (r[3] ?? 1)]))}, 'Extrusion le long'));
+  addMany(out, `${out.length} extrusion(s) le long du chemin.`); });
+defCmd('ExtrudeCrvToPoint', ['ExtrusionVersPoint', 'ExtruderVersPoint', 'Cône libre'], 'Extrusion d’une courbe jusqu’à un point (pointe)', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const q = await getPoint('Point de la pointe'); if (!q) return;
+  addMany(L.map(c => mkSurf({pu: 1, pv: c.p, ku: [0, 0, 1, 1], kv: c.k.slice(), cv: [c.cv.map(x => x.slice()), c.cv.map(x => [...q, x[3] ?? 1])]}, 'Extrusion vers un point')), `${L.length} extrusion(s) vers le point.`); });
+// signed area of a closed curve in the plane of normal N (> 0: counter-clockwise seen from N)
+const areaN = (c, N) => { const P = samples(c, 200), e1 = perpOf(N), e2 = cross(N, e1); let s = 0; for (let i = 0; i < P.length - 1; i++) { const a = [dot(P[i], e1), dot(P[i], e2)], b = [dot(P[i + 1], e1), dot(P[i + 1], e2)]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+defCmd('ExtrudeCrvTapered', ['ExtrusionDépouille', 'ExtrusionConique', 'Dépouille'], 'Extrusion avec un angle de dépouille (la section se resserre ou s’élargit)', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const cp = active, base = crvAt(L[0], 0);
+  const d = await getNumber('Distance d’extrusion', {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), crvN(L[0])) || dist(q, base)}); if (d === null || !need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d;
+  const ang = await getNumber('Angle de dépouille (°, positif = se resserre)', {def: prefs.taper ?? 5}); if (ang === null) return; prefs.taper = ang;
+  const out = L.map(c => { const N = crvN(c), inward = isClosedCrv(c) ? (areaN(c, N) > 0 ? 1 : -1) : 1, off = Math.abs(d) * Math.tan(ang * Math.PI / 180) * inward, top0 = Math.abs(off) > 1e-12 ? offsetCrv(c, off, N) : c;
+    const top = {...top0, cv: top0.cv.map(q => [...add(q, mul(N, d)), q[3] ?? 1])}; return mkSurf(loft([c, top], false, 1), 'Extrusion en dépouille'); });
+  addMany(out, `${out.length} extrusion(s) avec dépouille de ${fmtNum(ang)}°.`); });
+defCmd('Ribbon', ['Ruban', 'Bande'], 'Ruban : surface entre une courbe et sa parallèle dans son plan', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes'); if (!L) return; const d = await getNumber('Largeur du ruban', {def: prefs.offD ?? .01}); if (d === null || !need(d > 0, 'Largeur positive attendue.')) return; prefs.offD = d;
+  const q = await getPoint('Côté du ruban'); if (!q) return;
+  addMany(L.map(c => { const N = crvN(c); return mkSurf(loft([c, offsetCrv(c, offSide(c, q, N) * d, N)], false, 1), 'Ruban'); }), `${L.length} ruban(s).`); });
+// Smooth surface through scattered points (Patch): least squares on a grid of control points over the points' best plane,
+// with a bending penalty (second differences) that fills the gaps smoothly
+function patchSrf(P, nu, nv, p = 3, stiff = 1) { const f = planeFit(P), n = dot(f.n, cplane().n) < 0 ? mul(f.n, -1) : f.n, e1 = f.e1, e2 = cross(n, e1), X = P.map(q => [dot(sub(q, f.c), e1), dot(sub(q, f.c), e2)]);
+  const xs = X.map(x => x[0]), ys = X.map(x => x[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), UV = X.map(([x, y]) => [(x - x0) / (x1 - x0 || 1), (y - y0) / (y1 - y0 || 1)]);
+  const ku = knotsClamped(nu, p), kv = knotsClamped(nv, p), N = nu * nv, A = Array.from({length: N}, () => Array(N).fill(0)), B = Array.from({length: N}, () => [0, 0, 0]), id = (i, j) => i * nv + j;
+  P.forEach((q, k) => { const bu = basisRow(nu, p, ku, UV[k][0]), bv = basisRow(nv, p, kv, UV[k][1]), nz = []; bu.forEach((a, i) => a && bv.forEach((b, j) => b && nz.push([id(i, j), a * b])));
+    for (const [I, x] of nz) { for (const [J, y] of nz) A[I][J] += x * y; for (let d = 0; d < 3; d++) B[I][d] += x * q[d]; } });
+  const lam = stiff * 1e-3 * P.length / N, pen = T => { for (const [I, x] of T) for (const [J, y] of T) A[I][J] += lam * x * y; };
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { if (i > 0 && i < nu - 1) pen([[id(i - 1, j), 1], [id(i, j), -2], [id(i + 1, j), 1]]); if (j > 0 && j < nv - 1) pen([[id(i, j - 1), 1], [id(i, j), -2], [id(i, j + 1), 1]]);
+    if (i < nu - 1 && j < nv - 1) pen([[id(i, j), 1], [id(i + 1, j), -1], [id(i, j + 1), -1], [id(i + 1, j + 1), 1]]); }
+  const S = solve(A, B), cv = []; for (let i = 0; i < nu; i++) { cv.push([]); for (let j = 0; j < nv; j++) cv[i].push([...S[id(i, j)], 1]); }
+  return {srf: {pu: p, pv: p, ku, kv, cv}, toUV: q => { const x = dot(sub(q, f.c), e1), y = dot(sub(q, f.c), e2); return [(x - x0) / (x1 - x0 || 1), (y - y0) / (y1 - y0 || 1)]; }}; }
+defCmd('Patch', ['Rapiécer', 'Rapiecer', 'Pièce', 'SurfaceLibre'], 'Surface lisse qui s’appuie sur des courbes (bords, sections) : comble un trou ; une courbe fermée extérieure la découpe', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à suivre'); if (!L) return; const k = await getNumber('Finesse (points de contrôle par côté)', {def: prefs.patchN ?? 12}); if (k === null) return; const n = clamp(Math.round(k), 4, 24); prefs.patchN = n;
+  hint('Calcul de la surface…'); await tick(); const P = L.flatMap(c => samples(c, clamp(c.cv.length * 10, 60, 200))), r = patchSrf(P, n, n), o = mkSurf(r.srf, 'Patch');
+  const dev = Math.max(...P.filter((_, i) => i % 3 === 0).map(q => srfClosest(o, q).d)), outer = L.filter(isClosedCrv).sort((x, y) => crvLength(y) - crvLength(x))[0];
+  if (outer && L.length === 1 || (outer && crvLength(outer) > .6 * L.reduce((s, c) => s + crvLength(c), 0))) o.trims = [{uv: sampleClosed(outer, 240).map(r.toUV), keep: 'in'}];
+  add1(o, `Surface Patch (${n} × ${n} points), écart max aux courbes ${fmtLen(dev)} mm.`); });
+defCmd('SrfPtGrid', ['GrillePoints', 'SurfaceGrille'], 'Surface dont on place les points de contrôle un par un, en grille', async () => {
+  const nu = await getNumber('Nombre de points en U', {def: 4}); if (nu === null) return; const nv = await getNumber('Nombre de points en V', {def: 4}); if (nv === null) return;
+  const U = clamp(Math.round(nu), 2, 12), V = clamp(Math.round(nv), 2, 12), cv = [];
+  for (let i = 0; i < U; i++) { cv.push([]); for (let j = 0; j < V; j++) { const q = await getPoint(`Point (${i + 1}, ${j + 1}) sur ${U} × ${V}`, {from: j ? cv[i][j - 1] : i ? cv[i - 1][0] : undefined}); if (!q) return; cv[i].push([...q, 1]); } }
+  add1(mkSurf({pu: Math.min(3, U - 1), pv: Math.min(3, V - 1), ku: knotsClamped(U, Math.min(3, U - 1)), kv: knotsClamped(V, Math.min(3, V - 1)), cv}, 'Surface par grille'), 'Surface par grille de points créée.'); });
+// Grey levels to heights: a grid of control points over the rectangle (a, X, Y), raised along n
+function heightSrf(px, w, h, a, X, Y, n, H, N) { const cv = [], g = (x, y) => { const i = 4 * (clamp(Math.round(y), 0, h - 1) * w + clamp(Math.round(x), 0, w - 1)); return (px[i] * .299 + px[i + 1] * .587 + px[i + 2] * .114) / 255; };
+  for (let i = 0; i < N; i++) { cv.push([]); for (let j = 0; j < N; j++) cv[i].push([...add(add(a, add(mul(X, i / (N - 1)), mul(Y, j / (N - 1)))), mul(n, H * g(i / (N - 1) * (w - 1), (1 - j / (N - 1)) * (h - 1)))), 1]); }
+  return {pu: 3, pv: 3, ku: knotsClamped(N, 3), kv: knotsClamped(N, 3), cv}; }
+const pickImage = () => new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => { const f = i.files[0]; if (!f) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = URL.createObjectURL(f); }; i.click(); });
+defCmd('Heightfield', ['ChampHauteur', 'ImageEnRelief', 'Relief'], 'Surface en relief à partir d’une image (clair = haut)', async () => {
+  hint('Choisissez une image…'); const im = await pickImage(); if (!im) return hint('Aucune image.', 'err');
+  const a = await getPoint('Premier coin'); if (!a) return; const cp = pickPane || active, b = await getPoint('Coin opposé', {from: a, preview: q => { const d = sub(q, a); return rect4(a, mul(cp.e1, dot(d, cp.e1)), mul(cp.e2, dot(d, cp.e2))); }}); if (!b) return;
+  const H = await getNumber('Hauteur du relief (blanc)', {def: prefs.hfH ?? .1}); if (H === null) return; prefs.hfH = H; const N = clamp(Math.round(prefs.hfN ?? 40), 4, 80);
+  const c = document.createElement('canvas'), w = c.width = Math.min(im.width, 400), h = c.height = Math.max(1, Math.round(im.height * w / im.width)), g = c.getContext('2d'); g.drawImage(im, 0, 0, w, h);
+  const d = sub(b, a); add1(mkSurf(heightSrf(g.getImageData(0, 0, w, h).data, w, h, a, mul(cp.e1, dot(d, cp.e1)), mul(cp.e2, dot(d, cp.e2)), cp.n, H, N), 'Relief'), `Relief créé (${N} × ${N} points).`); });
+defCmd('Drape', ['Draper', 'Nappe'], 'Surface posée comme un drap sur les objets, vue de la vue active (zone rectangulaire)', async () => {
+  const a = await getPoint('Premier coin de la zone'); if (!a) return; const cp = pickPane || active, rect = q => { const d = sub(q, a); return rect4(a, mul(cp.e1, dot(d, cp.e1)), mul(cp.e2, dot(d, cp.e2))); };
+  const b = await getPoint('Coin opposé', {from: a, preview: rect}); if (!b) return; const d = sub(b, a), X = mul(cp.e1, dot(d, cp.e1)), Y = mul(cp.e2, dot(d, cp.e2)); if (!need(len(X) > 1e-9 && len(Y) > 1e-9, 'Zone vide.')) return;
+  const meshes = []; world.traverse(m => { const o = m.isMesh && m.visible && !m.userData.nopick && byId(m.userData.oid); if (o && !isCrv(o) && shown(o)) meshes.push(m); }); hint('Calcul du drapé…'); await tick();
+  const rc = new T.Raycaster(); rc.layers.enableAll(); const N = clamp(Math.round(prefs.drapeN ?? 32), 6, 64), up = cp.n, far = 1e4, H = []; let lo = Infinity;
+  for (let i = 0; i < N; i++) { H.push([]); for (let j = 0; j < N; j++) { const g = add(a, add(mul(X, i / (N - 1)), mul(Y, j / (N - 1)))); rc.set(new T.Vector3(...add(g, mul(up, far))), new T.Vector3(...mul(up, -1)));
+      const hit = rc.intersectObjects(meshes, false)[0], z = hit ? dot(sub(hit.point.toArray(), g), up) : null; if (z !== null) lo = Math.min(lo, z); H[i].push(z); } }
+  if (!isFinite(lo)) return hint('Rien sous la zone : placez-la au-dessus des objets dans la vue.', 'err');
+  const cv = H.map((r, i) => r.map((z, j) => [...add(add(a, add(mul(X, i / (N - 1)), mul(Y, j / (N - 1)))), mul(up, z ?? lo)), 1]));
+  add1(mkSurf({pu: 3, pv: 3, ku: knotsClamped(N, 3), kv: knotsClamped(N, 3), cv}, 'Drapé'), `Drapé créé (${N} × ${N} points).`); });
+
+// Solids (closed groups of surfaces)
+const cpFrame = () => { const p = pickPane || active; return {n: p.n.slice(), e1: p.e1.slice(), e2: p.e2.slice()}; };
+async function heightFrom(c, n, def) { return getNumber('Hauteur (cliquez dans une autre vue ou tapez)', {def, from: c, pointOk: true, measure: q => { const z = dot(sub(q, c), n); return Math.abs(z) > 1e-9 ? z : dist(q, c); }}); }
+defCmd('Box', ['Boîte', 'Boite', 'Cube', 'Pavé'], 'Boîte : rectangle de base (2 coins) puis hauteur', async () => {
+  const a = await getPoint('Premier coin de la base'); if (!a) return; const F = cpFrame(), rect = q => { const d = sub(q, a); return rect4(a, mul(F.e1, dot(d, F.e1)), mul(F.e2, dot(d, F.e2))); };
+  const b = await getPoint('Coin opposé de la base', {from: a, preview: rect}); if (!b) return; const d = sub(b, a), X = mul(F.e1, dot(d, F.e1)), Y = mul(F.e2, dot(d, F.e2)); if (!need(len(X) > 1e-9 && len(Y) > 1e-9, 'Base vide.')) return;
+  const h = await heightFrom(b, F.n, prefs.boxH ?? len(X)); if (h === null || !need(Math.abs(h) > 1e-9, 'Hauteur nulle.')) return; prefs.boxH = h; const H = mul(F.n, h), q = (o, U, V) => mkSurf(planeGrid(o, U, V, 2, 1), 'Boîte');
+  addMany(grp([q(a, Y, X), q(add(a, H), X, Y), q(a, X, H), q(add(a, Y), H, X), q(a, H, Y), q(add(a, X), Y, H)]), 'Boîte créée (6 faces groupées).'); });
+async function axisSolid(name, build) { const c = await getPoint(`Centre de la base (${name})`); if (!c) return; const F = cpFrame(); const r = await getNumber('Rayon de la base', {def: prefs.cylR, from: c, pointOk: true}); if (r === null || !need(r > 0, 'Rayon positif attendu.')) return; prefs.cylR = r;
+  const h = await heightFrom(c, F.n, prefs.cylH); if (h === null || !need(Math.abs(h) > 1e-9, 'Hauteur nulle.')) return; prefs.cylH = h; const n = mul(F.n, Math.sign(h)), e = F.e1, top = add(c, mul(F.n, h));
+  const L = await build({c, r, h: Math.abs(h), n, e, top}); if (!L) return; addMany(grp(L.map(s => mkSurf(s, name))), `${name} créé.`); }
+defCmd('Cone', ['Cône'], 'Cône (base fermée) : centre, rayon, hauteur de la pointe', () => axisSolid('Cône', ({c, r, n, e, top}) => [revSeg(add(c, mul(e, r)), top, c, n), revSeg(c, add(c, mul(e, r)), c, n)]));
+defCmd('TruncatedCone', ['TroncDeCône', 'TroncCone', 'ConeTronque'], 'Tronc de cône fermé : centre, rayon de la base, hauteur, rayon du haut', () => axisSolid('Tronc de cône', async ({c, r, n, e, top}) => {
+  const r2 = await getNumber('Rayon du haut', {def: r / 2, from: top, pointOk: true}); if (r2 === null || !need(r2 >= 0, 'Rayon positif attendu.')) return null;
+  return [revSeg(add(c, mul(e, r)), add(top, mul(e, r2)), c, n), revSeg(c, add(c, mul(e, r)), c, n), ...(r2 > 1e-9 ? [revSeg(top, add(top, mul(e, r2)), c, n)] : [])]; }));
+defCmd('Paraboloid', ['Paraboloïde', 'Paraboloide', 'Coupole'], 'Paraboloïde (coupe en parabole exacte) : sommet, rayon de l’ouverture, profondeur', () => axisSolid('Paraboloïde', ({c, r, n, e, top}) => {
+  const B = {p: 2, k: [0, 0, 0, 1, 1, 1], cv: [[...c, 1], [...add(c, mul(e, r / 2)), 1], [...add(top, mul(e, r)), 1]]}; return [revolve(B, c, n), revSeg(top, add(top, mul(e, r)), c, n)]; }));
+defCmd('Tube', ['TubeCreux', 'Cylindre creux'], 'Tube (cylindre creux) : centre, rayon extérieur, hauteur, rayon intérieur', () => axisSolid('Tube', async ({c, r, n, e, top}) => {
+  const ri = await getNumber('Rayon intérieur', {def: r * .8, from: c, pointOk: true}); if (ri === null || !need(ri > 0 && ri < r, 'Le rayon intérieur doit être entre 0 et le rayon extérieur.')) return null;
+  const o = q => add(q, mul(e, r)), i = q => add(q, mul(e, ri)); return [revSeg(o(c), o(top), c, n), revSeg(i(c), i(top), c, n), revSeg(i(c), o(c), c, n), revSeg(i(top), o(top), c, n)]; }));
+defCmd('Torus', ['Tore', 'Donut'], 'Tore : centre, grand rayon, rayon du tube', async () => {
+  const c = await getPoint('Centre du tore'); if (!c) return; const F = cpFrame(), R = await getNumber('Grand rayon', {def: prefs.torR ?? .5, from: c, pointOk: true}); if (R === null || !need(R > 0, 'Rayon positif attendu.')) return;
+  const r = await getNumber('Rayon du tube', {def: R / 4}); if (r === null || !need(r > 0, 'Rayon positif attendu.')) return; prefs.torR = R;
+  add1(mkSurf(revolve(circleIn(add(c, mul(F.e1, R)), r, F.e1, F.n), c, F.n), 'Tore'), 'Tore créé.'); });
+defCmd('Pipe', ['Tuyau', 'Tube le long'], 'Tuyau de section ronde le long de courbes, bouts fermés ou ouverts', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes'); if (!L) return; let cap = prefs.pipeCap ?? 'Plat', r;
+  for (;;) { const v = await getNumber(`Rayon du tuyau (Bouts=${cap})`, {def: prefs.pipeR ?? .02, opts: ['Bouts']}); if (v === null) return; if (v === 'Bouts') { cap = cap === 'Plat' ? 'Aucun' : 'Plat'; continue; } if (!(v > 0)) { hint('Rayon positif attendu.', 'err'); continue; } r = v; break; }
+  prefs.pipeR = r; prefs.pipeCap = cap; const out = [];
+  for (const c of L) { const [a, b] = dom(c.k, c.p, c.cv.length), [S, T0] = crvD(c, a, 1), t = norm(T0), e = perpOf(t), srf = sweep(circleIn(S, r, e, cross(t, e)), c), parts = [mkSurf(srf, 'Tuyau')];
+    if (cap === 'Plat' && !isClosedCrv(c)) for (const u of [a, b]) { const [C, D] = crvD(c, u, 1), n = norm(D); parts.push(mkSurf(revSeg(C, add(C, mul(perpOf(n), r)), C, n), 'Tuyau')); }
+    out.push(...grp(parts)); }
+  addMany(out, `${L.length} tuyau(x) de rayon ${fmtLen(r)} mm.`); });
 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
