@@ -169,6 +169,10 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 #vmenu button kbd{margin-left:auto;padding-left:14px;color:var(--mut);font:11px Inter,system-ui,sans-serif}
 #vmenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px;width:auto}
 #vmenu .t{font-size:11px;color:var(--mut);padding:4px 10px 3px;font-weight:600}
+.selmenu{position:fixed;z-index:30;min-width:200px;background:var(--pan);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px #000b;padding:4px;display:flex;flex-direction:column}
+.selmenu .smt{font-size:11px;color:var(--mut);padding:4px 10px 3px;font-weight:600}
+.selmenu button{background:none;border:0;border-radius:5px;padding:5px 10px;text-align:left;cursor:pointer;color:var(--ink);font-size:12.5px;min-height:30px}
+.selmenu button:hover,.selmenu button:focus-visible{background:var(--acc2);outline:none}
 .lybar{display:flex;gap:4px;margin-bottom:4px;flex-wrap:wrap}.lybar .b{padding:3px 8px;font-size:12px;min-height:26px}
 #lyrs{display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto}
 .ly{display:flex;align-items:center;gap:3px;padding:1px 4px;border-radius:5px;cursor:pointer;border:1px solid transparent;min-height:28px}
@@ -2162,7 +2166,7 @@ function rebuildBatch() { clearBatch(); if (objs.length < BATCH_MIN) return req(
 /* =================== HISTORY / STORAGE =================== */
 let hist = [], hi = -1;
 const SKEY = 'atelier-nurbs-scene-v2'; // v2: Z up (v1 scenes were Y up)
-function snapshot() { return JSON.stringify({v: 3, objs, nextId, layers, curLayer, notes}); }
+function snapshot() { return JSON.stringify({v: 3, objs: objs.filter(o => !o.tmpEdge), nextId, layers, curLayer, notes}); }
 const yToZ = q => [q[0], -q[2], q[1], q[3]];
 function migrateYup(list) { for (const o of list) o.cv = o.type === 'curve' ? o.cv.map(yToZ) : o.cv.map(r => r.map(yToZ)); return list; }
 function record(msg) {
@@ -2781,13 +2785,13 @@ function ask(kind, prompt, o = {}) {
 function answer(v) { const p = pending; if (!p) return; pending = null; dirLock = null; rubber(null); snapMark.visible = false; if (p.kind === 'crvpick') pickMarks(null); p.res(v); }
 const getPoint = (prompt, o) => ask('point', prompt, o), getNumber = (prompt, o) => ask('number', prompt, o), getOpt = (prompt, list, d) => ask('opt', prompt, {opts: list, def: d});
 // Objects of the right kind from the preselection, or ask for a selection ended by Enter
-async function selectObjs(filter, what, min = 1) {
+async function selectObjs(filter, what, min = 1, opts) {
   const pick = () => selObjs.map(byId).filter(o => o && shown(o) && !locked(o) && filter(o));
   let L = pick(); if (L.length >= min) return L;
   // Too few preselected (often just the object created last): start from an empty selection, so that the order of the
   // clicks is the order of the objects (Loft sections, Sweep rail then profile, MatchSrf target then reference)
   if (selObjs.length) { selObjs = []; selCV.clear(); objs.forEach(refresh); ui(); }
-  for (;;) { if (await ask('sel', 'Sélectionnez ' + what) === null) return null; L = pick(); if (L.length >= min) return L;
+  for (;;) { if (await ask('sel', 'Sélectionnez ' + what + (opts?.edges ? ' (un bord de surface compte comme une courbe)' : ''), opts) === null) return null; L = pick(); if (L.length >= min) return L;
     hint(`Sélectionnez ${what} : ${L.length} sur ${min} au minimum.`, 'err'); }
 }
 // CVs if some are selected, otherwise objects
@@ -2814,7 +2818,7 @@ async function runCmd(name) {
   if (!c.norepeat) lastCmd = c.name;
   const tok = ++cmdTok; curCmd = c.name; setPrompt(c.name);
   try { await c.run(); } catch (err) { console.error(err); hint(`${c.name} : ${err.message}`, 'err'); }
-  finally { if (tok === cmdTok) { curCmd = null; if (pending) answer(null); setPrompt(); } }
+  finally { if (tok === cmdTok) { curCmd = null; if (pending) answer(null); setPrompt(); } dropTmpEdges(); }
 }
 function cancelCmd() { cmdTok++; if (pending) answer(null); curCmd = null; dirLock = null; setPrompt(); }
 // Enter, Space or a simple right click
@@ -2922,32 +2926,32 @@ defCmd('Cylinder', ['Cylindre'], 'Cylindre (centre, rayon, hauteur)', async () =
   const b = add(c, mul(cp.e1, r)); add1(mkSurf(revolve({p: 1, k: [0, 0, 1, 1], cv: [[...b, 1], [...add(b, mul(cp.n, h)), 1]]}, c, cp.n), 'Cylindre'), 'Cylindre créé.'); });
 defCmd('CarBase', ['BaseVoiture', 'Voiture'], 'Ajoute la base de voiture d’exemple', () => { const L = carTemplate(); addMany(L, 'Base voiture ajoutée.'); selObjs = [L[0].id]; objs.forEach(refresh); ui(); frame(); });
 defCmd('Loft', ['Lissage'], 'Surface passant par des courbes de section', async () => {
-  const cs = await selectObjs(isGeoCrv, 'les courbes de section dans l’ordre', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes de section dans l’ordre', 2, EDG); if (!cs) return;
   card('Loft', `${cs.length} courbes. Les directions sont alignées automatiquement.`, [['loftMode', 'Style', 'sel', [['through', 'Normal (passe par les courbes)'], ['loose', 'Lâche (courbes = points de contrôle)']]], ['loftDeg', 'Degré transversal', 'number']], () => {
     closeCard(); const h = {through: prefs.loftMode === 'through', deg: clamp(Math.round(prefs.loftDeg), 1, 5)}, o = mkSurf(HIST.loft(cs, h), 'Loft');
     add1(o, 'Loft créé (historique : il suit ses courbes).'); setHist(o, 'loft', cs, h); }); });
 defCmd('NetworkSrf', ['Réseau', 'Reseau'], 'Surface à partir d’un réseau de courbes croisées (Gordon)', async () => {
-  const cs = await selectObjs(isGeoCrv, 'les courbes du réseau (2 directions)', 4); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes du réseau (2 directions)', 4, EDG); if (!cs) return;
   hint('Calcul de la surface de réseau…'); await new Promise(r => setTimeout(r, 20));
   const r = networkSrf(cs); if (r.err) return hint('NetworkSrf : ' + r.err + '.', 'err');
   const o = mkSurf(r.srf, 'Surface de réseau'); add1(o, `Surface de réseau créée (${r.nu} × ${r.nv} courbes, écart max aux courbes ${fx(r.dev * 1000, 2)} mm).`); setHist(o, 'network', cs); });
 defCmd('EdgeSrf', ['Bords', 'SurfaceBords'], 'Surface à partir de 2 ou 4 courbes de bord', async () => {
-  const cs = await selectObjs(isGeoCrv, '2 ou 4 courbes de bord', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, '2 ou 4 courbes de bord', 2, EDG); if (!cs) return;
   if (cs.length === 2) { const o = mkSurf(HIST.edge2(cs), 'Surface de bords'); add1(o, 'Surface réglée entre 2 bords créée.'); return setHist(o, 'edge2', cs); }
   if (!need(cs.length === 4, cs.length === 3 ? 'EdgeSrf à 3 bords non pris en charge : ajoutez un 4e bord ou utilisez NetworkSrf.' : 'EdgeSrf : sélectionnez 2 ou 4 courbes.')) return;
   const {srf, gap} = coons(cs), o = mkSurf(srf, 'Surface de bords'); add1(o, gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} m : accrochez les extrémités.` : 'Surface de bords créée.'); setHist(o, 'edge4', cs); });
 defCmd('Revolve', ['Révolution', 'Revolution'], 'Révolution d’une courbe autour d’un axe', async () => {
-  const cs = await selectObjs(isGeoCrv, 'les courbes à révolutionner'); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes à révolutionner', 1, EDG); if (!cs) return;
   const a = await getPoint('Début de l’axe de révolution'); if (!a) return;
   const b = await getPoint('Fin de l’axe de révolution', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe de longueur nulle.')) return;
   const ang = await getNumber('Angle de révolution (°)', {def: prefs.revAng}); if (ang === null) return; prefs.revAng = clamp(Math.abs(ang), 1, 360);
   const h = {a, d: sub(b, a), ang: prefs.revAng}, L = cs.map(c => mkSurf(HIST.revolve([c], h), 'Révolution')); addMany(L, 'Révolution créée.'); L.forEach((o, i) => setHist(o, 'revolve', [cs[i]], h)); });
 defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendiculairement au plan de la vue', async () => {
-  const cs = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!cs) return; const cp = active, base = crvAt(cs[0], 0);
+  const cs = await selectObjs(isGeoCrv, 'les courbes à extruder', 1, EDG); if (!cs) return; const cp = active, base = crvAt(cs[0], 0);
   const d = await getNumber(`Distance d’extrusion (selon la normale de ${cp.name})`, {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), cp.n) || dist(q, base)}); if (d === null) return;
   if (!need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d; const h = {v: mul(cp.n, d)}, L = cs.map(c => mkSurf(HIST.extrude([c], h), 'Extrusion')); addMany(L, 'Extrusion créée.'); L.forEach((o, i) => setHist(o, 'extrude', [cs[i]], h)); });
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
-  const cs = await selectObjs(isGeoCrv, 'le rail puis le profil', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'le rail puis le profil', 2, EDG); if (!cs) return;
   const o = mkSurf(HIST.sweep1([cs[0], cs[1]]), 'Balayage'); add1(o, cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); setHist(o, 'sweep1', [cs[0], cs[1]]); });
 const LINK_G = [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)'], ['G3', 'Fluide (G3)']];
 defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G3, rondeur réglable) entre deux bords : il est maintenu quand l’une des surfaces change', async () => {
@@ -2976,6 +2980,31 @@ defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historiq
   const L = await selectObjs(o => (isSrf(o) && !!o.hist) || !!o.proj, 'les surfaces ou courbes projetées dont arrêter l’historique'); if (!L) return;
   L.forEach(o => { delete o.hist; delete o.proj; }); ui(); record(`Historique arrêté sur ${L.length} objet(s).`); });
 // DupEdge (Rhino): the natural edges of surfaces as exact curves (the edge's row of control points and its knots)
+const EDG = {edges: true};
+// A surface edge used as a curve (Loft, Sweep, Blend…): picked like a curve, it becomes a temporary curve for the command,
+// dropped when the command ends (what was built from it stays). A curve lying on the edge: Rhino's selection menu.
+function edgePickNear(p, e, maxd = 12) { const r = edgeAt(p, e); return r && r.d < maxd && !(r.o.trims && r.o.trims.length) && !locked(r.o) ? r : null; }
+function edgeTmp(r) { const k = r.o.id + ':' + r.e; let c = objs.find(o => o.tmpEdge === k); if (c) return c;
+  c = mkCurve(edgeCurve(r.o, r.e), `Bord ${EDGE_N[r.e]} de ${r.o.name}`); Object.assign(c, {tmpEdge: k, color: '#b4e61e', colorBy: 'object', layer: r.o.layer, sym: !!r.o.sym});
+  objs.push(c); refresh(c); return c; }
+function dropTmpEdges() { const L = objs.filter(o => o.tmpEdge); if (!L.length) return; const ids = new Set(L.map(o => o.id));
+  objs = objs.filter(o => !o.tmpEdge); selObjs = selObjs.filter(i => !ids.has(i)); L.forEach(refresh); markEdges([]);
+  let k = 0; for (const o of objs) if (o.hist && o.hist.ids.some(i => ids.has(i))) { delete o.hist; k++; } // built on an edge: no live history
+  if (k) hint($('#hint').textContent.replace(/ ?\(historique[^)]*\)/, '') + ' Construit sur un bord de surface : sans historique.', 'ok');
+  if (hist[hi]) hist[hi] = snapshot(); persist(); ui(); }
+function selMenu(e, items) { return new Promise(res => { const m = document.createElement('div'); m.className = 'selmenu'; m.setAttribute('role', 'menu');
+  m.innerHTML = '<div class="smt">Menu de sélection</div>' + items.map((it, i) => `<button type="button" role="menuitem" data-i="${i}">${esc(it.t)}</button>`).join('');
+  document.body.appendChild(m); const W = m.offsetWidth, H = m.offsetHeight;
+  Object.assign(m.style, {left: Math.min(e.clientX + 10, innerWidth - W - 4) + 'px', top: Math.min(e.clientY + 10, innerHeight - H - 4) + 'px'});
+  const done = v => { m.remove(); removeEventListener('keydown', key, true); removeEventListener('pointerdown', out, true); items.forEach(it => it.leave?.()); res(v); };
+  const key = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); done(null); } };
+  const out = ev => { if (!m.contains(ev.target)) { ev.stopPropagation(); ev.preventDefault(); done(null); } };
+  m.querySelectorAll('button').forEach(b => { const it = items[+b.dataset.i]; b.onmouseenter = b.onfocus = () => it.hover?.(); b.onmouseleave = b.onblur = () => it.leave?.(); b.onclick = () => done(it.v); });
+  setTimeout(() => { addEventListener('keydown', key, true); addEventListener('pointerdown', out, true); }); m.querySelector('button').focus(); }); }
+// what a click picks when edges count as curves: 'c' (the curve), 'e' (the edge) or null; the menu only when both are as near
+function crvOrEdge(e, c, r) { if (!r) return Promise.resolve(c ? 'c' : null); if (!c || c.o.tmpEdge || c.d > r.d + 4) return Promise.resolve('e'); if (r.d > c.d + 4) return Promise.resolve('c');
+  return selMenu(e, [{t: `Courbe « ${c.o.name} »`, v: 'c'}, {t: `Bord de surface (« ${r.o.name} »)`, v: 'e', hover: () => markEdges([{...r, c: '#b4e61e'}]), leave: () => markEdges([])}, {t: 'Aucun', v: null}]); }
+const edgeHover = (p, e) => { if (!pending?.edges) return; const r = edgePickNear(p, e), c = r && crvPickAt(p, e, 12); markEdges(r && !(c && !c.o.tmpEdge && c.d + 4 < r.d) ? [{...r, c: '#b4e61e'}] : []); };
 function edgeCurve(s, e) { const R = edgeRows(s, e); return {p: R.ap, k: R.aU.slice(), cv: [...Array(R.na)].map((_, k) => R.get(0, k).slice())}; }
 defCmd('DupEdge', ['ExtraireBord', 'Bordure', 'DupliquerBord', 'ExtraireBordure'], 'Extrait des bords de surfaces en courbes exactes (Maj+clic : plusieurs bords à la suite)', async () => {
   let L = [];
@@ -3851,8 +3880,8 @@ function crvD2(c, t) { const [a, b] = dom(c.k, c.p, c.cv.length), u = a + (b - a
   return [C.slice(0, 3), mul(C1, L), mul(C2, L * L)]; }
 const curvVec = (d1, d2) => { const s = dot(d1, d1); return s < 1e-30 ? [0, 0, 0] : mul(sub(d2, mul(d1, dot(d2, d1) / s)), 1 / s); }; // curvature vector (towards the centre, length 1/R)
 // The curve under the cursor (screen distance), with the normalised parameter of the nearest point
-function crvPickAt(p, e, maxd = 12) { const m = ndc(p, e), scr = q => { const s = proj(p, q, m); return s[2] < 1 ? Math.hypot(s[0] - m.px, s[1] - m.py) : Infinity; }; let best = null;
-  for (const o of objs) { if (!isGeoCrv(o) || !shown(o) || locked(o)) continue; const N = 120; let bt = 0, bd = Infinity;
+function crvPickAt(p, e, maxd = 12, only) { const m = ndc(p, e), scr = q => { const s = proj(p, q, m); return s[2] < 1 ? Math.hypot(s[0] - m.px, s[1] - m.py) : Infinity; }; let best = null;
+  for (const o of only ? [only] : objs) { if (!isGeoCrv(o) || !shown(o) || locked(o)) continue; const N = 120; let bt = 0, bd = Infinity;
     for (let i = 0; i <= N; i++) { const d = scr(crvAt(o, i / N)); if (d < bd) { bd = d; bt = i / N; } }
     let a = Math.max(0, bt - 1 / N), b = Math.min(1, bt + 1 / N); for (let it = 0; it < 30; it++) { const t1 = b - (b - a) * .618, t2 = a + (b - a) * .618; if (scr(crvAt(o, t1)) < scr(crvAt(o, t2))) b = t2; else a = t1; }
     const t = (a + b) / 2, d = scr(crvAt(o, t)); if (d < maxd && (!best || d < best.d)) best = {o, t, q: crvAt(o, t).slice(0, 3), d}; }
@@ -3972,7 +4001,7 @@ function crvSnapT(o, t, p, e, mid) { if (!osnapOn) return {t}; const m = ndc(p, 
   for (const [c, n] of [[0, 'Bout'], [1, 'Bout'], ...(mid ? [[crvMidT(o), 'Milieu']] : [])]) { const q = proj(p, crvAt(o, c), m); if (q[2] >= 1) continue;
     const d = Math.hypot(q[0] - m.px, q[1] - m.py); if (d < 14 && (!best || d < best.d)) best = {t: c, snap: n, d}; }
   return best || {t}; }
-function crvPickSnap(p, e) { const h = crvPickAt(p, e, 16); if (!h || pending?.snap === false) return h; const s = crvSnapT(h.o, h.t, p, e, pending?.mid);
+function crvPickSnap(p, e, only) { const h = crvPickAt(p, e, only ? 1e9 : 16, only); if (!h || pending?.snap === false) return h; const s = crvSnapT(h.o, h.t, p, e, pending?.mid);
   return {...h, t: s.t, q: crvAt(h.o, s.t).slice(0, 3), snap: s.snap}; }
 function pickMarks(h, e) { for (const c of pickG.children.slice()) { pickG.remove(c); c.geometry?.dispose(); if (!(c.material.map && lblTex.has(c.material.map))) c.material.dispose(); }
   const L = [...(pending?.keep || [])], m = h && (pending?.mark ? pending.mark(h) : {q: h.q}); if (m) L.push(m);
@@ -4041,8 +4070,8 @@ function blendHandles(oA, oB, S, make, onEnd) { return {view() { const c = make(
     up() { penTip(null); }}; }
 defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord', 'AjusterRaccord'], 'Courbe de raccord entre deux courbes, réglable comme dans Rhino : continuité G0 à G4 de chaque côté, points glissés dans la vue', async () => {
   const endOf = h => crvAt(h.o, h.t > .5 ? 1 : 0).slice(0, 3);
-  const a = await pickCrv('Point 1 : première courbe, cliquez près du bout à raccorder', {snap: false, mark: h => ({q: endOf(h), t: '1'})}); if (!a) return;
-  const b = await pickCrv('Point 2 : seconde courbe, cliquez près du bout', {snap: false, keep: [{q: endOf(a), t: '1'}], mark: h => h.o === a.o ? {q: endOf(a), t: '1'} : {q: endOf(h), t: '2'}}); if (!b) return;
+  const a = await pickCrv('Point 1 : première courbe, cliquez près du bout à raccorder', {snap: false, edges: true, mark: h => ({q: endOf(h), t: '1'})}); if (!a) return;
+  const b = await pickCrv('Point 2 : seconde courbe, cliquez près du bout', {snap: false, edges: true, keep: [{q: endOf(a), t: '1'}], mark: h => h.o === a.o ? {q: endOf(a), t: '1'} : {q: endOf(h), t: '2'}}); if (!b) return;
   if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
   const S = {tA: a.t > .5 ? 1 : 0, tB: b.t > .5 ? 1 : 0, gA: +(prefs.blG1 ?? 2), gB: +(prefs.blG2 ?? 2), bA: 1, bB: 1, lim: prefs.blLim === 'oui', join: prefs.blJoin === 'oui', comb: prefs.blComb !== 'non'};
   S.sA = S.tA ? 1 : -1; S.sB = S.tB ? 1 : -1; // the blend leaves each curve past its end
@@ -4065,7 +4094,7 @@ defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord
 defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder'], 'Raccorde le bout d’une courbe à une autre courbe en G0 à G4, avec aperçu (la courbe à changer est modifiée)', async () => {
   // Point 1 is taken where it is clicked, like point 2: anywhere on the curve, sticking to its ends and middle (Osnap)
   const a = await pickCrv('Point 1 : courbe à modifier, cliquez le point qui bougera (aimants : bouts et milieu)', {mid: true, mark: h => ({q: h.q, t: '1'})}); if (!a) return;
-  const P1 = a.q, b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
+  const P1 = a.q, b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, edges: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
   if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
   // As in Rhino's blend adjustment (the user's reference): curve 1 is kept as it is up to point 1, the part past it is dropped,
   // and a new curve leaves point 1 for point 2, with the chosen continuity on each side (G0 to G4) and bulge handles on the tangents.
@@ -4282,7 +4311,7 @@ defCmd('RemoveKnot', ['RetirerNœud', 'RetirerNoeud', 'SupprimerNœud'], 'Retire
     refresh(o, true); }
   selCV.clear(); record('Nœud retiré.'); });
 defCmd('TweenCurves', ['CourbesIntermédiaires', 'Intercaler', 'Interpoler courbes'], 'Courbes intermédiaires entre deux courbes : une transition régulière de l’une à l’autre', async () => {
-  const L = await selectObjs(isGeoCrv, 'deux courbes', 2); if (!L) return; const k = await getNumber('Nombre de courbes intermédiaires', {def: prefs.tweenN ?? 3}); if (k === null) return; const N = clamp(Math.round(k), 1, 100); prefs.tweenN = N;
+  const L = await selectObjs(isGeoCrv, 'deux courbes', 2, EDG); if (!L) return; const k = await getNumber('Nombre de courbes intermédiaires', {def: prefs.tweenN ?? 3}); if (k === null) return; const N = clamp(Math.round(k), 1, 100); prefs.tweenN = N;
   const [A, B] = compat(orientChain([L[0], L[1]])), out = [];
   for (let i = 1; i <= N; i++) { const f = i / (N + 1); out.push(copyLook(mkCurve({p: A.p, k: A.k.slice(), cv: A.cv.map((q, j) => [...lerp(q, B.cv[j], f), (q[3] ?? 1) + ((B.cv[j][3] ?? 1) - (q[3] ?? 1)) * f])}, 'Intermédiaire'), L[0])); }
   addMany(out, `${N} courbe(s) intermédiaire(s).`); });
@@ -4458,8 +4487,8 @@ defCmd('CutPlane', ['PlanDeCoupe', 'PlanCoupe'], 'Plan de coupe à travers les o
 // Arc-length point of a rail at fraction f
 const arcTable = c => { const N = 400, S = [0]; let q0 = crvAt(c, 0); for (let i = 1; i <= N; i++) { const q = crvAt(c, i / N); S.push(S[i - 1] + dist(q, q0)); q0 = q; } return f => { const L = S[N] * clamp(f, 0, 1); let i = 1; while (i < N && S[i] < L) i++; const a = S[i - 1], b = S[i]; return (i - 1 + (b > a ? (L - a) / (b - a) : 0)) / N; }; };
 defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le profil glisse en s’appuyant sur les deux rails (plusieurs profils : la forme passe de l’un à l’autre)', async () => {
-  const a = await pickCrv('Premier rail'); if (!a) return; const b = await pickCrv('Second rail'); if (!b) return; if (a.o === b.o) return hint('Deux rails différents.', 'err');
-  const prs = await selectObjs(o => isGeoCrv(o) && o !== a.o && o !== b.o, 'les profils (un ou plusieurs)'); if (!prs) return;
+  const a = await pickCrv('Premier rail', EDG); if (!a) return; const b = await pickCrv('Second rail', EDG); if (!b) return; if (a.o === b.o) return hint('Deux rails différents.', 'err');
+  const prs = await selectObjs(o => isGeoCrv(o) && o !== a.o && o !== b.o, 'les profils (un ou plusieurs)', 1, EDG); if (!prs) return;
   const [R1, R2] = orientChain([a.o, b.o]), f1 = arcTable(R1), f2 = arcTable(R2), near1 = q => dist(crvPt(R1, crvClosest(R1, q)), q);
   const P0 = prs.map(c => near1(crvAt(c, 0)) <= near1(crvAt(c, 1)) ? c : reverseCurve(c)), PC = compat(P0);
   const frame = (A, B, T) => { const X = sub(B, A), s = len(X), Z0 = sub(T, mul(X, dot(T, X) / (s * s))), Z = norm(Z0), Y = cross(Z, mul(X, 1 / s)); return {A, X, s, Y, Z}; };
@@ -4472,7 +4501,7 @@ defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le pro
     secs.push({p: PC[0].p, k: PC[0].k, cv: lo.L.map((l, j) => { const m = l.map((x, d) => x + (hi.L[j][d] - x) * g); return [...add(F.A, add(mul(F.X, m[0]), add(mul(F.Y, m[1] * F.s), mul(F.Z, m[2] * F.s)))), m[3]]; })}); }
   add1(mkSurf(loft(secs, true, 3), 'Balayage 2 rails'), `Balayage sur 2 rails (${prs.length} profil(s)).`); });
 defCmd('RailRevolve', ['RévolutionRail', 'RevolutionRail'], 'Révolution d’un profil autour d’un axe, sa taille suivant un rail', async () => {
-  const pr = await pickCrv('Courbe profil'); if (!pr) return; const rl = await pickCrv('Rail (le profil s’y appuie)'); if (!rl) return; if (pr.o === rl.o) return hint('Profil et rail différents.', 'err');
+  const pr = await pickCrv('Courbe profil', EDG); if (!pr) return; const rl = await pickCrv('Rail (le profil s’y appuie)', EDG); if (!rl) return; if (pr.o === rl.o) return hint('Profil et rail différents.', 'err');
   const a = await getPoint('Début de l’axe'); if (!a) return; const b = await getPoint('Fin de l’axe', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe nul.')) return;
   const A = norm(sub(b, a)), ht = q => dot(sub(q, a), A), rv = q => sub(sub(q, a), mul(A, ht(q))), prof = pr.o, rail = rl.o;
   const E = [crvAt(prof, 0), crvAt(prof, 1)].sort((x, y) => dist(crvAt(rail, crvClosest(rail, x)), x) - dist(crvAt(rail, crvClosest(rail, y)), y))[0], r0 = len(rv(E)); if (!need(r0 > 1e-9, 'Le profil doit toucher le rail hors de l’axe.')) return;
@@ -4482,16 +4511,16 @@ defCmd('RailRevolve', ['RévolutionRail', 'RevolutionRail'], 'Révolution d’un
     secs.push({p: prof.p, k: prof.k, cv: prof.cv.map(q => { const v = rv(q); return [...add(add(a, mul(A, ht(q) + dh)), add(mul(Xr, dot(v, X0) * k), mul(Yr, dot(v, Y0)))), q[3] ?? 1]; })}); }
   add1(mkSurf(loft(secs, true, 3), 'Révolution sur rail'), 'Révolution sur rail créée.'); });
 defCmd('ExtrudeCrvAlongCrv', ['ExtrusionSurCourbe', 'ExtruderLeLong'], 'Extrusion d’une courbe le long d’un chemin (translation, sans rotation)', async () => {
-  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const h = await pickCrv('Chemin (cliquez près de son départ)'); if (!h) return;
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder', 1, EDG); if (!L) return; const h = await pickCrv('Chemin (cliquez près de son départ)', EDG); if (!h) return;
   const path = h.t > .5 ? reverseCurve(h.o) : h.o, P0 = path.cv[0], out = L.filter(c => c !== h.o).map(c => mkSurf({pu: path.p, pv: c.p, ku: path.k.slice(), kv: c.k.slice(), cv: path.cv.map(r => c.cv.map(q => [...add(q, sub(r, P0)), (q[3] ?? 1) * (r[3] ?? 1)]))}, 'Extrusion le long'));
   addMany(out, `${out.length} extrusion(s) le long du chemin.`); });
 defCmd('ExtrudeCrvToPoint', ['ExtrusionVersPoint', 'ExtruderVersPoint', 'Cône libre'], 'Extrusion d’une courbe jusqu’à un point (pointe)', async () => {
-  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const q = await getPoint('Point de la pointe'); if (!q) return;
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder', 1, EDG); if (!L) return; const q = await getPoint('Point de la pointe'); if (!q) return;
   addMany(L.map(c => mkSurf({pu: 1, pv: c.p, ku: [0, 0, 1, 1], kv: c.k.slice(), cv: [c.cv.map(x => x.slice()), c.cv.map(x => [...q, x[3] ?? 1])]}, 'Extrusion vers un point')), `${L.length} extrusion(s) vers le point.`); });
 // signed area of a closed curve in the plane of normal N (> 0: counter-clockwise seen from N)
 const areaN = (c, N) => { const P = samples(c, 200), e1 = perpOf(N), e2 = cross(N, e1); let s = 0; for (let i = 0; i < P.length - 1; i++) { const a = [dot(P[i], e1), dot(P[i], e2)], b = [dot(P[i + 1], e1), dot(P[i + 1], e2)]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
 defCmd('ExtrudeCrvTapered', ['ExtrusionDépouille', 'ExtrusionConique', 'Dépouille'], 'Extrusion avec un angle de dépouille (la section se resserre ou s’élargit)', async () => {
-  const L = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!L) return; const cp = active, base = crvAt(L[0], 0);
+  const L = await selectObjs(isGeoCrv, 'les courbes à extruder', 1, EDG); if (!L) return; const cp = active, base = crvAt(L[0], 0);
   const d = await getNumber('Distance d’extrusion', {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), crvN(L[0])) || dist(q, base)}); if (d === null || !need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d;
   const ang = await getNumber('Angle de dépouille (°, positif = se resserre)', {def: prefs.taper ?? 5}); if (ang === null) return; prefs.taper = ang;
   const out = L.map(c => { const N = crvN(c), inward = isClosedCrv(c) ? (areaN(c, N) > 0 ? 1 : -1) : 1, off = Math.abs(d) * Math.tan(ang * Math.PI / 180) * inward, top0 = Math.abs(off) > 1e-12 ? offsetCrv(c, off, N) : c;
@@ -4571,7 +4600,7 @@ defCmd('Torus', ['Tore', 'Donut'], 'Tore : centre, grand rayon, rayon du tube', 
   const r = await getNumber('Rayon du tube', {def: R / 4}); if (r === null || !need(r > 0, 'Rayon positif attendu.')) return; prefs.torR = R;
   add1(mkSurf(revolve(circleIn(add(c, mul(F.e1, R)), r, F.e1, F.n), c, F.n), 'Tore'), 'Tore créé.'); });
 defCmd('Pipe', ['Tuyau', 'Tube le long'], 'Tuyau de section ronde le long de courbes, bouts fermés ou ouverts', async () => {
-  const L = await selectObjs(isGeoCrv, 'les courbes'); if (!L) return; let cap = prefs.pipeCap ?? 'Plat', r;
+  const L = await selectObjs(isGeoCrv, 'les courbes', 1, EDG); if (!L) return; let cap = prefs.pipeCap ?? 'Plat', r;
   for (;;) { const v = await getNumber(`Rayon du tuyau (Bouts=${cap})`, {def: prefs.pipeR ?? .02, opts: ['Bouts']}); if (v === null) return; if (v === 'Bouts') { cap = cap === 'Plat' ? 'Aucun' : 'Plat'; continue; } if (!(v > 0)) { hint('Rayon positif attendu.', 'err'); continue; } r = v; break; }
   prefs.pipeR = r; prefs.pipeCap = cap; const out = [];
   for (const c of L) { const [a, b] = dom(c.k, c.p, c.cv.length), [S, T0] = crvD(c, a, 1), t = norm(T0), e = perpOf(t), srf = sweep(circleIn(S, r, e, cross(t, e)), c), parts = [mkSurf(srf, 'Tuyau')];
@@ -5566,7 +5595,9 @@ for (const p of Object.values(panes)) {
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
     if (hdl) { const i = hdlAt(p, e); if (i >= 0) { hDrag = {i, p}; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; return; } }
     if (pending && pending.kind === 'dialog') return;
-    if (pending && pending.kind === 'crvpick') { const h = crvPickSnap(p, e); if (h) answer(h); else hint('Cliquez sur une courbe.', 'err'); return; }
+    if (pending && pending.kind === 'crvpick') { const h = crvPickSnap(p, e), r = pending.edges ? edgePickNear(p, e) : null, P = pending;
+      if (!h && !r) { hint(pending.edges ? 'Cliquez sur une courbe ou un bord de surface.' : 'Cliquez sur une courbe.', 'err'); return; }
+      crvOrEdge(e, h, r).then(v => { if (pending !== P) return; markEdges([]); if (v === 'c') answer(h); else if (v === 'e') answer(crvPickSnap(p, e, edgeTmp(r))); }); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     if (pending && pending.kind === 'objpick') { const h = crvPickAt(p, e) || srfHit(p, e); if (h) answer({...h, pane: h.pane || p}); else hint('Cliquez sur une courbe ou une surface.', 'err'); return; } // a curve within reach wins over the surface under it
     const ctrl = e.ctrlKey || e.metaKey;
@@ -5585,6 +5616,8 @@ for (const p of Object.values(panes)) {
     }
     // In Wireframe a surface shows only its edges and isocurves: a click inside it still picks it (soft hit), but a drag
     // from there draws a selection window instead of moving the surface
+    if (collecting() && pending.edges) { const r = edgePickNear(p, e); if (r) { const c = crvPickAt(p, e, 12), ev0 = {shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey};
+      crvOrEdge(e, c, r).then(v => { if (!collecting() || !v) return; markEdges([]); selectIds([v === 'c' ? c.o.id : edgeTmp(r).id], ev0); objs.forEach(refresh); ui(); selCount(); }); return; } }
     let h = objHit(p, e), soft = false;
     if (!h) { h = objHit(p, e, o => isSrf(o), 1 << L_PICKSRF); soft = !!h; }
     if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey, soft}; el.setPointerCapture(e.pointerId);
@@ -5606,6 +5639,7 @@ for (const p of Object.values(panes)) {
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (pending && pending.kind === 'crvpick' && e.buttons === 0) pickMarks(crvPickSnap(p, e), e);
+    if (pending?.edges && e.buttons === 0 && (pending.kind === 'crvpick' || pending.kind === 'sel')) edgeHover(p, e);
     if (!drag && !band && !press && e.buttons === 0) { const g = gzHit(p, e); gzSetHot(g); el.style.cursor = g ? 'pointer' : ''; }
     if (press && press.p === p && press.soft && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) { // drag from inside a wireframe surface: window
       clearTimeout(press.t); band = {p, x: press.x, y: press.y, r: el.getBoundingClientRect(), moved: true}; press = null; }
