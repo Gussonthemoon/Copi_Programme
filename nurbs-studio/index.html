@@ -187,6 +187,14 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
  #cmdprompt{max-width:45%}
  .sbar{grid-template-columns:repeat(auto-fill,32px);justify-content:start}.sbar .sep{display:none}
 }
+#tuto{position:absolute;right:8px;top:34px;z-index:5;width:min(330px,calc(100% - 16px));max-height:calc(100% - 44px);overflow-y:auto;background:var(--pan);border:1px solid var(--acc);border-radius:8px;padding:10px 12px;box-shadow:0 8px 24px #0008}
+#tuto[hidden]{display:none}#tuto.wide{width:min(620px,calc(100% - 16px))}#tuto h3{margin:0 28px 8px 0;font-size:14px;display:flex;align-items:center;gap:6px}#tuto .x{position:absolute;right:4px;top:4px;background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;min-width:28px;min-height:28px}
+#tuto p{margin:6px 0;font-size:12px;line-height:1.45}#tuto ol{margin:6px 0;padding-left:20px;font-size:12px;line-height:1.45}#tuto li{margin:3px 0}#tuto .tanim{width:100%;height:auto;background:var(--bg);border-radius:6px;border:1px solid var(--line)}
+#tuto .glist{display:flex;flex-direction:column;gap:4px;margin:8px 0}#tuto .gi{display:grid;grid-template-columns:22px 1fr auto auto;gap:6px;align-items:center;font-size:12px}#tuto .gi .b{padding:3px 8px}
+#tuto .ptest{position:relative}#tuto canvas{width:100%;height:90px;background:var(--bg);border:1px dashed var(--line);border-radius:6px;touch-action:none;display:block}#tuto #pOut{font-size:11px;color:var(--mut)}
+#tuto .mut,#opts .mut{color:var(--mut)}svg.penov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
+#penTip{position:fixed;z-index:30;pointer-events:none;background:#111c;color:#fff;font-size:11px;padding:3px 7px;border-radius:5px;white-space:nowrap}
+#opts .gest{display:flex;flex-direction:column;gap:6px;margin-top:6px}#opts .gest>div{display:flex;gap:8px;align-items:center;font-size:12px}#opts .row.nt{display:grid;grid-template-columns:16px 1fr auto auto;gap:4px;align-items:center}#opts .row.nt input{width:100%}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -234,6 +242,7 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
   </div>
   <div id="band"></div>
   <div id="opts" role="dialog" aria-label="Options de la commande"></div>
+  <div id="tuto" role="dialog" aria-label="Mini tuto" hidden></div>
   <div id="vmenu" role="menu" aria-label="Mode d’affichage de la vue" hidden></div>
 </main>
 <aside id="right">
@@ -1685,7 +1694,7 @@ function fitGrid(F, nu, nv, pu, pv) {
 const reverseCurve = c => { const s = c.k[0] + c.k[c.k.length - 1]; return {...c, cv: c.cv.slice().reverse(), k: c.k.slice().reverse().map(x => s - x)}; };
 
 /* =================== SCENE DATA =================== */
-let objs = [], nextId = 1, selObjs = [], selCV = new Set(), pointsOn = new Set();
+let objs = [], nextId = 1, selObjs = [], selCV = new Set(), pointsOn = new Set(), notes = []; // notes: the review marks drawn with the pen (Remarques)
 const COLORS = ['#c9ced6', '#d24c4c', '#3f7fd8', '#e0a43c', '#57b97a', '#9a6ad6', '#2a2d31'];
 const byId = id => objs.find(o => o.id === id);
 const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -2134,7 +2143,7 @@ function rebuildBatch() { clearBatch(); if (objs.length < BATCH_MIN) return req(
 /* =================== HISTORY / STORAGE =================== */
 let hist = [], hi = -1;
 const SKEY = 'atelier-nurbs-scene-v2'; // v2: Z up (v1 scenes were Y up)
-function snapshot() { return JSON.stringify({v: 3, objs, nextId, layers, curLayer}); }
+function snapshot() { return JSON.stringify({v: 3, objs, nextId, layers, curLayer, notes}); }
 const yToZ = q => [q[0], -q[2], q[1], q[3]];
 function migrateYup(list) { for (const o of list) o.cv = o.type === 'curve' ? o.cv.map(yToZ) : o.cv.map(r => r.map(yToZ)); return list; }
 function record(msg) {
@@ -2143,7 +2152,7 @@ function record(msg) {
   persist(); if (msg) hint(msg, 'ok'); ui();
 }
 const persist = () => { try { localStorage.setItem(SKEY, hist[hi]); } catch (e) {} }; // the autosave follows undo and redo too
-function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; layers = d.layers || []; curLayer = d.curLayer ?? curLayer; adoptLayers(objs); selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
+function restore(s) { const d = JSON.parse(s); objs = d.objs; nextId = d.nextId; notes = Array.isArray(d.notes) ? d.notes : []; drawNotes(); layers = d.layers || []; curLayer = d.curLayer ?? curLayer; adoptLayers(objs); selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id); refreshAll(); }
 function undo() { if (hi > 0) { gzOff.key = ''; restore(hist[--hi]); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
 function redo() { if (hi < hist.length - 1) { gzOff.key = ''; restore(hist[++hi]); persist(); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
 
@@ -3427,12 +3436,12 @@ defCmd('Delete', ['Supprimer', 'Effacer'], 'Supprime la sélection (Suppr)', () 
 defCmd('CopyToClipboard', ['Copier presse-papiers'], 'Copie dans le presse-papiers de l’atelier (Ctrl+C)', () => copySel(false), {norepeat: true});
 defCmd('Cut', ['Couper'], 'Coupe (Ctrl+X)', () => copySel(true), {norepeat: true});
 defCmd('Paste', ['Coller'], 'Colle en place (Ctrl+V)', () => paste(), {norepeat: true});
-defCmd('New', ['Nouveau'], 'Nouvelle scène vide (Ctrl+N)', () => { objs = []; selObjs = []; selCV.clear(); pointsOn.clear(); layers = []; adoptLayers([]); lySel = curLayer; refreshAll(); record('Nouvelle scène (Ctrl+Z pour revenir).'); }, {norepeat: true});
+defCmd('New', ['Nouveau'], 'Nouvelle scène vide (Ctrl+N)', () => { objs = []; notes = []; drawNotes(); selObjs = []; selCV.clear(); pointsOn.clear(); layers = []; adoptLayers([]); lySel = curLayer; refreshAll(); record('Nouvelle scène (Ctrl+Z pour revenir).'); }, {norepeat: true});
 defCmd('Open', ['Ouvrir'], 'Ouvre une scène .json ou un fichier .step (Ctrl+O)', () => { fileMode = 'open'; $('#fileIn').click(); }, {norepeat: true});
 defCmd('Import', ['Importer'], 'Ajoute un fichier .step ou .json à la scène', () => card('Import', 'Lit les surfaces B-spline (rationnelles ou non) et les plans, les faces découpées et les courbes. Unités converties en mètres.',
   [['stepUp', 'Axe vertical du fichier STEP', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => { closeCard(); fileMode = 'import'; $('#fileIn').click(); }, 'Choisir un fichier…'), {norepeat: true});
 defCmd('Save', ['Enregistrer'], 'Enregistre la scène en JSON (Ctrl+S)', () => modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts, calques, couleurs et matériaux, Z vers le haut), rechargeable avec Open. La scène est aussi sauvegardée automatiquement dans ce navigateur.',
-  JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer}), 'scene-nurbs.json', 'application/json'), {norepeat: true});
+  JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer, notes}), 'scene-nurbs.json', 'application/json'), {norepeat: true});
 defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte en STEP AP214/AP203, IGES ou OBJ', () => card('Export', 'STEP : faces B-rep exactes et découpes ; AP214 garde couleurs et calques. IGES : entités 126/128/144, couleurs, calques en niveaux. OBJ : maillage, un groupe par calque. Symétries incluses, unité : mètre.',
   [['expFmt', 'Format', 'sel', [['step214', 'STEP AP214 (automobile)'], ['step203', 'STEP AP203'], ['iges', 'IGES 5.3'], ['obj', 'OBJ (maillage)']]], ['stepUp', 'Axe vertical (STEP)', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => {
     if (!objs.some(shown)) return hint('Rien à exporter (objets ou calques masqués).', 'err'); closeCard(); const f = prefs.expFmt;
@@ -3693,6 +3702,8 @@ function make2D(L, opt) {
     d.vis.forEach(P => prim.push({k: 'line', p: P.map(T2), w: lw.v, c: col.ln}));
     d.fills.forEach(P => prim.push({k: 'poly', p: P.map(T2), fill: col.ln}));
     d.texts.forEach(t => { const p = T2(t.p); prim.push({k: 'text', x: p[0], y: p[1], s: t.s, size: Math.max(2.5, t.h * s), rot: t.rot, c: col.tx, mid: true}); });
+    if (opt.notes !== false && notesShown()) notes.forEach((nt, k) => { const P2 = q => T2([dot(q, v.x), dot(q, v.y)]); nt.S.forEach(S => prim.push({k: 'line', p: S.map(P2), w: .3, c: '#e0342b'})); // review marks, in red, with their number
+      const a = P2(nt.S[0][0]); prim.push({k: 'text', x: a[0] - 1.5, y: a[1] - 1.5, s: String(k + 1) + (nt.txt ? ' ' + nt.txt : ''), size: 2.8, c: '#e0342b', bold: true}); });
     prim.push({k: 'text', x: cx, y: M + ch * Math.floor(i / cols) + ch - 4, s: v.name, size: 3.5, c: col.tx, bold: true, mid: true, anchor: 'middle'}); });
   // title block
   const bw = 150, bx = W - M - bw, by = H - M - TB, dt = new Date(), date = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
@@ -3792,9 +3803,12 @@ defCmd('Fillet', ['FilletCrv', 'CongéCourbes', 'CongeCourbes', 'Arrondi', 'Arro
   prefs.filletR = r; prefs.filletJoin = J ? 'oui' : 'non'; prefs.filletTrim = A ? 'oui' : 'non';
   const c1 = await pickCrv('Première courbe (cliquez sur la partie à garder)'); if (!c1) return; const c2 = await pickCrv('Seconde courbe (partie à garder)'); if (!c2) return;
   if (c1.o === c2.o) return hint('Choisissez deux courbes différentes.', 'err');
-  const {t1, t2, e1, e2, s1, s2, d1, d2} = crvCorner(c1, c2);
-  if (r === 0) return finishFillet(c1.o, c2.o, keepPart(c1.o, t1, c1.t), keepPart(c2.o, t2, c2.t), null, J, true, 'Coin vif');
-  if (Math.abs(dot(d1, d2)) > .9999) return hint('Courbes parallèles : pas de congé possible.', 'err');
+  if (r === 0) { const {t1, t2} = crvCorner(c1, c2); return finishFillet(c1.o, c2.o, keepPart(c1.o, t1, c1.t), keepPart(c2.o, t2, c2.t), null, J, true, 'Coin vif'); }
+  const f = filletArc(c1, c2, r); if (f.err) return hint(f.err, 'err');
+  finishFillet(c1.o, c2.o, keepPart(c1.o, f.u1, c1.t), keepPart(c2.o, f.u2, c2.t), f.arc, J, A, `Congé de rayon ${fmtNum(r)}`); });
+// The arc of radius r tangent to two picked curves {o, t: the side kept} near their corner: {u1, u2 (tangent parameters), arc} or {err}
+function filletArc(c1, c2, r) { const {t1, t2, e1, e2, s1, s2, d1, d2} = crvCorner(c1, c2);
+  if (Math.abs(dot(d1, d2)) > .9999) return {err: 'Courbes parallèles : pas de congé possible.'};
   const N = norm(cross(d1, d2)), side = (e, d) => dot(cross(N, e), d) > 0 ? 1 : -1, sg1 = side(e1, d2), sg2 = side(e2, d1); // offset of each curve towards the other's kept part
   const ctr = (o, t, sg) => { const [C, d] = crvD2(o, t); return add(C, mul(norm(cross(N, d)), sg * r)); };
   // first guess from the angle at the corner, then Gauss-Newton: both offset points are the same centre
@@ -3803,10 +3817,9 @@ defCmd('Fillet', ['FilletCrv', 'CongéCourbes', 'CongeCourbes', 'Arrondi', 'Arro
     const h = 1e-6, J1 = mul(sub(ctr(c1.o, u1 + h, sg1), ctr(c1.o, u1 - h, sg1)), 1 / (2 * h)), J2 = mul(sub(ctr(c2.o, u2 + h, sg2), ctr(c2.o, u2 - h, sg2)), -1 / (2 * h));
     const a = dot(J1, J1), b = dot(J1, J2), c = dot(J2, J2), g1 = dot(J1, F), g2 = dot(J2, F), det = a * c - b * b; if (Math.abs(det) < 1e-30) break;
     u1 = clamp(u1 - (c * g1 - b * g2) / det, 0, 1); u2 = clamp(u2 - (a * g2 - b * g1) / det, 0, 1); }
-  const C1 = ctr(c1.o, u1, sg1), C2 = ctr(c2.o, u2, sg2); if (dist(C1, C2) > Math.max(1e-6, r * 1e-4)) return hint('Pas de congé possible avec ce rayon entre ces courbes (trop grand ou courbes trop courtes).', 'err');
+  const C1 = ctr(c1.o, u1, sg1), C2 = ctr(c2.o, u2, sg2); if (dist(C1, C2) > Math.max(1e-6, r * 1e-4)) return {err: 'Pas de congé possible avec ce rayon entre ces courbes (trop grand ou courbes trop courtes).'};
   const c = mul(add(C1, C2), .5), x = norm(sub(crvAt(c1.o, u1), c)), y0 = norm(sub(crvAt(c2.o, u2), c)), yy = norm(cross(N, x)), y = dot(yy, y0) >= 0 ? yy : mul(yy, -1);
-  const arc = arcCrv(c, r, x, y, Math.acos(clamp(dot(x, y0), -1, 1)));
-  finishFillet(c1.o, c2.o, keepPart(c1.o, u1, c1.t), keepPart(c2.o, u2, c2.t), arc, J, A, `Congé de rayon ${fmtNum(r)}`); });
+  return {u1, u2, arc: arcCrv(c, r, x, y, Math.acos(clamp(dot(x, y0), -1, 1)))}; }
 function finishFillet(o1, o2, k1, k2, arc, J, A, msg, name = 'Congé') {
   if (A) { Object.assign(o1, {p: k1.p, k: k1.k, cv: k1.cv}); Object.assign(o2, {p: k2.p, k: k2.k, cv: k2.cv}); }
   if (J && A) { const r = joinCurves([k1, arc, k2].filter(Boolean), 1e-5); if (r) { const j = mkCurve(r.c, o1.name); for (const f of ['layer', 'color', 'colorBy']) if (o1[f] !== undefined) j[f] = o1[f];
@@ -4052,11 +4065,13 @@ defCmd('ChangeDegree', ['ChangerDegré', 'ChangerDegre', 'Degré'], 'Change le d
 // curve never moves by more than tol (a point of the curve is a weighted average of control points)
 defCmd('Fair', ['Adoucir', 'Fairing', 'Harmoniser'], 'Adoucit les courbes (courbure plus régulière) sans s’écarter de plus que la tolérance ; les bouts et leurs tangentes restent', async () => {
   const L = await selectObjs(o => isGeoCrv(o) && o.p >= 2, 'les courbes (degré 2 ou plus)'); if (!L) return; const tol = await getNumber('Écart maximal (m)', {def: prefs.fairTol ?? .0005}); if (tol === null) return; prefs.fairTol = tol;
-  for (const o of L) { if (o.cv.length < 7) Object.assign(o, refitCurve(o, 8, Math.max(o.p, 3)));
-    const P0 = o.cv.map(q => q.slice(0, 3)), P = P0.map(q => q.slice()), n = P.length;
-    for (let it = 0; it < 400; it++) for (let i = 2; i < n - 2; i++) { const d4 = add(add(P[i - 2], P[i + 2]), add(mul(add(P[i - 1], P[i + 1]), -4), mul(P[i], 6))); let q = sub(P[i], mul(d4, .06)); const dv = sub(q, P0[i]), l = len(dv); if (l > tol) q = add(P0[i], mul(dv, tol / l)); P[i] = q; }
-    o.cv = P.map((q, i) => [...q, o.cv[i][3] ?? 1]); refresh(o, true); }
+  for (const o of L) { fairCrv(o, tol); refresh(o, true); }
   record(`Courbe(s) adoucie(s), écart ≤ ${fmtLen(tol)} mm.`); });
+// Fairing: the control points relax (fourth differences) without moving more than tol; the ends and their tangents stay
+function fairCrv(o, tol) { if (o.cv.length < 7) Object.assign(o, refitCurve(o, 8, Math.max(o.p, 3)));
+  const P0 = o.cv.map(q => q.slice(0, 3)), P = P0.map(q => q.slice()), n = P.length;
+  for (let it = 0; it < 400; it++) for (let i = 2; i < n - 2; i++) { const d4 = add(add(P[i - 2], P[i + 2]), add(mul(add(P[i - 1], P[i + 1]), -4), mul(P[i], 6))); let q = sub(P[i], mul(d4, .06)); const dv = sub(q, P0[i]), l = len(dv); if (l > tol) q = add(P0[i], mul(dv, tol / l)); P[i] = q; }
+  o.cv = P.map((q, i) => [...q, o.cv[i][3] ?? 1]); return o; }
 defCmd('SetPt', ['AlignerPoints', 'AlignerPts', 'SetPoints'], 'Aligne les points de contrôle sélectionnés (ou ceux des objets) sur la coordonnée X, Y ou Z d’un point', async () => {
   const t = await xformTargets('les objets dont aligner les points'); if (!t) return; const ax = await getOpt('Aligner selon', ['X', 'Y', 'Z', 'XY', 'XZ', 'YZ'], prefs.setPtAx || 'Z'); if (!ax) return; prefs.setPtAx = ax;
   const q = await getPoint(`Position : les points prennent sa coordonnée ${ax}`); if (!q) return;
@@ -4534,6 +4549,548 @@ defCmd('ShowEdges', ['MontrerBords', 'BordsLibres', 'BordsNus', 'AfficherBords']
       if (closedSelf) continue; if (!P.every(q => all.some(b => b !== o && srfClosest(b, q).d < tol))) naked.push({o, e, c: '#ff4fd8'}); } }
   markEdges(naked); hint(naked.length ? `${naked.length} bord(s) libre(s) en rose.` : 'Aucun bord libre : les surfaces se touchent partout.'); });
 
+/* =================== STYLET (tablette graphique) : socle =================== */
+// One pen tool at a time takes the viewport's pointer first (see the pane handlers): down / move / up / hover / key / wheel get
+// the pane and a sample {x, y (pane pixels), clientX, clientY, p: pressure (a mouse gives 0.5), tilt [x, y]°, t (ms), pen, eraser, shift, alt, ctrl}.
+// Everything also works with a mouse: the pressure is then constant and the cards offer the settings the pen gives.
+let penTool = null, penDrag = null;
+const penG = new T.Group(); helpers.add(penG);
+function penSample(p, e) { const r = p.el.getBoundingClientRect();
+  return {x: e.clientX - r.left, y: e.clientY - r.top, clientX: e.clientX, clientY: e.clientY, p: e.pressure > 0 ? e.pressure : e.buttons ? .5 : 0, tilt: [e.tiltX || 0, e.tiltY || 0], t: e.timeStamp,
+    pen: e.pointerType === 'pen', eraser: e.button === 5 || (e.buttons & 32) > 0, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey}; }
+// size in space of one pixel at q in pane p
+const wppAt = (p, q) => p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(new T.Vector3(...q)) * 2 * Math.tan(p.cam.fov * Math.PI / 360) / Math.max(1, p.el.clientHeight) : (p.cam.top - p.cam.bottom) / p.cam.zoom / Math.max(1, p.el.clientHeight);
+const scrOf = (p, q) => proj(p, q, {w: p.el.clientWidth, h: p.el.clientHeight}); // pane pixels and depth (< 1: in front)
+const toViewer = (p, q) => p.cam.isPerspectiveCamera ? norm(sub(p.cam.position.toArray(), q)) : mul(viewDir(p), -1);
+const facing = (p, q, n) => dot(n, toViewer(p, q)) < 0 ? mul(n, -1) : n;
+const clientOf = (p, x, y) => { const r = p.el.getBoundingClientRect(); return {clientX: r.left + x, clientY: r.top + y}; };
+// 3D overlay (handles that stay on the model): lines [{P, c, w (px), z}] drawn over everything
+function penShow(L = []) { for (const c of penG.children.slice()) { penG.remove(c); c.geometry.dispose(); c.material.dispose(); }
+  for (const l of L) { if (!l.P || l.P.length < 2) continue; const m = fatLine(l.P.flat(), l.c); m.material.uniforms.width = {value: l.w || 3}; m.material.depthTest = false; m.renderOrder = 24 + (l.z || 0); penG.add(m); }
+  req(); }
+// 2D overlay of a pane (the stroke under the pen, templates): an SVG over the canvas
+function penSVG(p, html) { let s = p.el.querySelector('svg.penov'); if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'penov'); p.el.appendChild(s); } s.innerHTML = html || ''; }
+const penSVGclear = () => Object.values(panes).forEach(p => penSVG(p, ''));
+const svgPath = (P, attrs) => P.length > 1 ? `<polyline points="${P.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" fill="none" ${attrs}/>` : '';
+// Tip near the pen (radius under the pen, brush size…)
+const penTipEl = (() => { const d = document.createElement('div'); d.id = 'penTip'; d.hidden = true; document.body.appendChild(d); return d; })();
+function penTip(s, txt) { if (!s || !txt) { penTipEl.hidden = true; return; } penTipEl.hidden = false; penTipEl.textContent = txt; penTipEl.style.left = s.clientX + 16 + 'px'; penTipEl.style.top = s.clientY + 14 + 'px'; }
+// what is under the pen: a surface (with its parameters) or the construction plane
+function srfUnder(p, s, only) { const r = objHit(p, s, (o, h) => isSrf(o) && h.object.isMesh && h.uv && (!only || o.id === only), 1 << L_PICKSRF); return r && {o: r.o, uv: [r.h.uv.x, r.h.uv.y], pt: r.pt}; }
+const onCPlane = (p, s) => planeHit(p, s, p.n, [0, 0, 0]);
+// principal curvatures of a surface (k1 ≥ k2, signed along n)
+function srfCurv(o, u, v) { const r = srfD(o, u, v, 2), E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), den = E * G - F * F; if (!(den > 1e-300)) return null;
+  const n = norm(cross(r.Su, r.Sv)), L = dot(r.Suu, n), M = dot(r.Suv, n), N = dot(r.Svv, n), K = (L * N - M * M) / den, H = (E * N - 2 * F * M + G * L) / (2 * den), d = Math.sqrt(Math.max(0, H * H - K));
+  return {k1: H + d, k2: H - d, H, K, n}; }
+const crvK = (c, t) => { const [a, b] = dom(c.k, c.p, c.cv.length), h = (b - a) * 1e-3, t0 = clamp(t, a + h, b - h), P0 = crvPt(c, t0 - h), P1 = crvPt(c, t0), P2 = crvPt(c, t0 + h); // curvature at the real parameter t (circle through 3 near points)
+  const A = dist(P0, P1), B = dist(P1, P2), C = dist(P0, P2), K = len(cross(sub(P1, P0), sub(P2, P0))); return A * B * C > 1e-300 ? 2 * K / (A * B * C) : 0; };
+const radTxt = k => Math.abs(k) < 1e-6 ? '∞' : fmtLen(1 / Math.abs(k)) + ' mm';
+// Radius under the pen while hovering (curves first, then surfaces)
+let hovT = 0;
+function hoverRadius(p, s) { if (prefs.penTip === false) return penTip(null); if (s.t - hovT < 60) return; hovT = s.t;
+  const c = crvPickAt(p, s, 10); if (c && isGeoCrv(c.o)) { const [a, b] = dom(c.o.k, c.o.p, c.o.cv.length), t = a + (b - a) * c.t; return penTip(s, `Courbe : R ${radTxt(crvK(c.o, t))}`); }
+  const h = srfUnder(p, s); if (!h) return penTip(null); const k = srfCurv(h.o, ...h.uv); if (!k) return penTip(null);
+  const a = Math.max(Math.abs(k.k1), Math.abs(k.k2)), b = Math.min(Math.abs(k.k1), Math.abs(k.k2));
+  penTip(s, a < 1e-6 ? 'Surface : plane ici' : `Surface : R mini ${radTxt(a)} · R maxi ${radTxt(b)}${k.K < -1e-9 * a * a ? ' · en selle' : ''}`); }
+
+// Every pen command is a mode: its card (settings, mini tutorial), the tool, Enter / right click / Échap to finish.
+// The steps it makes are recorded as they happen (Ctrl+Z undoes them one by one), so finishing never loses work.
+async function penMode(cmd, tool, html = '', wire) {
+  penTool = tool; tutoFirst(cmd);
+  opts.innerHTML = `<button type="button" class="x" id="oclose" title="Terminer (Entrée)" aria-label="Terminer">×</button><h3>${cmdIco(cardCmd = cmd)}${esc(TLBL[cmd] || cmd)}</h3>${html}
+    <label class="chk"><input type="checkbox" id="pTip"${prefs.penTip === false ? '' : ' checked'}> Rayon sous le stylet au survol</label>
+    <div class="dbtn"><button type="button" class="b pri" id="dok">Terminer</button><button type="button" class="b" id="dtuto">Mini tuto</button></div>`;
+  opts.classList.add('show'); $('#oclose').onclick = $('#dok').onclick = () => answer('ok'); $('#dtuto').onclick = () => showTuto(cmd);
+  $('#pTip').onchange = e => { prefs.penTip = e.target.checked; if (!e.target.checked) penTip(null); }; wire?.(); tool.view?.();
+  try { await ask('dialog', tool.prompt || 'Dessinez au stylet (ou à la souris) · Entrée pour terminer', {def: 'ok'}); }
+  finally { penTool = null; penDrag = null; penShow([]); penSVGclear(); penTip(null); tool.end?.(); closeCard(); for (const p of Object.values(panes)) p.el.style.cursor = ''; } }
+const rangeRow = (id, label, v, a = 0, b = 1, st = .01) => `<div class="row"><label for="${id}">${label}</label><span class="rng"><input id="${id}" type="range" min="${a}" max="${b}" step="${st}" value="${v}"><output id="${id}v">${(+v).toFixed(2)}</output></span></div>`;
+const onRange = (id, f) => { const el = $('#' + id); el.oninput = () => { $('#' + id + 'v').textContent = (+el.value).toFixed(2); f(+el.value, false); }; el.onchange = () => f(+el.value, true); };
+
+/* --- local deformation of a surface, kept Class A: exact refinement where needed, then the control points follow a smooth field --- */
+// Knots added exactly (the shape does not change) in the spans of the parameter box [ua, ub, va, vb] where the surface is longer than h,
+// at most cap new knots per direction
+function refineBox(S, box, h, cap = 40) { let R = S;
+  for (const d of [0, 1]) { let T = d ? swapS(R) : surfOf(R); const [a, b] = d ? [box[2], box[3]] : [box[0], box[1]], p = T.pu, U = T.ku, D = [...new Set(U.slice(p, U.length - p))], [v0, v1] = dom(T.kv, T.pv, T.cv[0].length), need = [];
+    for (let i = 0; i + 1 < D.length; i++) { const k0 = D[i], k1 = D[i + 1]; if (k1 <= a || k0 >= b) continue; let L = 0;
+      for (const f of [0, .25, .5, .75, 1]) { const v = v0 + (v1 - v0) * f; let s = 0, q0 = srfPt(T, k0, v); for (let m = 1; m <= 6; m++) { const q = srfPt(T, k0 + (k1 - k0) * m / 6, v); s += dist(q, q0); q0 = q; } L = Math.max(L, s); }
+      const n = Math.ceil(L / h) - 1; if (n > 0) need.push([k0, k1, n]); }
+    const tot = need.reduce((s, x) => s + x[2], 0), f = tot > cap ? cap / tot : 1, ins = [];
+    for (const [k0, k1, n0] of need) { const n = Math.max(1, Math.floor(n0 * f)); for (let m = 1; m <= n; m++) ins.push(k0 + (k1 - k0) * m / (n + 1)); }
+    if (!ins.length || T.cv.length > 160) continue; ins.sort((x, y) => x - y);
+    const cols = T.cv[0].map((_, j) => { let P = T.cv.map(r => r[j]), K = U; for (const x of ins) ({P, U: K} = insertKnot(P, p, K, x)); return {P, K}; });
+    T = {pu: p, pv: T.pv, ku: cols[0].K, kv: T.kv, cv: cols[0].P.map((_, i) => cols.map(c => c.P[i]))}; R = d ? swapS(T) : T; }
+  return R; }
+// parameter box of points uv widened by w in space
+function uvBox(S, UV, w) { let b = [Infinity, -Infinity, Infinity, -Infinity]; const [u0, u1, v0, v1] = srfDom(S);
+  for (const [u, v] of UV) { const r = srfD(S, u, v, 1), du = w / Math.max(len(r.Su), 1e-12), dv = w / Math.max(len(r.Sv), 1e-12); b = [Math.min(b[0], u - du), Math.max(b[1], u + du), Math.min(b[2], v - dv), Math.max(b[3], v + dv)]; }
+  return [Math.max(u0, b[0]), Math.min(u1, b[1]), Math.max(v0, b[2]), Math.min(v1, b[3])]; }
+// The control points of B moved so that the surface follows base + field: the field (null: no change) is read at each control
+// point's Greville parameters, then corrections make the surface itself pass there (the collocation solved by Jacobi steps)
+const grevCache = new WeakMap();
+function grevPts(B) { let g = grevCache.get(B.cv); if (!g) { const gu = greville(B.ku, B.pu, B.cv.length), gv = greville(B.kv, B.pv, B.cv[0].length); g = {gu, gv, P: gu.map(u => gv.map(v => srfPt(B, u, v)))}; grevCache.set(B.cv, g); } return g; }
+function fieldCV(B, field, iters = 2) { const {gu, gv, P} = grevPts(B), Dt = P.map((r, i) => r.map((q, j) => field(q, gu[i], gv[j]))); let C = Dt.map(r => r.map(d => d ? d.slice() : [0, 0, 0]));
+  if (Dt.some(r => r.some(Boolean))) for (let it = 0; it < iters; it++) { const Ds = {pu: B.pu, pv: B.pv, ku: B.ku, kv: B.kv, cv: C.map(r => r.map(d => [...d, 1]))};
+    C = C.map((r, i) => r.map((d, j) => Dt[i][j] ? add(d, sub(Dt[i][j], srfPt(Ds, gu[i], gv[j]))) : d)); }
+  return B.cv.map((r, i) => r.map((q, j) => [...add(q, C[i][j]), q[3] ?? 1])); }
+// Profiles across a line (t = distance / width): soft = a wide bell (flat top, G2 at its edge), hard = a ridge with a tight rounded crest
+const bell = t => t >= 1 ? 0 : (1 - t * t) ** 3;
+const ridge = t => { if (t >= 1) return 0; const r = .05, u = (Math.hypot(t, r) - r) / (Math.hypot(1, r) - r); return (1 - u) ** 3; };
+const penProf = (t, h) => (1 - h) * bell(t) + h * ridge(t);
+// Field of a line {P, D (displacement of each point), h (hardness)}: each point of space takes the displacement of the nearest
+// point of the line times the profile; W: the width at each point
+function lineField(L, W) { const n = L.P.length; if (!L.D.some(d => len(d) > 0)) return null; const wm = Math.max(...W);
+  const lo = [0, 1, 2].map(k => Math.min(...L.P.map(q => q[k])) - wm), hi = [0, 1, 2].map(k => Math.max(...L.P.map(q => q[k])) + wm);
+  return Q => { for (let k = 0; k < 3; k++) if (Q[k] < lo[k] || Q[k] > hi[k]) return null; let bd = Infinity, bi = 0, bt = 0;
+    if (n === 1) bd = dist(Q, L.P[0]);
+    for (let i = 0; i + 1 < n; i++) { const a = L.P[i], ab = sub(L.P[i + 1], a), l2 = dot(ab, ab), t = l2 > 0 ? clamp(dot(sub(Q, a), ab) / l2, 0, 1) : 0, d = dist(Q, add(a, mul(ab, t))); if (d < bd) { bd = d; bi = i; bt = t; } }
+    const j = Math.min(bi + 1, n - 1), w = W[bi] + (W[j] - W[bi]) * bt; if (bd >= w) return null;
+    return mul(lerp(L.D[bi], L.D[j], bt), penProf(bd / w, L.h[bi] + (L.h[j] - L.h[bi]) * bt)); }; }
+const sumFields = F => Q => { let s = null; for (const f of F) { const d = f(Q); if (d) s = s ? add(s, d) : d; } return s; };
+
+/* --- Trait élastique : a stroke laid on a surface becomes a handle; pulled, the surface follows like chewing gum --- */
+// o.elastic = {base: the surface without the lines' pulls, lines: [{P (on base), N (normal towards the viewer when drawn), uv, h, D}], sig}
+// The lines live as long as nothing else changes the surface; after another tool, they are re-laid on the new shape.
+const elSize = B => dist(...bboxOf({cv: B.cv})) || 1;
+const elWidths = (L, size) => L.D.map((d, i) => (.02 * size + 1.6 * len(d)) * (1 + 1.5 * (1 - L.h[i])));
+const elLive = o => o.elastic && o.elastic.sig === srfSig(o);
+function elEnsure(o) { if (elLive(o)) return o.elastic; const old = o.elastic?.lines || [];
+  const base = {pu: o.pu, pv: o.pv, ku: o.ku.slice(), kv: o.kv.slice(), cv: o.cv.map(r => r.map(q => q.slice()))};
+  const lines = old.map(L => { const C = L.P.map((q, i) => srfClosest(o, add(q, L.D[i]))); return {...L, P: C.map(c => c.S), uv: C.map(c => [c.u, c.v]), D: C.map(() => [0, 0, 0])}; });
+  return o.elastic = {base, lines, sig: srfSig(o)}; }
+function elRefine(o) { const E = o.elastic, size = elSize(E.base);
+  for (const L of E.lines) { const W = elWidths(L, size); E.base = refineBox(E.base, uvBox(E.base, L.uv, Math.max(...W)), Math.min(...W) / 5); } }
+function elApply(o) { const E = o.elastic, size = elSize(E.base), F = E.lines.map(L => lineField(L, elWidths(L, size))).filter(Boolean);
+  Object.assign(o, {pu: E.base.pu, pv: E.base.pv, ku: E.base.ku.slice(), kv: E.base.kv.slice(), cv: F.length ? fieldCV(E.base, sumFields(F)) : E.base.cv.map(r => r.map(q => q.slice()))});
+  E.sig = srfSig(o); refresh(o, true); }
+const hardCol = h => new T.Color('#4aa8ff').lerp(new T.Color('#ff7a2f'), clamp(h, 0, 1)).getHex();
+// along a line: cumulative arc length
+const arcLens = P => P.reduce((S, q, i) => (S.push(i ? S[i - 1] + dist(q, P[i - 1]) : 0), S), []);
+// resample polylines (and values carried along) to n points evenly spaced in space
+function resampleBy(P, vals, n) { const S = arcLens(P), L = S[S.length - 1], out = {P: [], vals: vals.map(() => [])}; let k = 1;
+  for (let i = 0; i < n; i++) { const s = L * i / (n - 1); while (k < P.length - 1 && S[k] < s) k++; const t = S[k] > S[k - 1] ? clamp((s - S[k - 1]) / (S[k] - S[k - 1]), 0, 1) : 0;
+    out.P.push(lerp(P[k - 1] || P[0], P[k] || P[0], t)); vals.forEach((V, m) => { const a = V[k - 1] ?? V[0], b = V[k] ?? a; out.vals[m].push(Array.isArray(a) ? lerp(a, b, t) : a + (b - a) * t); }); }
+  return out; }
+const smooth1 = (V, it = 2) => { let A = V.map(x => Array.isArray(x) ? x.slice() : x); for (let k = 0; k < it; k++) A = A.map((x, i) => i === 0 || i === A.length - 1 ? x : Array.isArray(x) ? mul(add(add(A[i - 1], A[i + 1]), mul(x, 2)), .25) : (A[i - 1] + 2 * x + A[i + 1]) / 4); return A; };
+// amount along the line P0 + a·N nearest to the pen's ray (null when the line points at the eye)
+function amountAlong(p, s, P0, N) { ray.setFromCamera(ndc(p, s), p.cam); const O = ray.ray.origin.toArray(), R = ray.ray.direction.toArray(), w = sub(P0, O), b = dot(N, R), den = 1 - b * b;
+  return den > .03 ? (b * dot(R, w) - dot(N, w)) / den : null; }
+async function elasticMode(auto) {
+  const cmd = auto ? 'CharacterLine' : 'ElasticLine'; let sel = null, st = null, dr = null, raf = 0;
+  const live = () => objs.filter(o => isSrf(o) && o.elastic && shown(o) && elLive(o));
+  const pos = (L, i) => add(L.P[i], L.D[i]), selL = () => { const o = sel && byId(sel.id); return o && elLive(o) ? {o, L: o.elastic.lines[sel.li]} : null; };
+  const view = () => { const out = [];
+    for (const o of live()) o.elastic.lines.forEach((L, li) => { const Q = L.P.map((_, i) => pos(L, i)); if (sel?.id === o.id && sel.li === li) out.push({P: Q, c: '#ffffff', w: 8});
+      const k = Math.max(1, Math.ceil(Q.length / 10)); for (let i = 0; i + 1 < Q.length; i += k) out.push({P: Q.slice(i, Math.min(i + k + 1, Q.length)), c: hardCol(L.h[Math.min(i + (k >> 1), Q.length - 1)]), w: 4.5, z: 1}); });
+    penShow(out); const h = selL(); if ($('#elH') && h) { const m = h.L.h.reduce((a, b) => a + b, 0) / h.L.h.length; $('#elH').value = m; $('#elHv').textContent = m.toFixed(2); } };
+  const lineAt = (p, s) => { let best = null; for (const o of live()) { if (locked(o)) continue; o.elastic.lines.forEach((L, li) => { let a = scrOf(p, pos(L, 0));
+      for (let i = 1; i < L.P.length; i++) { const b = scrOf(p, pos(L, i)); if (a[2] < 1 && b[2] < 1) { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1e-9, t = clamp(((s.x - a[0]) * dx + (s.y - a[1]) * dy) / l2, 0, 1), d = Math.hypot(a[0] + dx * t - s.x, a[1] + dy * t - s.y);
+          if (d < 14 && (!best || d < best.d)) best = {o, li, i: i - 1 + t, d}; } a = b; } }); } return best; };
+  const redo = o => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { elApply(o); view(); }); };
+  const tool = {prompt: auto ? 'Tracez une ligne de caractère sur une surface (appui fort = arête vive) · Entrée pour terminer' : 'Dessinez un trait sur une surface, puis attrapez-le et tirez · Entrée pour terminer', view,
+    down(p, s) { const hit = lineAt(p, s);
+      if (s.eraser) { if (hit) { hit.o.elastic.lines.splice(hit.li, 1); sel = null; elApply(hit.o); view(); record('Trait élastique effacé : la surface revient.'); } return true; }
+      if (hit) { sel = {id: hit.o.id, li: hit.li}; const L = hit.o.elastic.lines[hit.li], i = Math.round(hit.i), P0 = pos(L, i), N = L.N[i];
+        dr = {p, o: hit.o, L, i: hit.i, D0: L.D.map(d => d.slice()), P0, N, s0: s, whole: s.shift || prefs.elWhole, free: s.alt || prefs.elFree, a0: amountAlong(p, s, P0, N), S: arcLens(L.P), wpp: wppAt(p, P0)};
+        p.el.style.cursor = 'grabbing'; view(); return true; }
+      const h = srfUnder(p, s); if (!h || locked(h.o)) return false; st = {p, o: h.o, uv: [h.uv], Q: [h.pt], pr: [s.p], pen: s.pen}; return true; },
+    move(p, s) {
+      if (st) { const h = srfUnder(p, s, st.o.id); if (h) { st.uv.push(h.uv); st.Q.push(h.pt); st.pr.push(s.p); } penSVG(p, svgPath(st.Q.map(q => scrOf(p, q)), 'stroke="#ffd27a" stroke-width="3" stroke-linecap="round"')); return; }
+      if (!dr) return; let Dv;
+      if (dr.free) { const a = planeHit(p, dr.s0, viewDir(p), dr.P0), b = planeHit(p, s, viewDir(p), dr.P0); if (!a || !b) return; Dv = sub(b, a); }
+      else { const a = dr.a0 === null ? null : amountAlong(p, s, dr.P0, dr.N); Dv = mul(dr.N, a === null ? -(s.y - dr.s0.y) * dr.wpp : a - dr.a0); }
+      const Ls = Math.max(.25 * dr.S[dr.S.length - 1], 2 * len(Dv)), s0 = dr.S[Math.floor(dr.i)] + (dr.S[Math.min(Math.ceil(dr.i), dr.S.length - 1)] - dr.S[Math.floor(dr.i)]) * (dr.i % 1);
+      dr.L.D = dr.D0.map((d, k) => add(d, mul(Dv, dr.whole ? 1 : bell(Math.abs(dr.S[k] - s0) / Ls))));
+      penTip(s, `${dr.whole ? 'Tout le trait' : 'Point du trait'} · ${fmtLen(len(Dv))} mm${dr.free ? ' (libre)' : ''}`); redo(dr.o); },
+    up(p, s) {
+      if (dr) { const d = dr; dr = null; p.el.style.cursor = ''; penTip(null); cancelAnimationFrame(raf); elRefine(d.o); elApply(d.o); view(); record(`Trait étiré : la surface suit${d.whole ? ' (tout le trait)' : ''}.`); return; }
+      if (!st) return; const S = st; st = null; penSVG(p, '');
+      const pxLen = S.Q.reduce((a, q, i) => i ? a + Math.hypot(...sub(scrOf(p, q), scrOf(p, S.Q[i - 1])).slice(0, 2)) : 0, 0); if (S.uv.length < 3 || pxLen < 12) return;
+      const o = S.o, E = elEnsure(o), n = clamp(Math.round(pxLen / 6), 12, 120), r = resampleBy(S.uv.map(([u, v]) => srfPt(E.base, u, v)), [S.uv, S.pr], n), uv = smooth1(r.vals[0]);
+      const P = uv.map(q => srfPt(E.base, ...q)), N = uv.map((q, i) => facing(p, P[i], srfN(E.base, ...q))), size = elSize(E.base);
+      const h = smooth1(r.vals[1], 3).map(x => S.pen ? clamp((x - .12) / .7, 0, 1) : clamp(prefs.elHard ?? .5, 0, 1));
+      const D = N.map((nn, i) => auto && h[i] > .12 ? mul(nn, size * .012 * (h[i] + .1)) : [0, 0, 0]);
+      E.lines.push({P, N, uv, h, D}); sel = {id: o.id, li: E.lines.length - 1}; elRefine(o); elApply(o); view();
+      record(auto ? `Ligne de caractère posée (${h.reduce((a, b) => a + b, 0) / h.length > .6 ? 'arête vive' : h.some(x => x > .12) ? 'nervure' : 'ligne douce'}) : attrapez-la pour la reprendre.` : 'Trait élastique posé : attrapez-le et tirez (Maj : tout le trait · Alt : direction libre).'); },
+    hover(p, s) { const hit = lineAt(p, s); p.el.style.cursor = hit ? 'grab' : 'crosshair'; if (!hit) hoverRadius(p, s); else penTip(s, 'Attrapez et tirez · gomme : effacer'); return true; },
+    key(e) { if ((e.key === 'Delete' || e.key === 'Backspace') && selL()) { const {o} = selL(); o.elastic.lines.splice(sel.li, 1); sel = null; elApply(o); view(); record('Trait supprimé : la surface revient.'); return true; } } };
+  await penMode(cmd, tool, `<p>${auto ? 'Tracez sur la carrosserie : <b>léger</b> = ligne douce, <b>moyen</b> = nervure, <b>fort</b> = arête vive. La ligne reste un réglage : attrapez-la pour la reprendre.' : 'Dessinez sur une surface : le trait s’y colle. <b>Attrapez-le et tirez</b> : la surface suit comme un chewing-gum, plus vous tirez, plus la zone entraînée s’élargit.'}</p>
+    ${rangeRow('elH', 'Dureté du trait choisi', .5)}${rangeRow('elHard', 'Dureté à la souris', prefs.elHard ?? .5)}
+    <label class="chk"><input type="checkbox" id="elWhole"${prefs.elWhole ? ' checked' : ''}> Tirer tout le trait (ou Maj)</label><label class="chk"><input type="checkbox" id="elFree"${prefs.elFree ? ' checked' : ''}> Direction libre (ou Alt)</label>
+    <div class="dbtn"><button type="button" class="b" id="elDel">Supprimer le trait</button><button type="button" class="b" id="elBake">Figer la forme</button></div>`, () => {
+    onRange('elH', (v, fin) => { const h = selL(); if (!h) return; const m = h.L.h.reduce((a, b) => a + b, 0) / h.L.h.length; h.L.h = h.L.h.map(x => clamp(x + v - m, 0, 1)); if (fin) { elRefine(h.o); elApply(h.o); view(); record('Dureté du trait réglée.'); } else redo(h.o); });
+    onRange('elHard', v => { prefs.elHard = v; }); $('#elWhole').onchange = e => { prefs.elWhole = e.target.checked; }; $('#elFree').onchange = e => { prefs.elFree = e.target.checked; };
+    $('#elDel').onclick = () => tool.key({key: 'Delete'}) || hint('Cliquez d’abord sur un trait pour le choisir.', 'err');
+    $('#elBake').onclick = () => { const L = live(); if (!L.length) return hint('Aucun trait élastique.', 'err'); L.forEach(o => { delete o.elastic; refresh(o, true); }); sel = null; view(); record(`Forme figée sur ${L.length} surface(s) : les traits sont retirés, la forme reste.`); }; });
+}
+defCmd('ElasticLine', ['TraitÉlastique', 'TraitElastique', 'Élastique', 'Elastique', 'ChewingGum'], 'Trait élastique : dessinez sur une surface, attrapez le trait et tirez, la surface suit comme un chewing-gum ; dureté de l’arête à l’appui', () => elasticMode(false));
+defCmd('CharacterLine', ['LigneDeCaractère', 'LigneCaractere', 'Nervure', 'Arête'], 'Ligne de caractère tracée sur la carrosserie : léger = ligne douce, moyen = nervure, fort = arête vive', () => elasticMode(true));
+
+/* --- Pousser au stylet : the pressure bulges or digs the surface under a soft brush; Shift smooths --- */
+defCmd('PushPull', ['Pousser', 'Sculpter', 'Bomber', 'Creuser'], 'Pousser au stylet : l’appui bombe la surface sous la brosse (Alt ou gomme : creuse, Maj : lisse), avec un fondu propre', async () => {
+  let st = null, last = null;
+  const ring = (p, h) => { const r = (prefs.penR ?? 40) * wppAt(p, h.pt), n = srfN(h.o, ...h.uv), e1 = perpOf(n), e2 = cross(n, e1); return {P: [...Array(49)].map((_, i) => add(h.pt, add(mul(e1, r * Math.cos(i / 48 * 2 * Math.PI)), mul(e2, r * Math.sin(i / 48 * 2 * Math.PI))))), c: '#7fd6ff', w: 2}; };
+  const dab = (S, h, s) => { const o = S.o, r = S.r, mode = s.shift ? 'lisse' : (s.alt || s.eraser) ? 'creuse' : 'bombe'; S.mode = mode;
+    if (dist(h.pt, S.ref) > 1.5 * r || !S.ref0) { const R2 = refineBox(o, uvBox(o, [h.uv], 2.5 * r), r / 4); if (R2 !== o) Object.assign(o, surfOf(R2)); S.ref = h.pt; S.ref0 = true; }
+    const {gu, gv, P} = grevPts(o), a = (prefs.penK ?? .5) * r * .06 * Math.max(.05, s.p) * 2, n0 = facing(S.p, h.pt, srfN(o, ...h.uv));
+    for (let i = 0; i < P.length; i++) for (let j = 0; j < P[0].length; j++) { const d = dist(P[i][j], h.pt); if (d >= r) continue; const w = bell(d / r), q = o.cv[i][j];
+      if (mode === 'lisse') { if (i && j && i < P.length - 1 && j < P[0].length - 1) { const m = mul(add(add(o.cv[i - 1][j], o.cv[i + 1][j]), add(o.cv[i][j - 1], o.cv[i][j + 1])), .25); o.cv[i][j] = [...lerp(q, m, .35 * w), q[3] ?? 1]; } }
+      else { const nn = facing(S.p, P[i][j], srfN(o, gu[i], gv[j])), dir = dot(nn, n0) > 0 ? nn : n0; o.cv[i][j] = [...add(q, mul(dir, (mode === 'creuse' ? -a : a) * w)), q[3] ?? 1]; } }
+    o.cv = o.cv.map(r => r.slice()); refresh(o, true); };
+  const tool = {prompt: 'Appuyez sur une surface et frottez : bombe · Alt ou gomme : creuse · Maj : lisse · Entrée pour terminer',
+    down(p, s) { const h = srfUnder(p, s); if (!h || locked(h.o)) return false; st = {p, o: h.o, r: (prefs.penR ?? 40) * wppAt(p, h.pt), ref: h.pt, ref0: false, run: 0}; last = s; dab(st, h, s); return true; },
+    move(p, s) { if (!st) return; const h = srfUnder(p, s, st.o.id); if (!h) return; st.run += Math.hypot(s.x - last.x, s.y - last.y); last = s; if (st.run < (prefs.penR ?? 40) / 6) return; st.run = 0; dab(st, h, s); penShow([ring(p, h)]); },
+    up() { if (!st) return; const m = st.mode; st = null; record(m === 'lisse' ? 'Surface lissée au stylet.' : m === 'creuse' ? 'Surface creusée au stylet.' : 'Surface bombée au stylet.'); },
+    hover(p, s) { const h = srfUnder(p, s); p.el.style.cursor = h ? 'none' : ''; penShow(h ? [ring(p, h)] : []); if (h) penTip(s, `Brosse ${fmtLen((prefs.penR ?? 40) * wppAt(p, h.pt))} mm`); else penTip(null); return true; },
+    wheel(p, e) { if (!e.altKey) return false; prefs.penR = clamp((prefs.penR ?? 40) * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 8, 300); $('#pR') && ($('#pR').value = prefs.penR, $('#pRv').textContent = prefs.penR.toFixed(2)); return true; } };
+  await penMode('PushPull', tool, '<p>Appuyez sur une surface et frottez : <b>plus vous appuyez, plus elle bombe</b>. Alt ou le dos du stylet (gomme) : creuser. Maj : lisser. Alt + molette : taille de la brosse.</p>' +
+    rangeRow('pR', 'Taille de la brosse (pixels)', prefs.penR ?? 40, 8, 300, 1) + rangeRow('pK', 'Force', prefs.penK ?? .5, .05, 2, .05), () => { onRange('pR', v => { prefs.penR = v; }); onRange('pK', v => { prefs.penK = v; }); }); });
+
+/* --- Dessiner la coupe voulue : the profile drawn in a view becomes the surface's section there --- */
+function sectionFix(o, A, n, strokeP, W) { let S = o, res = Infinity, moved = 0;
+  for (let it = 0; it < 5; it++) { const Ls = srfLevel(S, P => dot(sub(P, A), n), 64); if (!Ls.length) return null;
+    const near = Q => { let b = Infinity, bq = null, bt = 0; for (let i = 0; i + 1 < strokeP.length; i++) { const a = strokeP[i], ab = sub(strokeP[i + 1], a), l2 = dot(ab, ab) || 1e-30, t = clamp(dot(sub(Q, a), ab) / l2, 0, 1), q = add(a, mul(ab, t)), d = dist(Q, q); if (d < b) { b = d; bq = q; bt = (i + t) / (strokeP.length - 1); } } return {q: bq, d: b, t: bt}; };
+    const cand = Ls.map(U => U.map(uv => srfPt(S, ...uv))).map(P => ({P, d: P.reduce((s, q) => s + near(q).d, 0) / P.length})).sort((a, b) => a.d - b.d)[0].P;
+    // the section may pass several times under the stroke (a closed section, a fold): keep the run of it that faces the stroke
+    const all = cand.map(X => ({X, ...near(X)})), runs = []; let cur = [];
+    for (const k of all) { if (k.t > 1e-3 && k.t < 1 - 1e-3) cur.push(k); else { if (cur.length) runs.push(cur); cur = []; } } if (cur.length) runs.push(cur);
+    if (runs.length > 1 && dist(cand[0], cand[cand.length - 1]) < 1e-9 && all[0].t > 1e-3 && all[0].t < 1 - 1e-3 && cur.length) runs[0] = runs.pop().concat(runs[0]); // closed section: the run across its seam is one
+    const K = runs.sort((a, b) => a.reduce((s, k) => s + k.d, 0) / a.length - b.reduce((s, k) => s + k.d, 0) / b.length)[0] || []; if (K.length < 3) return null;
+    const m = K.length, win = i => { const f = Math.min(i, m - 1 - i) / Math.max(1, m * .15); return f >= 1 ? 1 : f * f * (3 - 2 * f); };
+    const L = {P: K.map(k => k.X), D: K.map((k, i) => mul(sub(k.q, k.X), win(i))), h: K.map(() => 0)}; res = Math.max(...K.map(k => k.d)); if (res < 1e-6 * W) break;
+    const uv = L.P.map(q => { const c = srfClosest(S, q); return [c.u, c.v]; }), R = refineBox(S, uvBox(S, uv, W), W / 6), f = lineField(L, L.P.map(() => W)); if (!f) break;
+    S = {...surfOf(R), cv: fieldCV(R, f)}; moved = Math.max(moved, ...L.D.map(len)); }
+  return {S, res, moved}; }
+defCmd('SketchSection', ['CoupeVoulue', 'DessinerCoupe', 'ProfilVoulu'], 'Dessinez dans une vue le profil voulu à travers une surface : la surface prend cette coupe, avec un fondu doux autour', async () => {
+  let st = null;
+  const tool = {prompt: 'Dessinez le profil voulu à travers une surface (vue de face, de côté ou de dessus) · Entrée pour terminer',
+    down(p, s) { st = {p, S: [s]}; return true; },
+    move(p, s) { if (!st) return; st.S.push(s); penSVG(p, svgPath(st.S.map(q => [q.x, q.y]), 'stroke="#ffd27a" stroke-width="3" stroke-linecap="round"')); },
+    async up(p) { if (!st) return; const S = st.S; st = null; penSVG(p, ''); if (S.length < 4) return;
+      let h = null; for (const s of S) if ((h = srfUnder(p, s))) break; if (!h || locked(h.o)) return hint('Le trait doit passer sur une surface.', 'err');
+      const n = norm(viewDir(p)), A = h.pt, P = S.map(s => planeHit(p, s, n, A)).filter(Boolean), size = elSize(h.o); hint('Calcul de la coupe…'); await tick();
+      const r = sectionFix(h.o, A, n, P, (prefs.secW ?? .2) * size); if (!r) return hint('La surface ne traverse pas ce plan le long du trait : dessinez à travers la surface.', 'err');
+      Object.assign(h.o, surfOf(r.S)); refresh(h.o, true); record(`Coupe redessinée (déplacement jusqu’à ${fmtLen(r.moved)} mm, écart restant ${fmtLen(r.res)} mm).`); },
+    hover(p, s) { hoverRadius(p, s); return false; } };
+  await penMode('SketchSection', tool, '<p>Dans une vue (Face, Droite, Dessus), <b>dessinez le profil que vous voulez</b> à travers la surface : elle prend cette coupe dans le plan de la vue, avec un fondu doux de chaque côté.</p>' +
+    rangeRow('secW', 'Étendue du fondu (part de la pièce)', prefs.secW ?? .2, .05, .6), () => onRange('secW', v => { prefs.secW = v; })); });
+
+/* --- Redessiner le reflet (expérimental) : draw where a zebra stripe should run, the surface turns so that it does --- */
+function zebraX(P, n, cam) { const v = norm(sub(P, cam)), nn = dot(n, v) > 0 ? mul(n, -1) : n, r = sub(v, mul(nn, 2 * dot(v, nn))), f = zebraMat.uniforms.freq.value;
+  return zebraMat.uniforms.dir.value < .5 ? r[2] * f : Math.atan2(r[0], r[1]) * f * .5; }
+function reflectFix(o0, UV, cam, W) { let o = {...surfOf(o0)}; const X0 = UV.map(uv => srfPt(o, ...uv));
+  o = {...surfOf(refineBox(o, uvBox(o, UV, W), W / 6, 30))}; const xs = X0.map((X, k) => zebraX(X, srfN(o, ...UV[k]), cam)), med = xs.slice().sort((a, b) => a - b)[xs.length >> 1];
+  const c = [-1, 0, 1].flatMap(k => [Math.floor(med) + k + .25, Math.floor(med) + k + .75]).sort((a, b) => Math.abs(a - med) - Math.abs(b - med))[0], before = Math.max(...xs.map(x => Math.abs(x - c)));
+  for (let it = 0; it < 4; it++) { const {gu, gv, P} = grevPts(o), nu = gu.length, nv = gv.length, idx = new Map(), list = [];
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) if (UV.some((uv, k) => dist(P[i][j], X0[k]) < W)) { idx.set(i * nv + j, list.length); list.push([i, j]); }
+    const m = list.length; if (!m || m > 900) break; const rows = [], rhs = [];
+    UV.forEach(([u, v], k) => { const r = srfD(o, u, v, 1), n = srfN(o, u, v), X = r.S, x = zebraX(X, n, cam), t1 = norm(r.Su), t2 = cross(n, t1), e = 1e-4;
+      const c1 = (zebraX(X, norm(sub(n, mul(t1, e))), cam) - x) / e, c2 = (zebraX(X, norm(sub(n, mul(t2, e))), cam) - x) / e;
+      const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), dt = E * G - F * F || 1e-30, ab = t => [(G * dot(r.Su, t) - F * dot(r.Sv, t)) / dt, (E * dot(r.Sv, t) - F * dot(r.Su, t)) / dt], [a1, b1] = ab(t1), [a2, b2] = ab(t2);
+      const cu = c1 * a1 + c2 * a2, cv = c1 * b1 + c2 * b2, su = span(nu - 1, o.pu, u, o.ku), sv = span(nv - 1, o.pv, v, o.kv), Bu = ders(su, u, o.pu, 1, o.ku), Bv = ders(sv, v, o.pv, 1, o.kv), row = new Map();
+      for (let a = 0; a <= o.pu; a++) for (let b = 0; b <= o.pv; b++) { const id = idx.get((su - o.pu + a) * nv + sv - o.pv + b); if (id === undefined) continue; row.set(id, (row.get(id) || 0) + cu * Bu[1][a] * Bv[0][b] + cv * Bu[0][a] * Bv[1][b]); }
+      rows.push(row); rhs.push(c - x); });
+    const scale = Math.sqrt(rows.reduce((s, r) => s + [...r.values()].reduce((a, b) => a + b * b, 0), 0) / Math.max(1, rows.length * m)) || 1, lam = .15 * scale;
+    const pen = (a, b, cc) => { const r = new Map(); for (const [i, j, w] of [[...a, 1], [...b, -2], [...cc, 1]]) { const id = idx.get(i * nv + j); if (id !== undefined) r.set(id, (r.get(id) || 0) + w * lam); } if (r.size) { rows.push(r); rhs.push(0); } };
+    for (const [i, j] of list) { pen([i - 1, j], [i, j], [i + 1, j]); pen([i, j - 1], [i, j], [i, j + 1]); }
+    const A = Array.from({length: m}, () => Array(m).fill(0)), B = Array.from({length: m}, () => [0, 0, 0]);
+    rows.forEach((r, k) => { for (const [a, x] of r) { B[a][0] += x * rhs[k]; for (const [b, y] of r) A[a][b] += x * y; } }); for (let a = 0; a < m; a++) A[a][a] += 1e-6 * lam * lam + 1e-30;
+    const d = solve(A, B).map(q => q[0]); o.cv = o.cv.map(r => r.map(q => q.slice()));
+    list.forEach(([i, j], k) => { const q = o.cv[i][j], n = srfN(o, gu[i], gv[j]); o.cv[i][j] = [...add(q, mul(n, d[k])), q[3] ?? 1]; }); }
+  const after = Math.max(...UV.map(uv => Math.abs(zebraX(srfPt(o, ...uv), srfN(o, ...uv), cam) - c))); return {S: o, before, after}; }
+defCmd('SketchHighlight', ['RedessinerReflet', 'Reflet', 'DessinerReflet'], 'Expérimental : dessinez sur la surface où doit passer le bord d’une bande zébrée ; la surface s’oriente pour que le reflet suive', async () => {
+  if (analysis !== 'zebra') setAnalysis('zebra'); let st = null;
+  const tool = {prompt: 'Zébrures affichées : dessinez sur la surface où doit passer le bord d’une bande · Entrée pour terminer',
+    down(p, s) { const h = srfUnder(p, s); if (!h || locked(h.o)) return false; st = {p, o: h.o, uv: [h.uv], S: [s]}; return true; },
+    move(p, s) { if (!st) return; const h = srfUnder(p, s, st.o.id); if (h) { st.uv.push(h.uv); st.S.push(s); } penSVG(p, svgPath(st.S.map(q => [q.x, q.y]), 'stroke="#ff4fd8" stroke-width="3" stroke-linecap="round"')); },
+    async up(p) { if (!st) return; const S = st; st = null; penSVG(p, ''); if (S.uv.length < 4) return; hint('Calcul du reflet…'); await tick();
+      const n = clamp(Math.round(S.uv.length / 3), 6, 40), uv = resampleBy(S.uv.map(q => srfPt(S.o, ...q)), [S.uv], n).vals[0], r = reflectFix(S.o, uv, p.cam.position.toArray(), (prefs.reflW ?? .15) * elSize(S.o));
+      Object.assign(S.o, surfOf(r.S)); refresh(S.o, true); record(`Reflet redessiné : écart à la bande ${r.before.toFixed(2)} → ${r.after.toFixed(2)} (en largeur de bande).`); },
+    hover(p, s) { hoverRadius(p, s); return false; } };
+  await penMode('SketchHighlight', tool, '<p><b>Expérimental.</b> Les zébrures montrent les reflets. Dessinez sur la surface <b>où vous voulez voir passer le bord d’une bande</b> : la surface s’incline doucement pour que le reflet suive votre trait. On modèle par le reflet, comme en Class A.</p>' +
+    rangeRow('reflW', 'Étendue de la retouche (part de la pièce)', prefs.reflW ?? .15, .05, .5), () => onRange('reflW', v => { prefs.reflW = v; })); });
+
+/* =================== STYLET : dessin (Trait juste, Ruban, Pistolet) =================== */
+// The fewest control points (cubic, ends kept exactly) that keep every point of P within tol
+function fitTolPts(P, tol, nMax = 40) { if (P.length < 4) return polyCrv(P); let c = null;
+  for (let n = 4; n <= Math.min(nMax, P.length); n = Math.max(n + 1, Math.round(n * 1.3))) { c = fitPts(P, 3, n); if (crvDev(c, P) <= tol) return c; } return c; }
+// A closed stroke: a periodic cubic (no kink at the seam) with the fewest control points within tol
+function fitClosedPts(P, tol) { const Q = P.slice(); Q[Q.length - 1] = Q[0]; const c0 = polyCrv(Q); let c = null;
+  for (let n = 6; n <= 40; n = Math.max(n + 1, Math.round(n * 1.3))) { c = periodicFit(c0, n, 3); if (crvDev(c, Q) <= tol) return c; } return c; }
+// A stroke: its 3D points lie on the surface it starts on, otherwise on the construction plane of the view
+function strokeStart(p, s) { const h = srfUnder(p, s), q = h ? h.pt : onCPlane(p, s); if (!q) return null; return {p, srf: h?.o.id || null, P: [q], S: [[s.x, s.y]], pr: [s.p], s0: s, pen: s.pen, t0: s.t}; }
+function strokeAdd(st, p, s) { if (p !== st.p) return; const h = st.srf && srfUnder(p, s, st.srf), q = h ? h.pt : st.srf ? planeHit(p, s, viewDir(p), st.P[st.P.length - 1]) : onCPlane(p, s); if (!q) return;
+  st.P.push(q); st.S.push([s.x, s.y]); st.pr.push(s.p); st.last = s; }
+const strokePx = st => st.S.reduce((a, q, i) => i ? a + Math.hypot(q[0] - st.S[i - 1][0], q[1] - st.S[i - 1][1]) : 0, 0);
+const mirY = q => [q[0], -q[1], q[2]];
+// the stroke under the pen (and its mirror when the live symmetry is on)
+function strokeSVG(p, P, col = '#ffd27a', extra = '') { const sc = q => scrOf(p, q), w = 'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"';
+  penSVG(p, svgPath(P.map(sc), `stroke="${col}" ${w}`) + (prefs.penSym ? svgPath(P.map(q => sc(mirY(q))), `stroke="${col}" ${w} stroke-dasharray="6 5" opacity=".7"`) : '') + extra); }
+const symRow = () => `<label class="chk"><input type="checkbox" id="penSym"${prefs.penSym ? ' checked' : ''}> Symétrie gauche / droite en direct (plan Y = 0)</label>`;
+const symWire = () => { $('#penSym').onchange = e => { prefs.penSym = e.target.checked; }; };
+function addStrokeCrv(c, name, msg) { const o = mkCurve(c, name); if (prefs.penSym) o.sym = true; add1(o, msg + (prefs.penSym ? ' Symétrie en direct.' : '')); return o; }
+// end of a stroke caught by an object snap (curve ends, corners…) within 12 px
+function snapEnd(p, s) { const r = snapPt(p, {clientX: s.clientX, clientY: s.clientY, altKey: false}, [0, 0, 0]); return r.snapped ? r.q : null; }
+// screen distance from a 3D point to a sampled curve
+const scrSamples = (p, c, M = 100) => Array.from({length: M + 1}, (_, i) => scrOf(p, crvAt(c, i / M)));
+const d2poly = (x, y, S) => { let b = Infinity; for (let i = 0; i + 1 < S.length; i++) { const a = S[i], c = S[i + 1], dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy || 1e-9, t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / l2, 0, 1); b = Math.min(b, Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y)); } return b; };
+function nearest3(P, q) { let b = Infinity, bq = P[0], bi = 0; for (let i = 0; i + 1 < P.length; i++) { const a = P[i], ab = sub(P[i + 1], a), l2 = dot(ab, ab) || 1e-30, t = clamp(dot(sub(q, a), ab) / l2, 0, 1), r = add(a, mul(ab, t)), d = dist(r, q); if (d < b) { b = d; bq = r; bi = i + t; } } return {q: bq, d: b, i: bi}; }
+// Several hesitant passes over the same place become one clean line: each point of the line is the average of the passes that cover it
+function mergePasses(base, passes, tol) { const B = base.slice(); let out = B.map((b, i) => { let s = [0, 0, 0], w = 0; passes.forEach((P, k) => { const r = nearest3(P, b); if (r.d < tol) { const wk = 1 + k * .5; s = add(s, mul(r.q, wk)); w += wk; } }); return w ? mul(s, 1 / w) : b; });
+  for (const P0 of passes) { const P = dist(P0[0], B[0]) + dist(P0[P0.length - 1], B[B.length - 1]) <= dist(P0[0], B[B.length - 1]) + dist(P0[P0.length - 1], B[0]) ? P0 : P0.slice().reverse();
+    const head = [], tail = []; for (const q of P) { if (nearest3(out, q).d < tol) break; head.push(q); } for (const q of P.slice().reverse()) { if (nearest3(out, q).d < tol) break; tail.unshift(q); }
+    if (head.length > 2 && dot(sub(head[0], out[0]), sub(out[0], out[1])) > 0) out = head.concat(out); if (tail.length > 2 && dot(sub(tail[tail.length - 1], out[out.length - 1]), sub(out[out.length - 1], out[out.length - 2])) > 0) out = out.concat(tail); }
+  return out; }
+// Overdraw: the part of curve c between the stroke's ends is replaced by the stroke, blended into the curve at both ends
+function overdraw(c, P, tol) { const M = 240, Q = Array.from({length: M + 1}, (_, i) => crvAt(c, i / M)), at = q => nearest3(Q, q).i; let S = P.slice(), i0 = at(S[0]), i1 = at(S[S.length - 1]);
+  if (i0 > i1) { S.reverse(); [i0, i1] = [i1, i0]; } const L = arcLens(S), Lt = L[L.length - 1] || 1;
+  S = S.map((q, k) => { const f = Math.min(L[k], Lt - L[k]) / (.2 * Lt), w = f >= 1 ? 1 : f * f * (3 - 2 * f); return lerp(nearest3(Q, q).q, q, w); });
+  const out = Q.slice(0, Math.floor(i0) + 1).concat(S, Q.slice(Math.ceil(i1))); const R = resampleBy(out, [], clamp(out.length, 20, 120)).P; return fitTolPts(R, tol, Math.max(40, c.cv.length)); }
+defCmd('Sketch', ['TraitJuste', 'Croquis', 'DessinLibre', 'Repasser'], 'Trait juste : dessinez librement ; plusieurs passages hésitants deviennent une seule courbe propre, repasser sur une courbe la corrige, un appui léger trace un trait de construction', async () => {
+  let st = null, clus = null; const ghosts = [];
+  const view = () => penShow(ghosts.map(P => ({P, c: '#8a8f98', w: 2})));
+  const tool = {prompt: 'Dessinez · repassez sur un trait pour le corriger · appui léger : trait de construction · Entrée pour terminer', view,
+    down(p, s) { if (s.eraser) { const c = crvPickAt(p, s, 12); if (c && byId(c.o.id)) { objs = objs.filter(o => o !== c.o); selObjs = selObjs.filter(id => id !== c.o.id); refreshAll(); record('Trait effacé à la gomme.'); } else if (ghosts.length) { ghosts.pop(); view(); } return true; }
+      st = strokeStart(p, s); return !!st; },
+    move(p, s) { if (!st) return; strokeAdd(st, p, s); strokeSVG(p, st.P, st.pen && st.pr.reduce((a, b) => a + b, 0) / st.pr.length < .25 ? '#a0a6b0' : '#ffd27a'); },
+    up(p) { if (!st) return; const S = st; st = null; penSVG(p, ''); const px = strokePx(S); if (S.P.length < 4 || px < 8) return;
+      const n = clamp(Math.round(px / 4), 8, 80); let P = resampleBy(S.P, [], n).P; const tol = (prefs.skTol ?? 2) * wppAt(p, P[n >> 1]), near15 = 15 * wppAt(p, P[n >> 1]), now = S.t0;
+      if (S.pen && S.pr.reduce((a, b) => a + b, 0) / S.pr.length < .25) { ghosts.push(P); view(); return hint('Trait de construction (appui léger) : il guide votre œil et disparaît à la fin.'); }
+      const covers = c => { const C = scrSamples(p, c), Ps = P.map(q => scrOf(p, q)), near = Ps.filter(q => d2poly(q[0], q[1], C) < 15).length / Ps.length, cov = C.filter(q => d2poly(q[0], q[1], Ps) < 15).length / C.length; return {near, cov, C}; };
+      const co = clus && byId(clus.id) && now - clus.t < 15000 ? byId(clus.id) : null;
+      if (co) { const k = covers(co); if (k.near >= .7 && k.cov >= .5) { clus.passes.push(P); clus.t = now; const base = Array.from({length: 81}, (_, i) => crvAt(co, i / 80)), M = mergePasses(base, clus.passes, near15);
+        Object.assign(co, fitTolPts(resampleBy(M, [], clamp(M.length, 20, 100)).P, tol)); refresh(co, true); return record(`Passage fusionné : ${clus.passes.length} passages → une courbe propre.`); } }
+      const a = S.S[0], b = S.S[S.S.length - 1];
+      for (const o of objs) { if (!isGeoCrv(o) || !shown(o) || locked(o)) continue; const C = scrSamples(p, o); if (d2poly(a[0], a[1], C) > 12 || d2poly(b[0], b[1], C) > 12) continue; if (covers(o).near < .7) continue;
+        Object.assign(o, overdraw(o, P, tol)); refresh(o, true); clus = null; return record(`« ${o.name} » repassée : la partie entre vos deux bouts suit votre trait.`); }
+      const e0 = snapEnd(p, S.s0), e1 = S.last && snapEnd(p, S.last); if (e0) P[0] = e0; if (e1) P[P.length - 1] = e1;
+      const closed = !e1 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 15 && px > 80;
+      const o = addStrokeCrv(closed ? fitClosedPts(P, tol) : fitTolPts(P, tol), 'Trait', `Trait posé (${closed ? 'fermé' : e0 || e1 ? 'accroché' : 'libre'}) : repassez dessus pour l’affiner.`); clus = {id: o.id, passes: [P], t: now}; },
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; }, end() { ghosts.length = 0; } };
+  await penMode('Sketch', tool, '<p>Dessinez librement, sur le plan de la vue ou sur une surface. <b>Repassez</b> plusieurs fois au même endroit : les passages se fondent en une seule courbe propre. Repassez une partie d’une courbe existante (de bout à bout) : elle se corrige. <b>Appui léger</b> : trait de construction gris.</p>' +
+    rangeRow('skTol', 'Souplesse du lissage (pixels)', prefs.skTol ?? 2, .5, 8, .5) + symRow(), () => { onRange('skTol', v => { prefs.skTol = v; }); symWire(); }); });
+
+// Ruban adhésif : the line follows the pen on a string (lazy brush): fast or light gestures give long, taut, clean lines
+defCmd('TapeLine', ['Ruban', 'RubanAdhésif', 'RubanAdhesif', 'Scotch'], 'Ruban adhésif : la ligne suit le stylet au bout d’une ficelle, comme un ruban qu’on tend ; Maj : ligne droite', async () => {
+  let st = null;
+  const to3 = (st, x, y) => { const c = clientOf(st.p, x, y), h = st.srf && srfUnder(st.p, c, st.srf); return h ? h.pt : st.srf ? null : onCPlane(st.p, c); };
+  const tool = {prompt: 'Tirez le ruban : plus le geste est rapide et léger, plus la ligne est tendue · Maj : droite · Entrée pour terminer',
+    down(p, s) { const h = srfUnder(p, s); st = {p, srf: h?.o.id || null, tip: [s.x, s.y], T: [[s.x, s.y]], s0: s, last: s, R: 10, straight: s.shift}; return true; },
+    move(p, s) { if (!st || p !== st.p) return; const dt = Math.max(1, s.t - st.last.t), sp = Math.hypot(s.x - st.last.x, s.y - st.last.y) / dt;
+      st.R = st.R * .8 + .2 * clamp((10 + sp * 90) * (1.3 - (s.pen ? s.p : .5)), 5, 140) * (prefs.tapeK ?? 1); st.last = s;
+      if (st.straight) st.T = [st.T[0], [s.x, s.y]];
+      else { const v = [s.x - st.tip[0], s.y - st.tip[1]], d = Math.hypot(...v); if (d > st.R) { st.tip = [st.tip[0] + v[0] * (d - st.R) / d, st.tip[1] + v[1] * (d - st.R) / d]; st.T.push(st.tip.slice()); } }
+      const P3 = st.T.map(q => to3(st, ...q)).filter(Boolean), end = st.straight ? [s.x, s.y] : st.tip;
+      strokeSVG(p, P3, '#ffd27a', `<line x1="${end[0]}" y1="${end[1]}" x2="${s.x}" y2="${s.y}" stroke="#7fd6ff" stroke-dasharray="3 3"/><circle cx="${s.x}" cy="${s.y}" r="${st.straight ? 4 : st.R}" fill="none" stroke="#7fd6ff" opacity=".35"/>`); },
+    up(p, s) { if (!st) return; const S = st; st = null; penSVG(p, ''); if (S.straight) S.T = [S.T[0], [s.x, s.y]]; else S.T.push([s.x, s.y]); // released: the tape is pressed down up to the pen
+      const P = S.T.map(q => to3(S, ...q)).filter(Boolean); if (P.length < 2 || dist(P[0], P[P.length - 1]) < 1e-9 && P.length < 4) return;
+      const e0 = snapEnd(p, S.s0); if (e0) P[0] = e0; const c = S.straight || P.length < 4 ? polyCrv([P[0], P[P.length - 1]]) : fitTolPts(resampleBy(P, [], clamp(P.length, 8, 80)).P, 1.5 * wppAt(p, P[P.length >> 1]));
+      addStrokeCrv(c, S.straight ? 'Ligne' : 'Ruban', S.straight ? 'Ligne droite posée.' : 'Ruban posé : une ligne tendue, sans tremblement.'); },
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+  await penMode('TapeLine', tool, '<p>La ligne suit votre stylet <b>au bout d’une ficelle</b>, comme un ruban adhésif qu’on déroule : un geste rapide et léger donne une grande courbe tendue, un geste lent et appuyé suit les détails. Maj : ligne droite.</p>' +
+    rangeRow('tapeK', 'Longueur de la ficelle', prefs.tapeK ?? 1, .3, 2.5, .1) + symRow(), () => { onRange('tapeK', v => { prefs.tapeK = v; }); symWire(); }); });
+
+// Pistolet : a virtual French curve on the screen; trace along its edge, move it, turn it with the pen's tilt or Alt + wheel
+const FC_TPL = {clothoid: (() => { const P = []; let x = 0, y = 0; const N = 160, T = 2.1; for (let i = 0; i <= N; i++) { const t = T * i / N; if (i) { const tm = T * (i - .5) / N; x += Math.cos(Math.PI * tm * tm / 2) * T / N; y += Math.sin(Math.PI * tm * tm / 2) * T / N; } P.push([x, y]); } return P; })(),
+  spiral: Array.from({length: 161}, (_, i) => { const a = 1.6 * Math.PI * i / 160, r = Math.exp(.22 * a); return [r * Math.cos(a), r * Math.sin(a)]; })};
+defCmd('FrenchCurve', ['Pistolet', 'Gabarit', 'PistoletDeDessin'], 'Pistolet de dessinateur : un gabarit de courbe (clothoïde ou spirale) posé sur l’écran ; tracez le long de son bord pour une courbe parfaitement progressive', async () => {
+  let st = null, tpl = null;
+  const base = () => { const B = FC_TPL[prefs.fcKind || 'clothoid'], xs = B.map(q => q[0]), ys = B.map(q => q[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, sz = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); return B.map(q => [(q[0] - cx) / sz, (q[1] - cy) / sz]); };
+  const edge = () => { if (!tpl) return []; const ca = Math.cos(tpl.a), sa = Math.sin(tpl.a); return base().map(([x, y]) => { y *= tpl.flip ? -1 : 1; return [tpl.x + (x * ca - y * sa) * tpl.k, tpl.y + (x * sa + y * ca) * tpl.k]; }); };
+  const nearE = (E, x, y, lo = 0, hi = E.length - 1) => { let b = Infinity, bi = 0; for (let i = Math.max(0, lo); i < Math.min(E.length - 1, hi); i++) { const a = E[i], c = E[i + 1], dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy || 1e-9, t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / l2, 0, 1), d = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y); if (d < b) { b = d; bi = i + t; } } return {d: b, i: bi}; };
+  const ptAt = (E, f) => { const i = Math.min(Math.floor(f), E.length - 2), t = f - i; return [E[i][0] + (E[i + 1][0] - E[i][0]) * t, E[i][1] + (E[i + 1][1] - E[i][1]) * t]; };
+  const run = (E, a, b) => { const o = [ptAt(E, a)]; if (a < b) for (let i = Math.ceil(a); i < b; i++) o.push(E[i]); else for (let i = Math.floor(a); i > b; i--) o.push(E[i]); o.push(ptAt(E, b)); return o; };
+  const view = () => { if (!tpl) return; const E = edge(), n = E.length, inner = E.map((q, i) => { const a = E[Math.max(0, i - 1)], b = E[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, s = tpl.flip ? -1 : 1; return [q[0] - dy / l * 26 * s, q[1] + dx / l * 26 * s]; });
+    const tr = st?.mode === 'trace' ? svgPath(run(E, st.i0, st.i), 'stroke="#ff9d3c" stroke-width="4" stroke-linecap="round"') : '';
+    penSVG(tpl.p, `<polygon points="${E.concat(inner.reverse()).map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" fill="rgba(127,214,255,.16)" stroke="rgba(127,214,255,.35)"/>${svgPath(E, 'stroke="#7fd6ff" stroke-width="2"')}${tr}`); };
+  const place = p => { if (tpl && tpl.p === p) return; if (tpl) penSVG(tpl.p, ''); tpl = {p, x: p.el.clientWidth / 2, y: p.el.clientHeight / 2, a: 0, k: Math.min(p.el.clientWidth, p.el.clientHeight) * .45, flip: !!prefs.fcFlip}; };
+  const tool = {prompt: 'Tracez le long du bord du gabarit · ailleurs : déplacez-le (Ctrl : tournez-le) · Alt + molette : tourner · Maj + molette : taille · Entrée pour terminer', view,
+    down(p, s) { place(p); const E = edge(), r = nearE(E, s.x, s.y);
+      if (r.d < 22 && !s.ctrl) st = {mode: 'trace', i0: r.i, i: r.i, srf: srfUnder(p, clientOf(p, ...ptAt(E, r.i)))?.o.id || null};
+      else st = s.ctrl ? {mode: 'turn', a0: tpl.a, b0: Math.atan2(s.y - tpl.y, s.x - tpl.x)} : {mode: 'move', dx: tpl.x - s.x, dy: tpl.y - s.y};
+      view(); return true; },
+    move(p, s) { if (!st || !tpl || p !== tpl.p) return; if (st.mode === 'move') { tpl.x = s.x + st.dx; tpl.y = s.y + st.dy; } else if (st.mode === 'turn') tpl.a = st.a0 + Math.atan2(s.y - tpl.y, s.x - tpl.x) - st.b0;
+      else { const E = edge(), r = nearE(E, s.x, s.y, Math.floor(st.i) - 30, Math.ceil(st.i) + 30); st.i = r.i; } view(); },
+    up(p) { if (!st) return; const S = st; st = null; view(); if (S.mode !== 'trace' || Math.abs(S.i - S.i0) < 2) return;
+      const pts = run(edge(), S.i0, S.i), P = pts.map(q => { const c = clientOf(p, ...q), h = S.srf && srfUnder(p, c, S.srf); return h ? h.pt : S.srf ? null : onCPlane(p, c); }).filter(Boolean); if (P.length < 4) return hint('Le tracé est sorti de la surface.', 'err');
+      addStrokeCrv(fitTolPts(resampleBy(P, [], clamp(P.length, 12, 80)).P, wppAt(p, P[P.length >> 1]) * .75), 'Pistolet', `Courbe au pistolet (${prefs.fcKind === 'spiral' ? 'spirale' : 'clothoïde'}) : sa courbure varie régulièrement, sans à-coup.`); },
+    hover(p, s) { place(p); if (prefs.fcTilt !== false && s.pen && Math.hypot(...s.tilt) > 18) tpl.a = Math.atan2(s.tilt[1], s.tilt[0]); const r = nearE(edge(), s.x, s.y); p.el.style.cursor = r.d < 22 ? 'crosshair' : 'move'; view(); return true; },
+    wheel(p, e) { if (!tpl || !(e.altKey || e.shiftKey)) return false; if (e.altKey) tpl.a += (e.deltaY < 0 ? 1 : -1) * Math.PI / 36; else tpl.k = clamp(tpl.k * (e.deltaY < 0 ? 1.08 : 1 / 1.08), 40, 4000); view(); return true; },
+    key(e) { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && document.activeElement !== cmdIn) { prefs.fcFlip = !prefs.fcFlip; if (tpl) tpl.flip = prefs.fcFlip; view(); return true; } } };
+  await penMode('FrenchCurve', tool, '<p>Un <b>pistolet de dessinateur</b> est posé sur l’écran. Tracez <b>le long de son bord</b> : la courbe obtenue a une courbure qui grandit régulièrement, comme sur les carrosseries. Ailleurs, glissez pour le déplacer (Ctrl : le tourner).</p>' +
+    `<div class="row"><label for="fcK">Gabarit</label><select id="fcK"><option value="clothoid">Clothoïde</option><option value="spiral">Spirale</option></select></div>` +
+    `<label class="chk"><input type="checkbox" id="fcT"${prefs.fcTilt === false ? '' : ' checked'}> Tourner avec l’inclinaison du stylet</label><div class="dbtn"><button type="button" class="b" id="fcF">Retourner (F)</button></div>` + symRow(), () => {
+    $('#fcK').value = prefs.fcKind || 'clothoid'; $('#fcK').onchange = e => { prefs.fcKind = e.target.value; view(); }; $('#fcT').onchange = e => { prefs.fcTilt = e.target.checked; };
+    $('#fcF').onclick = () => tool.key({key: 'f'}); symWire(); place(active); }); });
+
+/* =================== STYLET : revue (Remarques, Gestes) =================== */
+// notes: [{S: [3D polylines], txt, cam: {pane, pos, tgt, up, zoom}, t, kind: 'note' | 'diag' | 'mes'}], saved with the scene and drawn in red
+const notesG = new T.Group(); helpers.add(notesG);
+const notesShown = () => prefs.notesVis !== false;
+function drawNotes() { for (const c of notesG.children.slice()) { notesG.remove(c); c.geometry?.dispose(); if (!(c.material.map && [...lblTex.values()].includes(c.material.map))) c.material.dispose(); }
+  if (notesShown()) notes.forEach((n, k) => { const col = n.kind === 'mes' ? '#3c9bff' : '#ff4a3d';
+    for (const P of n.S) { if (P.length < 2) continue; const m = fatLine(P.flat(), col); m.material.uniforms.width = {value: 3}; m.material.depthTest = false; m.renderOrder = 21; notesG.add(m); }
+    const s = lblSprite(String(k + 1)); s.position.set(...n.S[0][0]); notesG.add(s); });
+  req(); }
+const camOf = p => ({pane: p.id, pos: p.cam.position.toArray(), tgt: p.ctl.target.toArray(), up: p.cam.up.toArray(), zoom: p.cam.zoom});
+function goCam(c) { const p = panes[c.pane] || active; p.cam.position.set(...c.pos); p.ctl.target.set(...c.tgt); p.cam.up.set(...c.up); p.cam.zoom = c.zoom || 1; p.cam.updateProjectionMatrix(); p.ctl.update(); setActive(p); req(); }
+// what a loop drawn around a zone says about it: smallest radius, saddle share, waves, breaks between surfaces
+function diagnose(p, loop) { const inside = (x, y) => { let c = false; for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) { const a = loop[i], b = loop[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  let kmax = 0, n = 0, sad = 0, Hs = [], S = [];
+  for (const o of objs) { if (!isSrf(o) || !shown(o)) continue; const [u0, u1, v0, v1] = srfDom(o); let hit = 0;
+    for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) { const u = u0 + (u1 - u0) * i / 24, v = v0 + (v1 - v0) * j / 24, q = scrOf(p, srfPt(o, u, v)); if (q[2] >= 1 || !inside(q[0], q[1])) continue;
+      const k = srfCurv(o, u, v); if (!k) continue; hit++; n++; const a = Math.max(Math.abs(k.k1), Math.abs(k.k2)); kmax = Math.max(kmax, a); if (k.K < -1e-6 * a * a && Math.min(Math.abs(k.k1), Math.abs(k.k2)) > .05 * a) sad++; Hs.push(k.H); }
+    if (hit) S.push(o); }
+  if (!n) return null; const out = [`R mini ${radTxt(kmax)}`]; if (sad / n > .05) out.push(`${Math.round(100 * sad / n)} % en selle`);
+  const Hm = Hs.reduce((a, b) => a + Math.abs(b), 0) / Hs.length, pos = Hs.filter(h => h > .15 * Hm).length, neg = Hs.filter(h => h < -.15 * Hm).length; if (pos && neg && Math.min(pos, neg) / Hs.length > .08) out.push('creux et bosses (ondulation ?)');
+  let worst = 0, pair = null; for (const A of S) for (const B of S) { if (A.id >= B.id) continue; const tol = 1e-3 * (dist(...bboxOf(A)) + dist(...bboxOf(B)));
+    for (let e = 0; e < 4; e++) for (let i = 0; i <= 20; i++) { const P = edgePt(A, e, i / 20), q = scrOf(p, P); if (!inside(q[0], q[1])) continue; const c = srfClosest(B, P); if (c.d > tol) continue;
+      const ca = srfClosest(A, P), ang = Math.acos(clamp(Math.abs(dot(srfN(A, ca.u, ca.v), srfN(B, c.u, c.v))), 0, 1)) * 180 / Math.PI; if (ang > worst) { worst = ang; pair = [A, B]; } } }
+  if (pair && worst > .5) out.push(`cassure de ${worst.toFixed(1)}° entre « ${pair[0].name} » et « ${pair[1].name} »`); else if (S.length > 1) out.push('raccords tangents');
+  return out.join(' · '); }
+defCmd('Markup', ['Remarques', 'Remarque', 'Feutre', 'Revue', 'Annoter'], 'Feutre de revue : écrivez et entourez sur le modèle ; chaque remarque garde sa vue, une zone entourée reçoit un diagnostic, le mode Mesure cote ce que vous tracez', async () => {
+  let st = null, last = null; prefs.notesVis = true; drawNotes();
+  const list = () => { const el = $('#ntList'); if (!el) return; el.innerHTML = notes.length ? notes.map((n, k) => `<div class="row nt"><b>${k + 1}</b><input type="text" data-k="${k}" value="${esc(n.txt || '')}" placeholder="Remarque…"><button type="button" class="b" data-go="${k}" title="Revenir à la vue de cette remarque">Voir</button><button type="button" class="b" data-del="${k}" title="Effacer">×</button></div>`).join('') : '<p class="mut">Aucune remarque : écrivez sur le modèle.</p>'; };
+  const changed = msg => { drawNotes(); list(); record(msg); };
+  const to3 = (p, s, through) => { const h = srfUnder(p, s); return h ? h.pt : planeHit(p, s, viewDir(p), through || p.ctl.target.toArray()); };
+  const tool = {prompt: prefs.mkMode === 'mes' ? 'Mesure : tracez droit entre deux points (cote) ou le long d’une courbe (rayon) · Entrée pour terminer' : 'Écrivez, entourez une zone (diagnostic) · gomme : effacer · Entrée pour terminer', view: list,
+    down(p, s) { if (s.eraser) { let b = null; notes.forEach((n, k) => n.S.forEach((P, j) => { for (const q of P) { const r = scrOf(p, q), d = Math.hypot(r[0] - s.x, r[1] - s.y); if (r[2] < 1 && d < 14 && (!b || d < b.d)) b = {k, j, d}; } }));
+        if (b) { notes[b.k].S.splice(b.j, 1); if (!notes[b.k].S.length) notes.splice(b.k, 1); changed('Trait de remarque effacé.'); } return true; }
+      const q = to3(p, s); if (!q) return false; st = {p, P: [q], S: [[s.x, s.y]], s0: s, t0: s.t}; return true; },
+    move(p, s) { if (!st || p !== st.p) return; const q = to3(p, s, st.P[st.P.length - 1]); if (q) { st.P.push(q); st.S.push([s.x, s.y]); st.last = s; }
+      penSVG(p, svgPath(st.S, `stroke="${prefs.mkMode === 'mes' ? '#3c9bff' : '#ff4a3d'}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"`)); },
+    up(p) { if (!st) return; const S = st; st = null; penSVG(p, ''); const px = S.S.reduce((a, q, i) => i ? a + Math.hypot(q[0] - S.S[i - 1][0], q[1] - S.S[i - 1][1]) : 0, 0);
+      if (S.P.length < 2 || px < 4) return; const a = S.S[0], b = S.S[S.S.length - 1], chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const dev = Math.max(...S.S.map(q => Math.abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / (chord || 1))), closed = chord < 25 && px > 80;
+      if (prefs.mkMode === 'mes') { const e0 = snapEnd(p, S.s0), e1 = S.last && snapEnd(p, S.last);
+        if (dev < .05 * px && chord > 10) { const A = e0 || S.P[0], B = e1 || S.P[S.P.length - 1], n = norm(viewDir(p)), w = norm(cross(n, sub(B, A))), q = add(mul(add(A, B), .5), mul(w, .12 * dist(A, B)));
+          return add1(mkDim('ali', [A, B, q, add(A, n)]), `Cote tracée : ${fmtLen(dist(A, B))} mm${e0 && e1 ? '' : ' (bouts non accrochés : posez-les sur des points du modèle pour une cote exacte)'}.`); }
+        const mid = S.s0 && S.S[S.S.length >> 1], ms = clientOf(p, ...mid), c = crvPickAt(p, ms, 16); let txt = null;
+        if (c && isGeoCrv(c.o)) { const [u0, u1] = dom(c.o.k, c.o.p, c.o.cv.length); txt = `R ${radTxt(crvK(c.o, u0 + (u1 - u0) * c.t))}`; }
+        else { const h = srfUnder(p, ms); if (h) { const r = srfD(h.o, ...h.uv, 2), i = S.P.length >> 1, t = norm(sub(S.P[Math.min(i + 1, S.P.length - 1)], S.P[Math.max(i - 1, 0)])), n = norm(cross(r.Su, r.Sv)), kn = (() => { const E = dot(r.Su, r.Su), F = dot(r.Su, r.Sv), G = dot(r.Sv, r.Sv), dt = E * G - F * F || 1e-30, x = (G * dot(r.Su, t) - F * dot(r.Sv, t)) / dt, y = (E * dot(r.Sv, t) - F * dot(r.Su, t)) / dt; return (dot(r.Suu, n) * x * x + 2 * dot(r.Suv, n) * x * y + dot(r.Svv, n) * y * y) / (E * x * x + 2 * F * x * y + G * y * y || 1e-30); })(); txt = `R ${radTxt(kn)} le long du trait`; } }
+        if (!txt) return hint('Mesure : tracez droit entre deux points, ou le long d’une courbe ou d’une surface.', 'err');
+        notes.push({S: [S.P], txt, cam: camOf(p), t: Date.now(), kind: 'mes'}); return changed(`Mesure : ${txt}.`); }
+      const ln = last && notes[last.k] === last.n && S.t0 - last.t < 4000 && last.n.S.some(P => P.some(q => { const r = scrOf(p, q); return Math.hypot(r[0] - a[0], r[1] - a[1]) < 120; })) ? last.n : null;
+      if (closed) { const d = diagnose(p, S.S); if (d) { const n = {S: [S.P], txt: d, cam: camOf(p), t: Date.now(), kind: 'diag'}; notes.push(n); last = {n, k: notes.length - 1, t: S.t0}; return changed(`Zone entourée : ${d}.`); } }
+      if (ln) { ln.S.push(S.P); last.t = S.t0; return changed('Remarque complétée.'); }
+      const n = {S: [S.P], txt: '', cam: camOf(p), t: Date.now(), kind: 'note'}; notes.push(n); last = {n, k: notes.length - 1, t: S.t0}; changed(`Remarque ${notes.length} : sa vue est gardée (« Voir » pour y revenir).`); },
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+  await penMode('Markup', tool, '<p>Écrivez et dessinez <b>sur le modèle</b>, comme au feutre sur un tirage. Chaque remarque garde la vue où elle a été faite. <b>Entourez une zone</b> : la remarque répond (rayon mini, selle, cassure entre surfaces). En mode <b>Mesure</b>, un trait droit entre deux points devient une cote, un trait le long d’une courbe donne son rayon.</p>' +
+    `<div class="row"><label for="mkM">Feutre</label><select id="mkM"><option value="note">Remarque (rouge)</option><option value="mes">Mesure (bleu)</option></select></div><label class="chk"><input type="checkbox" id="ntV" checked> Remarques visibles (et dans Make2D)</label>
+    <div id="ntList"></div><div class="dbtn"><button type="button" class="b" id="ntClr">Tout effacer</button></div>`, () => {
+    $('#mkM').value = prefs.mkMode || 'note'; $('#mkM').onchange = e => { prefs.mkMode = e.target.value; setPrompt(tool.prompt = e.target.value === 'mes' ? 'Mesure : tracez droit entre deux points (cote) ou le long d’une courbe (rayon) · Entrée pour terminer' : 'Écrivez, entourez une zone (diagnostic) · gomme : effacer · Entrée pour terminer'); };
+    $('#ntV').onchange = e => { prefs.notesVis = e.target.checked; drawNotes(); };
+    $('#ntClr').onclick = () => { if (!notes.length) return; notes.length = 0; changed('Toutes les remarques sont effacées (Ctrl+Z pour revenir).'); };
+    $('#ntList').oninput = e => { const k = +e.target.dataset.k; if (notes[k]) notes[k].txt = e.target.value; };
+    $('#ntList').onchange = e => { if (e.target.dataset.k !== undefined) changed('Texte de la remarque modifié.'); };
+    $('#ntList').onclick = e => { const g = e.target.dataset.go, d = e.target.dataset.del; if (g !== undefined) goCam(notes[+g].cam); if (d !== undefined) { notes.splice(+d, 1); changed('Remarque effacée.'); } }; list(); }); });
+defCmd('NotesShow', ['RemarquesVisibles', 'AfficherRemarques'], 'Affiche ou masque les remarques dessinées au stylet', () => { prefs.notesVis = !notesShown(); drawNotes(); hint(notesShown() ? `${notes.length} remarque(s) affichée(s).` : 'Remarques masquées.'); }, {norepeat: true});
+
+/* Gestures: a few drawn signs that act on what they are drawn over */
+function gestShape(S) { const n = S.length, px = S.reduce((a, q, i) => i ? a + Math.hypot(q[0] - S[i - 1][0], q[1] - S[i - 1][1]) : 0, 0), a = S[0], b = S[n - 1], chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const R = [S[0]]; for (const q of S) if (Math.hypot(q[0] - R[R.length - 1][0], q[1] - R[R.length - 1][1]) >= 8) R.push(q); // resampled every ~8 px
+  const ang = []; for (let i = 1; i + 1 < R.length; i++) { const u = [R[i][0] - R[i - 1][0], R[i][1] - R[i - 1][1]], v = [R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]]; ang.push(Math.acos(clamp((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1), -1, 1))); }
+  let rev = 0; for (let i = 0; i < ang.length; i++) if (ang[i] > 1.9 || (i && ang[i] + ang[i - 1] > 2.3 && ang[i - 1] < 1.9)) { rev++; i++; }
+  const mx = S.reduce((s, q) => s + q[0], 0) / n, my = S.reduce((s, q) => s + q[1], 0) / n; let sxx = 0, sxy = 0, syy = 0; for (const q of S) { const x = q[0] - mx, y = q[1] - my; sxx += x * x; sxy += x * y; syy += y * y; }
+  const th = .5 * Math.atan2(2 * sxy, sxx - syy), ax = [Math.cos(th), Math.sin(th)], pr = S.map(q => q[0] * ax[0] + q[1] * ax[1]), ext = Math.max(...pr) - Math.min(...pr), prog = Math.abs(pr[n - 1] - pr[0]) / (ext || 1);
+  const xs = S.map(q => q[0]), ys = S.map(q => q[1]), diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  let vi = 0, vd = -1; for (let i = 0; i < n; i++) { const d = Math.abs((b[0] - a[0]) * (a[1] - S[i][1]) - (a[0] - S[i][0]) * (b[1] - a[1])) / (chord || 1); if (d > vd) { vd = d; vi = i; } }
+  return {px, chord, rev, prog, diag, closed: chord < Math.max(30, .2 * diag) && px > 100, dev: vd, vi, straight: vd < .06 * px}; }
+const objScrPts = (p, o) => isCrv(o) ? Array.from({length: 13}, (_, i) => scrOf(p, crvAt(o, i / 12))) : (() => { const [u0, u1, v0, v1] = srfDom(o), r = []; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) r.push(scrOf(p, srfPt(o, u0 + (u1 - u0) * i / 4, v0 + (v1 - v0) * j / 4))); return r; })();
+const GESTS = [['Entourer', 'sélectionne ce qui est dedans', 'M20 30 C5 5 55 0 55 25 C55 48 18 50 20 30'], ['Gribouiller', 'supprime ce qui est dessous', 'M8 40 L22 12 L30 42 L40 10 L46 40 L56 14'], ['Zigzag le long d’une courbe', 'l’adoucit', 'M6 30 L14 22 L22 34 L30 22 L38 34 L46 22 L56 30'],
+  ['V sur un coin', 'l’arrondit (le congé touche les bouts du V)', 'M10 12 L30 46 L52 12'], ['Pont d’un bout à l’autre', 'raccorde deux courbes (courbure continue)', 'M8 44 C14 8 48 8 54 44'], ['Flèche depuis une courbe', 'l’extrude dans cette direction', 'M8 44 L50 12 M38 12 L50 12 L48 24']];
+defCmd('Gestures', ['Gestes', 'Geste'], 'Gestes au stylet : entourer (sélectionner), gribouiller (supprimer), zigzag (adoucir), V (arrondir un coin), pont (raccorder), flèche (extruder)', async () => {
+  let st = null;
+  const tool = {prompt: 'Dessinez un geste sur le modèle (entourer, gribouiller, zigzag, V, pont, flèche) · Entrée pour terminer',
+    down(p, s) { st = {p, S: [[s.x, s.y]], s0: s}; return true; },
+    move(p, s) { if (!st || p !== st.p) return; st.S.push([s.x, s.y]); st.last = s; penSVG(p, svgPath(st.S, 'stroke="#b98cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"')); },
+    up(p) { if (!st) return; const {S, s0} = st; st = null; penSVG(p, ''); if (S.length < 3) return; const g = gestShape(S), vis = objs.filter(o => shown(o) && !locked(o) && !o.dim);
+      const onCrv = (x, y, d = 16) => { const c = crvPickAt(p, clientOf(p, x, y), d); return c && isGeoCrv(c.o) ? c : null; };
+      if (g.closed && g.rev < 3) { const inside = (x, y) => { let c = false; for (let i = 0, j = S.length - 1; i < S.length; j = i++) { const a = S[i], b = S[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+        const ids = vis.filter(o => { const Q = objScrPts(p, o).filter(q => q[2] < 1); return Q.length && Q.filter(q => inside(q[0], q[1])).length / Q.length >= .6; }).map(o => o.id);
+        selectIds(ids, {shiftKey: s0.shift, ctrlKey: s0.ctrl}); refreshAll(); ui(); return hint(ids.length ? `Geste « entourer » : ${ids.length} objet(s) sélectionné(s).` : 'Geste « entourer » : rien dedans.', ids.length ? 'ok' : 'err'); }
+      if (g.rev >= 3) { const zig = g.prog > .6 && g.px < 4 * g.diag, under = vis.filter(o => { const Q = objScrPts(p, o); for (let i = 0; i + 1 < Q.length; i++) if (Q[i][2] < 1 && d2poly(Q[i][0], Q[i][1], S) < 10) return true; return isCrv(o) ? false : S.some(q => srfUnder(p, clientOf(p, ...q), o.id)); });
+        if (zig) { const L = [...new Map(S.map(q => onCrv(...q)).filter(Boolean).map(c => [c.o.id, c.o])).values()].filter(o => o.p >= 2);
+          if (!L.length) return hint('Zigzag : passez le long d’une courbe pour l’adoucir.', 'err'); L.forEach(o => { fairCrv(o, .004 * crvLength(o)); refresh(o, true); }); return record(`Geste « zigzag » : ${L.length} courbe(s) adoucie(s).`); }
+        if (!under.length) return hint('Gribouillis : rien dessous à supprimer.', 'err'); selObjs = under.map(o => o.id); return deleteSel(); }
+      const a = S[0], b = S[S.length - 1], ca = onCrv(...a, 20), cb = onCrv(...b, 20);
+      if (!g.straight && ca && cb && ca.o !== cb.o) { const C = crvCorner(ca, cb), Xs = scrOf(p, C.X), v = S[g.vi], g1 = scrOf(p, crvAt(ca.o, C.t1)), g2 = scrOf(p, crvAt(cb.o, C.t2));
+        if (Math.hypot(g1[0] - g2[0], g1[1] - g2[1]) < 12 && Math.hypot(v[0] - Xs[0], v[1] - Xs[1]) < 30 && Math.hypot(v[0] - a[0], v[1] - a[1]) > 15 && Math.hypot(v[0] - b[0], v[1] - b[1]) > 15) { // V on a corner where the curves meet: the fillet touches the V's ends
+          const d1 = norm(sub(ca.q, C.X)), d2 = norm(sub(cb.q, C.X)), th = Math.acos(clamp(dot(d1, d2), -1, 1)), f = filletArc(ca, cb, .5 * (dist(C.X, ca.q) + dist(C.X, cb.q)) * Math.tan(th / 2));
+          if (f.err) return hint('V : ' + f.err, 'err'); const away = (c, t0) => clamp(c.t + .5 * (c.t - t0), 0, 1); // the kept side: past the V's end, away from the corner
+          return finishFillet(ca.o, cb.o, keepPart(ca.o, f.u1, away(ca, C.t1)), keepPart(cb.o, f.u2, away(cb, C.t2)), f.arc, prefs.filletJoin !== 'non', true, 'Geste « V » : coin arrondi'); }
+        const tA = ca.t > .5 ? 1 : 0, tB = cb.t > .5 ? 1 : 0; // bridge between two ends
+        if (Math.min(ca.t, 1 - ca.t) < .2 && Math.min(cb.t, 1 - cb.t) < .2) return add1(mkCurve(blendCrv(ca.o, tA, tA ? 1 : -1, 2, 1, cb.o, tB, tB ? 1 : -1, 2, 1), 'Raccord'), 'Geste « pont » : courbes raccordées en courbure (G2).'); }
+      if (ca && g.px > 40) { const head = (() => { for (let i = S.length - 2; i > S.length * .5; i--) { const u = [S[i][0] - a[0], S[i][1] - a[1]], v = [b[0] - S[i][0], b[1] - S[i][1]]; if ((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1) < -.2) return i; } return S.length - 1; })();
+        const tip = S[head], shaft = S.slice(0, head + 1), sh = gestShape(shaft); if (sh.straight || head < S.length - 1) { const P0 = ca.q, P1 = planeHit(p, clientOf(p, ...tip), viewDir(p), P0); if (P1 && dist(P0, P1) > 1e-9) {
+          const o = mkSurf(extrude(ca.o, sub(P1, P0)), 'Extrusion'); return add1(o, `Geste « flèche » : courbe extrudée de ${fmtLen(dist(P0, P1))} mm.`); } } }
+      hint('Geste non reconnu. Essayez : entourer, gribouiller, zigzag le long d’une courbe, V sur un coin, pont d’un bout à l’autre, flèche depuis une courbe.', 'err'); },
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+  await penMode('Gestures', tool, '<div class="gest">' + GESTS.map(([n, d, path]) => `<div><svg viewBox="0 0 62 52" width="44" height="37"><path d="${path}" fill="none" stroke="#b98cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>${n}</b> ${d}</span></div>`).join('') + '</div>'); });
+
+/* =================== STYLET : mini tutos et guide =================== */
+// Each pen tool has a mini tutorial: a short looping animation and three steps. It opens by itself the first time the tool is used
+// (unless the person turned that off) and from the tool's card; the Pen guide lists every tool and lets one test the tablet.
+const PEN_TOOLS = ['ElasticLine', 'CharacterLine', 'PushPull', 'SketchSection', 'SketchHighlight', 'Sketch', 'TapeLine', 'FrenchCurve', 'Markup', 'Gestures'];
+const anim = (vals, dur = 4, kt) => `<animate attributeName="d" dur="${dur}s" repeatCount="indefinite" values="${vals.join(';')}"${kt ? ` keyTimes="${kt}"` : ''}/>`;
+const drawOn = (L, dur = 4, from = 0, to = .4) => `stroke-dasharray="${L}" stroke-dashoffset="${L}"><animate attributeName="stroke-dashoffset" dur="${dur}s" repeatCount="indefinite" values="${L};${L};0;0" keyTimes="0;${from};${to};1"/></path>`;
+const penDot = (path, dur = 4, kt = '0;1') => `<circle r="5" fill="#fff" stroke="#111" stroke-width="1.5"><animateMotion dur="${dur}s" repeatCount="indefinite" path="${path}" keyTimes="${kt}" keyPoints="${kt.split(';').map((_, i, a) => i / (a.length - 1)).join(';')}" calcMode="linear"/></circle>`;
+const FLAT = 'M10 90 C70 90 170 90 230 90';
+const TUTOS = {
+  ElasticLine: {svg: `<path d="${FLAT}" fill="none" stroke="#c9ced6" stroke-width="3">${anim([FLAT, FLAT, 'M10 90 C80 90 90 30 120 30 C150 30 160 90 230 90', 'M10 90 C80 90 90 30 120 30 C150 30 160 90 230 90', FLAT], 5, '0;.3;.6;.85;1')}</path>
+      <circle r="6" fill="#4aa8ff"><animate attributeName="cy" dur="5s" repeatCount="indefinite" values="90;90;30;30;90" keyTimes="0;.3;.6;.85;1"/><animate attributeName="cx" dur="5s" values="120" repeatCount="indefinite"/></circle>
+      <path d="M40 104 L200 104" stroke="#ffd27a" stroke-width="4" stroke-linecap="round" fill="none" ${drawOn(160, 5, 0, .25)}`,
+    steps: ['Dessinez un trait <b>sur une surface</b> : il s’y colle (bleu = souple, orange = dur).', '<b>Attrapez le trait et tirez</b> : la surface suit comme un chewing-gum ; plus vous tirez, plus la zone entraînée s’élargit.', 'Appuyez fort en dessinant (ou réglez « Dureté ») pour une arête plus vive. <b>Maj</b> : tirer tout le trait. <b>Alt</b> : direction libre.'],
+    tip: 'Le trait reste un réglage : reprenez-le quand vous voulez. « Figer la forme » le retire en gardant la forme.'},
+  CharacterLine: {svg: `<path d="${FLAT}" fill="none" stroke="#c9ced6" stroke-width="3">${anim([FLAT, FLAT, 'M10 90 C80 90 100 70 120 58 C140 70 160 90 230 90', 'M10 90 C80 90 100 70 120 58 C140 70 160 90 230 90', FLAT], 5, '0;.25;.55;.85;1')}</path>
+      <path d="M30 40 L210 40" stroke="#ff7a2f" stroke-linecap="round" fill="none" stroke-width="2"><animate attributeName="stroke-width" dur="5s" repeatCount="indefinite" values="1;1;8;8;1" keyTimes="0;.2;.55;.85;1"/></path>
+      <text x="120" y="22" fill="#8f97a1" font-size="11" text-anchor="middle">léger · moyen · fort</text>`,
+    steps: ['Tracez la ligne là où la carrosserie doit « casser ».', '<b>Léger</b> : ligne douce · <b>moyen</b> : nervure · <b>fort</b> : arête vive (toujours un rayon serré, jamais un angle).', 'Attrapez-la ensuite pour la reprendre, comme un trait élastique.'], tip: 'À la souris, la force vient du curseur « Dureté à la souris ».'},
+  PushPull: {svg: `<path d="${FLAT}" fill="none" stroke="#c9ced6" stroke-width="3">${anim([FLAT, 'M10 90 C50 90 60 70 80 70 C110 70 170 90 230 90', 'M10 90 C70 90 80 62 120 62 C160 62 170 90 230 90', 'M10 90 C70 90 100 66 160 66 C190 66 200 90 230 90', FLAT], 5)}</path>
+      <ellipse rx="26" ry="7" fill="none" stroke="#7fd6ff" stroke-width="2"><animate attributeName="cx" dur="5s" repeatCount="indefinite" values="60;80;120;160;60"/><animate attributeName="cy" dur="5s" repeatCount="indefinite" values="90;70;62;66;90"/></ellipse>`,
+    steps: ['Appuyez sur une surface et frottez : elle <b>bombe</b> sous la brosse, d’autant plus que vous appuyez.', '<b>Alt</b> ou le dos du stylet (gomme) : creuser. <b>Maj</b> : lisser.', '<b>Alt + molette</b> : taille de la brosse. Le fondu reste doux (Class A).'], tip: 'Chaque coup de brosse s’annule avec Ctrl+Z sans quitter l’outil.'},
+  SketchSection: {svg: `<path d="M20 90 C80 90 160 90 220 90" fill="none" stroke="#c9ced6" stroke-width="3">${anim(['M20 90 C80 90 160 90 220 90', 'M20 90 C80 90 160 90 220 90', 'M20 90 C70 40 170 40 220 90', 'M20 90 C70 40 170 40 220 90', 'M20 90 C80 90 160 90 220 90'], 5, '0;.4;.65;.9;1')}</path>
+      <path d="M20 90 C70 40 170 40 220 90" fill="none" stroke="#ffd27a" stroke-width="3" stroke-dasharray="6 5"><animate attributeName="opacity" dur="5s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;.1;.6;.7;1"/></path>`,
+    steps: ['Mettez-vous dans une vue de face, de côté ou de dessus.', '<b>Dessinez le profil que vous voulez</b> à travers la surface.', 'La surface prend cette coupe dans le plan de la vue, avec un fondu doux de chaque côté.'], tip: '« Étendue du fondu » règle jusqu’où la retouche s’étale.'},
+  SketchHighlight: {svg: [0, 1, 2].map(k => `<path d="M10 ${40 + k * 25} C80 ${25 + k * 25} 160 ${55 + k * 25} 230 ${40 + k * 25}" fill="none" stroke="#e7e9ec" stroke-width="7">${anim([`M10 ${40 + k * 25} C80 ${25 + k * 25} 160 ${55 + k * 25} 230 ${40 + k * 25}`, `M10 ${40 + k * 25} C80 ${25 + k * 25} 160 ${55 + k * 25} 230 ${40 + k * 25}`, `M10 ${40 + k * 25} C80 ${40 + k * 25} 160 ${40 + k * 25} 230 ${40 + k * 25}`, `M10 ${40 + k * 25} C80 ${40 + k * 25} 160 ${40 + k * 25} 230 ${40 + k * 25}`], 5, '0;.4;.7;1')}</path>`).join('') + `<path d="M10 52 L230 52" stroke="#ff4fd8" stroke-width="3" fill="none" ${drawOn(220, 5, 0, .35)}`,
+    steps: ['Les zébrures montrent les reflets : un reflet propre fait des bandes régulières.', '<b>Dessinez sur la surface où doit passer le bord d’une bande.</b>', 'La surface s’incline doucement pour que le reflet suive votre trait.'], tip: 'Expérimental : faites de petites retouches successives.'},
+  Sketch: {svg: ['M20 80 C70 50 120 75 220 40', 'M22 86 C80 45 130 85 218 46', 'M18 74 C60 60 125 66 222 36'].map((d, k) => `<path d="${d}" fill="none" stroke="#8a8f98" stroke-width="2" ${drawOn(260, 5, k * .12, k * .12 + .15)}`).join('') + `<path d="M20 80 C75 52 125 74 220 41" fill="none" stroke="#ffd27a" stroke-width="3.5"><animate attributeName="opacity" dur="5s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;.5;.6;.95;1"/></path>`,
+    steps: ['Dessinez librement : une courbe propre est posée.', '<b>Repassez plusieurs fois</b> au même endroit : les passages se fondent en une seule courbe.', 'Repassez <b>une partie</b> d’une courbe, de bout à bout : seule cette partie suit votre trait. Appui léger : trait de construction.'], tip: 'Les bouts s’accrochent aux bouts des autres courbes ; un trait qui revient à son départ se ferme.'},
+  TapeLine: {svg: `<path d="M20 90 C60 40 110 30 220 50" fill="none" stroke="#ffd27a" stroke-width="3" ${drawOn(240, 4, 0, .8)}${penDot('M40 100 C70 30 130 10 230 40', 4)}`,
+    steps: ['La ligne suit le stylet <b>au bout d’une ficelle</b>.', 'Geste <b>rapide et léger</b> : grande ligne tendue. Geste <b>lent et appuyé</b> : elle suit les détails.', '<b>Maj</b> : ligne parfaitement droite.'], tip: '« Longueur de la ficelle » règle la tension.'},
+  FrenchCurve: {svg: `<path d="M30 100 C90 100 160 80 200 30 L222 44 C180 100 100 118 30 118 Z" fill="rgba(127,214,255,.18)" stroke="#7fd6ff" stroke-width="2"/><path d="M30 100 C90 100 160 80 200 30" fill="none" stroke="#ff9d3c" stroke-width="4" ${drawOn(220, 4, .1, .7)}`,
+    steps: ['Un gabarit de dessinateur est posé sur l’écran.', '<b>Tracez le long de son bord</b> : la courbure grandit régulièrement, sans à-coup.', 'Ailleurs : déplacez-le. <b>Ctrl</b> + glisser ou <b>Alt + molette</b> : tourner. <b>Maj + molette</b> : taille. <b>F</b> : retourner.'], tip: 'Avec un stylet incliné, le gabarit tourne avec votre main.'},
+  Markup: {svg: `<path d="M20 80 C70 80 170 80 220 80" fill="none" stroke="#c9ced6" stroke-width="3"/><path d="M90 78 C70 50 150 40 160 70 C168 95 100 100 90 78" fill="none" stroke="#ff4a3d" stroke-width="3" ${drawOn(260, 5, 0, .4)}
+      <g opacity="0"><animate attributeName="opacity" dur="5s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;.45;.5;.95;1"/><rect x="138" y="14" width="96" height="22" rx="5" fill="#ff4a3d"/><text x="186" y="29" fill="#fff" font-size="11" text-anchor="middle">R mini 12 mm</text></g>`,
+    steps: ['Écrivez et dessinez sur le modèle : chaque remarque <b>garde sa vue</b>.', '<b>Entourez une zone</b> : la remarque répond (rayon mini, selle, cassure entre surfaces).', 'Mode <b>Mesure</b> : trait droit entre deux points = cote ; le long d’une courbe = rayon.'], tip: 'Les remarques sont enregistrées avec la scène et sortent en rouge dans Make2D.'},
+  Gestures: {svg: GESTS.map(([, , d], k) => `<g transform="translate(${10 + (k % 3) * 78},${k < 3 ? 4 : 62})"><path d="${d}" fill="none" stroke="#b98cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" ${drawOn(170, 6, k / 7, k / 7 + .12)}</g>`).join(''),
+    steps: ['<b>Entourer</b> : sélectionner. <b>Gribouiller</b> : supprimer.', '<b>Zigzag</b> le long d’une courbe : l’adoucir. <b>V</b> sur un coin : l’arrondir.', '<b>Pont</b> d’un bout à l’autre : raccorder. <b>Flèche</b> depuis une courbe : extruder.'], tip: 'Chaque geste s’annule avec Ctrl+Z.'},
+};
+const tutoEl = $('#tuto');
+const tutoOff = () => localStorage.getItem('atelier-pen-tuto-off') === '1';
+function tutoFirst(cmd) { const k = 'atelier-pen-tuto:' + cmd; if (tutoOff() || localStorage.getItem(k)) return; localStorage.setItem(k, '1'); showTuto(cmd); }
+function showTuto(cmd) { const t = TUTOS[cmd]; if (!t) return; tutoEl.hidden = false; tutoEl.classList.remove('wide');
+  tutoEl.innerHTML = `<button type="button" class="x" title="Fermer" aria-label="Fermer">×</button><h3>${cmdIco(cmd)}Mini tuto : ${esc(TLBL[cmd] || cmd)}</h3>
+    <svg viewBox="0 0 240 120" class="tanim" role="img" aria-label="Animation : ${esc(TLBL[cmd] || cmd)}">${t.svg}</svg><ol>${t.steps.map(s => `<li>${s}</li>`).join('')}</ol>${t.tip ? `<p class="mut">${t.tip}</p>` : ''}
+    <label class="chk"><input type="checkbox" id="tOff"${tutoOff() ? ' checked' : ''}> Ne plus ouvrir les tutos tout seuls</label><div class="dbtn"><button type="button" class="b pri" id="tOk">Compris</button><button type="button" class="b" id="tGuide">Guide du stylet</button></div>`;
+  tutoEl.querySelector('.x').onclick = $('#tOk').onclick = () => { tutoEl.hidden = true; }; $('#tGuide').onclick = () => runCmd('PenGuide');
+  $('#tOff').onchange = e => localStorage.setItem('atelier-pen-tuto-off', e.target.checked ? '1' : '0'); }
+defCmd('PenGuide', ['GuideStylet', 'GuideDuStylet', 'Stylet', 'Tablette'], 'Guide du stylet : les outils pour tablette graphique, un essai de pression et les mini tutos', () => {
+  tutoEl.hidden = false; tutoEl.classList.add('wide'); let pmax = 0;
+  tutoEl.innerHTML = `<button type="button" class="x" title="Fermer" aria-label="Fermer">×</button><h3>Guide du stylet</h3>
+    <p>Ces outils se pilotent au <b>stylet d’une tablette graphique</b> : la <b>pression</b> règle la force ou la dureté, le <b>dos du stylet</b> (gomme) efface ou creuse, l’<b>inclinaison</b> tourne le pistolet. Ils marchent aussi à la souris (les cartes donnent alors les réglages). Chaque étape s’annule avec Ctrl+Z sans quitter l’outil ; Entrée ou clic droit termine.</p>
+    <div class="ptest"><canvas id="pPad" width="560" height="90" aria-label="Zone d’essai de la pression"></canvas><span id="pOut">Dessinez ici pour essayer votre stylet.</span></div>
+    <div class="glist">${PEN_TOOLS.map(c => `<div class="gi">${cmdIco(c)}<span><b>${esc(TLBL[c] || c)}</b> ${esc((findCmd(c)?.desc || '').split(' : ').slice(1).join(' : ') || findCmd(c)?.desc || '')}</span><button type="button" class="b" data-try="${c}">Essayer</button><button type="button" class="b" data-tuto="${c}">Tuto</button></div>`).join('')}</div>
+    <label class="chk"><input type="checkbox" id="tOff"${tutoOff() ? ' checked' : ''}> Ne plus ouvrir les tutos tout seuls</label>`;
+  tutoEl.querySelector('.x').onclick = () => { tutoEl.hidden = true; }; $('#tOff').onchange = e => localStorage.setItem('atelier-pen-tuto-off', e.target.checked ? '1' : '0');
+  tutoEl.querySelector('.glist').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.tuto) showTuto(b.dataset.tuto); else { tutoEl.hidden = true; runCmd(b.dataset.try); } };
+  const cv = $('#pPad'), g = cv.getContext('2d'); let last = null; g.lineCap = 'round'; g.strokeStyle = '#ffd27a';
+  const xy = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = e => { last = xy(e); cv.setPointerCapture?.(e.pointerId); };
+  cv.onpointermove = e => { if (!last) return; const q = xy(e), pr = e.pressure || 0; pmax = Math.max(pmax, e.pointerType === 'pen' ? pr : 0); g.lineWidth = 1 + 14 * (e.pointerType === 'pen' ? pr : .4); g.beginPath(); g.moveTo(...last); g.lineTo(...q); g.stroke(); last = q;
+    $('#pOut').textContent = e.pointerType === 'pen' ? `Stylet détecté · pression ${pr.toFixed(2)} · inclinaison ${e.tiltX || 0}°/${e.tiltY || 0}°${e.buttons & 32 ? ' · gomme' : ''}` : e.pointerType === 'touch' ? 'Doigt détecté : pas de pression, les réglages des cartes la remplacent.' : 'Souris : pas de pression, les réglages des cartes la remplacent.'; };
+  cv.onpointerup = cv.onpointercancel = () => { last = null; if (pmax > 0) $('#pOut').textContent += ' — la pression fonctionne.'; }; }, {norepeat: true});
+
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
 // Arrows move along X/Y/Z, squares in a plane, the ball in the view plane; a click on an arrow types an exact distance.
@@ -4802,6 +5359,7 @@ for (const p of Object.values(panes)) {
   el.addEventListener('pointerdown', e => {
     setActive(p); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); closeAC();
     if (e.button === 2) { rdown = {x: e.clientX, y: e.clientY}; return; }
+    if (penTool && (e.button === 0 || e.button === 5) && e.target.tagName !== 'SPAN' && penTool.down(p, penSample(p, e)) !== false) { penDrag = {p}; try { el.setPointerCapture(e.pointerId); } catch {} return; }
     if (e.button !== 0 || e.target.tagName === 'SPAN') return;
     if (draw) { const s = hoverPick(p, e); if (s) { pickPane = p; addDrawPt(s.q); } return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
@@ -4836,6 +5394,8 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
+    if (penTool) { if (penDrag) { if (penDrag.p === p) for (const c of (e.getCoalescedEvents?.() || []).concat().filter(Boolean).length ? e.getCoalescedEvents() : [e]) penTool.move(p, penSample(p, c)); return; }
+      if (e.buttons === 0 && penTool.hover?.(p, penSample(p, e))) return; }
     if (hDrag) { if (hDrag.p === p) { hdl?.move(hDrag.i, p, e); drawHandles(); } return; }
     if (hdl && e.buttons === 0) { const on = hdlAt(p, e) >= 0; el.style.cursor = on ? 'grab' : ''; if (on) return; }
     if (draw) { const s = hoverPick(p, e); if (s) { draw.hover = s.q; showSnap(s); updDraw(); } return; }
@@ -4893,8 +5453,11 @@ for (const p of Object.values(panes)) {
       b.classList.toggle('cross', e.clientX < band.x); b.classList.toggle('pts', !!band.pts);
       Object.assign(b.style, {display: 'block', left: x0 - vr.left + 'px', top: y0 - vr.top + 'px', width: Math.abs(e.clientX - band.x) + 'px', height: Math.abs(e.clientY - band.y) + 'px'}); }
   });
+  el.addEventListener('pointercancel', e => { if (penDrag?.p === p) { penDrag = null; penTool?.up(p, penSample(p, e)); } });
+  el.addEventListener('wheel', e => { if (penTool?.wheel?.(p, e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, {capture: true, passive: false});
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
+    if (penDrag) { const d = penDrag; penDrag = null; if (d.p === p) penTool?.up(p, penSample(p, e)); return; }
     if (hDrag) { hDrag = null; el.style.cursor = ''; hdl?.up?.(); return; }
     if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (d.gz?.type === 'rot') gzProtractor(null); if (!d.moved) { if (d.kind !== 'gzmove' && (d.gz?.type === 'axis' || d.gz?.type === 'rot')) gzNumber(d.gz, e); return; }
       if (d.gz && d.A1) gzOff.A = d.A1; // the gumball's axes turn with the part (or alone with Ctrl)
@@ -4967,6 +5530,10 @@ addEventListener('keydown', e => {
     if ((k.length === 1 && !ctrl && !e.altKey) || k === 'Backspace') return; // typing
     if (cmdIn.value && (ctrl || k === 'Delete' || k.startsWith('Arrow') || k === 'Home' || k === 'End')) return; // editing the typed text
   }
+  if (penTool) { // a pen mode stays open while its steps are undone / redone
+    const z = ctrl && /^[zy]$/i.test(k) ? (k.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo') : null;
+    if (z) { e.preventDefault(); (z === 'undo' ? undo : redo)(); penTool.view?.(); return; }
+    if (penTool.key?.(e)) { e.preventDefault(); return; } }
   if (k === 'Tab') { e.preventDefault(); if (ctrl) return nextViewport(); return toggleDirLock(); }
   if (ctrl && PANES_BY_F[k]) { e.preventDefault(); return toggleMax(PANES_BY_F[k]); }
   const fkeys = {F1: 'Help', F3: 'Properties', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn', F11: 'PointsOff'};
@@ -5641,7 +6208,7 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
       record(`STEP : ${r.objs.filter(isSrf).length} surface(s) dont ${r.nTrim} découpée(s), ${r.objs.filter(isCrv).length} courbe(s)` + (r.scale !== 1 ? `, unités ×${r.scale}` : '') + (sk ? `. Ignorées : ${sk}.` : '.'));
     } catch (err) { hint('Import STEP impossible : ' + err.message, 'err'); } return; }
     try { const d = JSON.parse(t); if (!Array.isArray(d.objs)) throw 0; if (!(d.v >= 2)) migrateYup(d.objs);
-      if (mode2 === 'open') { objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; adoptLayers(objs); selObjs = []; pointsOn.clear(); }
+      if (mode2 === 'open') { objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; adoptLayers(objs); selObjs = []; pointsOn.clear(); drawNotes(); }
       else { const map = mergeLayers(Array.isArray(d.layers) ? d.layers : []), L = cloneObjs(d.objs); L.forEach(o => o.layer = map.get(o.layer) ?? curLayer); adoptLayers(L); objs.push(...L); selObjs = L.map(o => o.id); }
       selCV.clear(); refreshAll(); record(mode2 === 'open' ? 'Scène ouverte.' : 'Scène importée.'); frame(); }
     catch (err) { hint('Fichier non reconnu : attendu un .json enregistré par Atelier NURBS ou un .step.', 'err'); } }); });
@@ -5843,7 +6410,20 @@ IC.curvatureanalysis = IC.curvature;
 IC.setdisplaymode = IC.display;
 IC.pointson = IC.points;
 IC['!esc'] = IC.select;
-const TLBL = {ChamferCrv: 'Chanfrein entre deux courbes', Extend: 'Prolonger une courbe', Offset: 'Courbe parallèle (décaler)', Convert: 'Convertir en polyligne', CrvSeam: 'Déplacer la couture d’une courbe fermée', Smooth: 'Lisser des points de contrôle', FitCrv: 'Ajuster une courbe (moins de points)', ChangeDegree: 'Changer le degré', Fair: 'Carénage : courbure régulière', SetPt: 'Aligner des points sur X, Y ou Z', CloseCrv: 'Fermer une courbe', MakePeriodic: 'Courbe fermée sans couture', InsertControlPoint: 'Ajouter un point de contrôle', InsertKink: 'Insérer un angle vif', RemoveControlPoint: 'Retirer un point de contrôle', RemoveKnot: 'Retirer un nœud', TweenCurves: 'Courbes intermédiaires', Intersect: 'Intersection d’objets', Contour: 'Contours (coupes parallèles)', Section: 'Coupe le long d’une ligne', Silhouette: 'Silhouette vue de la vue', Pull: 'Plaquer une courbe sur une surface', InterpCrvOnSrf: 'Courbe tracée sur une surface', DupBorder: 'Copier le contour', ExtractIsocurve: 'Extraire une isocourbe', ExtractWireframe: 'Extraire le filaire', ShortPath: 'Plus court chemin sur une surface', CreateUVCrv: 'Contour à plat (espace UV)', SrfPt: 'Surface par 3 ou 4 points', PlanarSrf: 'Surface plane depuis des courbes fermées', Patch: 'Surface libre sur des courbes (Patch)', SrfPtGrid: 'Surface par grille de points', Drape: 'Drapé sur les objets', Heightfield: 'Relief depuis une image', Plane: 'Plan rectangulaire', Plane3Pt: 'Plan par 3 points', PlaneVertical: 'Plan vertical', PlaneThroughPt: 'Plan moyen par des points', CutPlane: 'Plan de coupe', Sweep2: 'Balayage sur 2 rails', RailRevolve: 'Révolution sur un rail', ExtrudeCrvAlongCrv: 'Extrusion le long d’une courbe', ExtrudeCrvToPoint: 'Extrusion vers un point', ExtrudeCrvTapered: 'Extrusion en dépouille', Ribbon: 'Ruban', Box: 'Boîte', Cone: 'Cône', TruncatedCone: 'Tronc de cône', Paraboloid: 'Paraboloïde', Torus: 'Tore', Tube: 'Tube creux', Pipe: 'Tuyau le long d’une courbe', ExtrudeSrf: 'Extruder une surface en solide', FilletSrf: 'Congé entre deux surfaces', VariableFilletSrf: 'Congé variable', ChamferSrf: 'Chanfrein entre deux surfaces', VariableChamferSrf: 'Chanfrein variable', ExtendSrf: 'Prolonger une surface', OffsetSrf: 'Surface parallèle (décaler)', MergeSrf: 'Fusionner deux surfaces', FitSrf: 'Alléger une surface (Class A)', UnrollSrf: 'Déplier à plat', ShowEdges: 'Montrer les bords libres', Fillet: 'Congé entre deux courbes', MatchCrv: 'Raccorder une courbe (G0, G1, G2)', BlendCrv: 'Courbe de raccord réglable', Make2D: 'Mise en plan (blueprint, PDF, AI)', Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
+IC.elasticline = '<path d="M2 19c5 0 6-9 10-9s5 9 10 9" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><path d="M5 17c3-1 5-6 7-6s4 5 7 6" fill="none" stroke="#ffd27a" stroke-width="2" stroke-linecap="round"/><path d="M12 9V3m-2.5 2.5L12 3l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.characterline = '<path d="M2 20l4-12 6 5 6-5 4 12z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" stroke-linejoin="round"/><path d="M6 8l6 5 6-5" fill="none" stroke="#ff7a2f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.pushpull = '<path d="M2 20c4 0 5-7 10-7s6 7 10 7" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><ellipse cx="12" cy="13" rx="6" ry="2" fill="none" stroke="#7fd6ff" stroke-width="1.4"/><path d="M12 3v7m-3-3l3 3 3-3" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.sketchsection = '<path d="M3 20V9h18v11z" fill="#2f5f96" stroke="#9cc8f2" stroke-width="1"/><path d="M3 15c5-9 13-9 18 0" fill="none" stroke="#ffd27a" stroke-width="2" stroke-dasharray="3 2" stroke-linecap="round"/>';
+IC.sketchhighlight = '<path d="M2 20l4-14h16l-4 14z" fill="#2f5f96" stroke="#9cc8f2" stroke-width="1"/><path d="M5 16l14-1M6 12l14-2" stroke="#e7e9ec" stroke-width="2"/><path d="M4 14c5-3 10 1 16-2" fill="none" stroke="#ff4fd8" stroke-width="1.8" stroke-linecap="round"/>';
+IC.sketch = '<path d="M3 17c4-8 9-2 18-9" fill="none" stroke="#8a8f98" stroke-width="1.1"/><path d="M3 19c4-9 10-3 18-9" fill="none" stroke="#8a8f98" stroke-width="1.1"/><path d="M3 18c4-8 9-2 18-9" fill="none" stroke="#ffd27a" stroke-width="2" stroke-linecap="round"/>';
+IC.tapeline = '<circle cx="7" cy="16" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="16" r="1.6" fill="currentColor"/><path d="M11 14L21 5" stroke="#ffd27a" stroke-width="2.4" stroke-linecap="round"/>';
+IC.frenchcurve = '<path d="M3 19c7 0 12-4 15-13l3 1c-3 10-9 15-18 15z" fill="rgba(127,214,255,.25)" stroke="#7fd6ff" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 19c7 0 12-4 15-13" fill="none" stroke="#ff9d3c" stroke-width="2" stroke-linecap="round"/>';
+IC.markup = '<path d="M3 19h18" stroke="#c9ced6" stroke-width="1.5"/><ellipse cx="11" cy="13" rx="6" ry="4" fill="none" stroke="#ff4a3d" stroke-width="1.8"/><rect x="14" y="3" width="8" height="6" rx="1.5" fill="#ff4a3d"/><path d="M16 9l-1 2" stroke="#ff4a3d" stroke-width="1.5"/>';
+IC.gestures = '<path d="M3 8c0-4 7-5 7 0s-7 4-7 0z" fill="none" stroke="#b98cff" stroke-width="1.6"/><path d="M13 9l3 5 5-11" fill="none" stroke="#b98cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 20l3-4 3 4 3-4 3 4" fill="none" stroke="#b98cff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.penguide = '<path d="M14.5 3.5l6 6L9 21H3v-6z" fill="#2a2e33" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.5 5.5l6 6" stroke="currentColor" stroke-width="1.3"/><circle cx="18" cy="18" r="4.5" fill="#3cc8b4"/><path d="M18 16v.1M18 17.5V20.5" stroke="#111" stroke-width="1.6" stroke-linecap="round"/>';
+IC.notesshow = '<ellipse cx="11" cy="13" rx="7" ry="5" fill="none" stroke="#ff4a3d" stroke-width="1.8"/><path d="M8 13h6" stroke="#ff4a3d" stroke-width="1.5"/>';
+const TLBL = {ElasticLine: 'Trait élastique', CharacterLine: 'Ligne de caractère', PushPull: 'Pousser / creuser', SketchSection: 'Dessiner la coupe voulue', SketchHighlight: 'Redessiner le reflet', Sketch: 'Trait juste', TapeLine: 'Ruban adhésif', FrenchCurve: 'Pistolet', Markup: 'Remarques', Gestures: 'Gestes', PenGuide: 'Guide du stylet', NotesShow: 'Afficher / masquer les remarques',
+  ChamferCrv: 'Chanfrein entre deux courbes', Extend: 'Prolonger une courbe', Offset: 'Courbe parallèle (décaler)', Convert: 'Convertir en polyligne', CrvSeam: 'Déplacer la couture d’une courbe fermée', Smooth: 'Lisser des points de contrôle', FitCrv: 'Ajuster une courbe (moins de points)', ChangeDegree: 'Changer le degré', Fair: 'Carénage : courbure régulière', SetPt: 'Aligner des points sur X, Y ou Z', CloseCrv: 'Fermer une courbe', MakePeriodic: 'Courbe fermée sans couture', InsertControlPoint: 'Ajouter un point de contrôle', InsertKink: 'Insérer un angle vif', RemoveControlPoint: 'Retirer un point de contrôle', RemoveKnot: 'Retirer un nœud', TweenCurves: 'Courbes intermédiaires', Intersect: 'Intersection d’objets', Contour: 'Contours (coupes parallèles)', Section: 'Coupe le long d’une ligne', Silhouette: 'Silhouette vue de la vue', Pull: 'Plaquer une courbe sur une surface', InterpCrvOnSrf: 'Courbe tracée sur une surface', DupBorder: 'Copier le contour', ExtractIsocurve: 'Extraire une isocourbe', ExtractWireframe: 'Extraire le filaire', ShortPath: 'Plus court chemin sur une surface', CreateUVCrv: 'Contour à plat (espace UV)', SrfPt: 'Surface par 3 ou 4 points', PlanarSrf: 'Surface plane depuis des courbes fermées', Patch: 'Surface libre sur des courbes (Patch)', SrfPtGrid: 'Surface par grille de points', Drape: 'Drapé sur les objets', Heightfield: 'Relief depuis une image', Plane: 'Plan rectangulaire', Plane3Pt: 'Plan par 3 points', PlaneVertical: 'Plan vertical', PlaneThroughPt: 'Plan moyen par des points', CutPlane: 'Plan de coupe', Sweep2: 'Balayage sur 2 rails', RailRevolve: 'Révolution sur un rail', ExtrudeCrvAlongCrv: 'Extrusion le long d’une courbe', ExtrudeCrvToPoint: 'Extrusion vers un point', ExtrudeCrvTapered: 'Extrusion en dépouille', Ribbon: 'Ruban', Box: 'Boîte', Cone: 'Cône', TruncatedCone: 'Tronc de cône', Paraboloid: 'Paraboloïde', Torus: 'Tore', Tube: 'Tube creux', Pipe: 'Tuyau le long d’une courbe', ExtrudeSrf: 'Extruder une surface en solide', FilletSrf: 'Congé entre deux surfaces', VariableFilletSrf: 'Congé variable', ChamferSrf: 'Chanfrein entre deux surfaces', VariableChamferSrf: 'Chanfrein variable', ExtendSrf: 'Prolonger une surface', OffsetSrf: 'Surface parallèle (décaler)', MergeSrf: 'Fusionner deux surfaces', FitSrf: 'Alléger une surface (Class A)', UnrollSrf: 'Déplier à plat', ShowEdges: 'Montrer les bords libres', Fillet: 'Congé entre deux courbes', MatchCrv: 'Raccorder une courbe (G0, G1, G2)', BlendCrv: 'Courbe de raccord réglable', Make2D: 'Mise en plan (blueprint, PDF, AI)', Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
@@ -5880,6 +6460,10 @@ const SIDEBAR = [
   {t: 'Groupes', m: 'Group', r: 'Ungroup', f: ['Group', 'Ungroup']}, {m: 'Delete'},
   {t: 'Visibilité', m: 'Hide', r: 'Show', f: ['Hide', 'Show', 'ShowSelected', 'HideUnselected', 'HideSwap']},
   {t: 'Verrouillage', m: 'Lock', r: 'Unlock', f: ['Lock', 'Unlock', 'UnlockSelected', 'LockUnselected', 'LockSwap']},
+  0,
+  {t: 'Dessin au stylet', m: 'Sketch', r: 'PenGuide', f: ['Sketch', 'TapeLine', 'FrenchCurve', 'PenGuide']},
+  {t: 'Modelage au stylet', m: 'ElasticLine', r: 'CharacterLine', f: ['ElasticLine', 'CharacterLine', 'PushPull', 'SketchSection', 'SketchHighlight']},
+  {t: 'Revue', m: 'Markup', r: 'Gestures', f: ['Markup', 'Gestures', 'NotesShow']},
   0,
   {t: 'Analyse', m: 'Zebra', r: 'ZebraOff', f: ['Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff', 'CurvatureGraph', 'CurvatureGraphOff', 'Continuity']},
   {t: 'Modes d’affichage', m: 'SetDisplayMode', f: ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay']},
@@ -6108,10 +6692,10 @@ $('#tq').onchange = e => { tessQ = +e.target.value; objs.forEach(refresh); };
 let saved = null, migrated = false;
 try { saved = localStorage.getItem(SKEY);
   if (!saved) { const old = localStorage.getItem('atelier-nurbs-scene-v1'); if (old) { const d = JSON.parse(old); migrateYup(d.objs); saved = JSON.stringify(d); migrated = true; } } } catch (e) { saved = null; }
-if (saved) { try { const d = JSON.parse(saved); objs = d.objs; nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; } catch (e) { saved = null; } }
+if (saved) { try { const d = JSON.parse(saved); objs = d.objs; nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; } catch (e) { saved = null; } }
 if (!saved) { layers = []; adoptLayers([]); objs = carTemplate(); }
 adoptLayers(objs); lySel = curLayer; Object.values(panes).forEach(applyDM); syncDM();
-resize(); objs.forEach(refresh); hist = []; hi = -1; record(); frame(); setPrompt(); status();
+resize(); objs.forEach(refresh); drawNotes(); hist = []; hi = -1; record(); frame(); setPrompt(); status();
 hint(migrated ? 'Scène précédente restaurée et convertie en Z vers le haut.' : saved ? 'Scène précédente restaurée.' : 'Exemple : base de voiture en NURBS, Z vers le haut. Tapez une commande Rhino (PointsOn, Loft, Trim…) ou cliquez un outil.');
 loop();
 }

@@ -22,7 +22,14 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t81 : courbes depuis les surfaces (intersection, contours, coupe, silhouette, plaquer, isocourbes, géodésique…) ;
   t82 : création de surfaces et de solides (plane à trous, Sweep2, Patch, drapé, boîte, cône, tore, tuyau…) ;
   t83 : outils de surfaces (congés et chanfreins de surfaces avec ajustement, prolonger exact, décaler, fusionner,
-  extruder, alléger, déplier, bords libres)).
+  extruder, alléger, déplier, bords libres) ;
+  t84 : modelage au stylet (trait élastique : tirer un point ou tout le trait, dureté, gomme, Ctrl+Z dans l'outil ;
+  ligne de caractère, pousser / creuser, coupe voulue, redessiner le reflet) ;
+  t85 : dessin au stylet (trait juste : fusion des passages, repasser, trait de construction, accroche, boucle
+  fermée périodique, gomme ; symétrie en direct ; ruban adhésif ; pistolet) ;
+  t86 : revue au stylet (remarques avec leur vue, texte, gomme, Make2D, sauvegarde ; zone entourée qui répond ;
+  mesure : cote et rayon ; gestes entourer, V, pont, flèche, zigzag, gribouillis ; mini tutos, guide, barre latérale)).
+  Les traits sont de vrais événements `pointer` de type `pen` avec pression (`penlib.js`).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).
