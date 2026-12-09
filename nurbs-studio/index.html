@@ -199,7 +199,8 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 #penTip{position:fixed;z-index:30;pointer-events:none;background:#111c;color:#fff;font-size:11px;padding:3px 7px;border-radius:5px;white-space:nowrap}
 #opts .gest{display:flex;flex-direction:column;gap:6px;margin-top:6px}#opts .gest>div{display:flex;gap:8px;align-items:center;font-size:12px}#opts .row.nt{display:grid;grid-template-columns:16px 1fr auto auto;gap:4px;align-items:center}#opts .row.nt input{width:100%}
 #tabs{display:flex;gap:1px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:none;align-self:stretch;align-items:stretch}
-#tabs .tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:0 10px;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+#tabs .tab{flex:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:0 10px;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+@media (max-width:1500px){#tabs .tab{padding:0 7px;font-size:12.5px}}.tsc{flex:none;width:24px;padding:0;align-self:center;height:28px;font-size:16px;line-height:1}.tsc[hidden]{display:none}
 #tabs .tab:hover{color:var(--ink);background:var(--pan2)}#tabs .tab.on{color:var(--ink);border-bottom-color:var(--acc)}#tabs .tab:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2);border-color:var(--acc)}header .ib{padding:4px;min-width:32px;display:grid;place-items:center}header .ib svg{width:20px;height:20px}
 #ribbon{grid-column:1/-1;display:flex;align-items:center;gap:2px;padding:3px 10px;background:#181b1f;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin;min-width:0}
@@ -221,7 +222,9 @@ header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2)
   <button type="button" class="b ib" data-run="Undo" aria-label="Annuler" title="Annuler (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
   <button type="button" class="b ib" data-run="Redo" aria-label="Rétablir" title="Rétablir (Ctrl+Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H10a6 6 0 0 0 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
   <span class="sep"></span>
+  <button type="button" class="b tsc" id="tabL" aria-label="Onglets précédents" title="Onglets précédents" hidden>‹</button>
   <nav id="tabs" role="tablist" aria-label="Onglets d’outils"></nav>
+  <button type="button" class="b tsc" id="tabR" aria-label="Onglets suivants" title="Onglets suivants" hidden>›</button>
   <button type="button" class="b" data-run="Help" title="F1 — souris, clavier, commandes">?</button>
 </header>
 <div id="ribbon" role="toolbar" aria-label="Outils"></div>
@@ -6536,8 +6539,22 @@ function drawRibbon() { const T = TABS[ribbonSt.tab] || TABS[0];
   const rb = $('#ribbon'); rb.classList.toggle('fold', !ribbonSt.open); rb.inert = !ribbonSt.open; rb.setAttribute('aria-label', 'Outils : ' + T.t);
   rb.innerHTML = T.f.filter(c => !c || cmds[c.toLowerCase()]).map(c => !c ? '<span class="sep" role="separator"></span>' :
     `<button type="button" class="tb" data-tool="${c}" aria-label="${esc(tlbl(c))}" title="${esc(tlbl(c) + ' (' + (cmds[c.toLowerCase()]?.name || c) + ')\n' + tdesc(c))}">${icon(c)}</button>`).join('');
-  $('#app').classList.toggle('noleft', !ribbonSt.left); }
+  $('#app').classList.toggle('noleft', !ribbonSt.left); tabShow(); }
 function pickTab(i, focus) { if (i === ribbonSt.tab) ribbonSt.open = !ribbonSt.open; else { ribbonSt.tab = i; ribbonSt.open = true; } saveRibbon(); drawRibbon(); resize(); if (focus) $(`#tabs [data-tab="${ribbonSt.tab}"]`)?.focus(); }
+// When the tabs do not all fit (small screen): arrows at the ends, the wheel scrolls them, the open tab is kept in sight
+function tabScroll() { const n = $('#tabs'), over = n.scrollWidth > n.clientWidth + 1;
+  $('#tabL').hidden = !over || n.scrollLeft <= 1; $('#tabR').hidden = !over || n.scrollLeft + n.clientWidth >= n.scrollWidth - 1; }
+function tabShow() { const n = $('#tabs'), b = n.querySelector('.tab.on'); if (!b) return tabScroll();
+  for (let k = 0; k < 2; k++) { // twice: showing an arrow narrows the tabs
+    const q = n.getBoundingClientRect(), r = b.getBoundingClientRect();
+    if (r.left < q.left) n.scrollLeft -= q.left - r.left + 24; else if (r.right > q.right) n.scrollLeft += r.right - q.right + 24;
+    tabScroll(); } }
+$('#tabs').addEventListener('scroll', tabScroll, {passive: true});
+$('#tabs').addEventListener('wheel', e => { const n = e.currentTarget; if (n.scrollWidth <= n.clientWidth + 1) return; e.preventDefault(); n.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, {passive: false});
+$('#tabL').onclick = () => $('#tabs').scrollBy({left: -$('#tabs').clientWidth * .7, behavior: 'smooth'});
+$('#tabR').onclick = () => $('#tabs').scrollBy({left: $('#tabs').clientWidth * .7, behavior: 'smooth'});
+new ResizeObserver(tabScroll).observe($('#tabs'));
+$('#ribbon').addEventListener('wheel', e => { const n = e.currentTarget; if (n.scrollWidth <= n.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; e.preventDefault(); n.scrollLeft += e.deltaY; }, {passive: false});
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) pickTab(+b.dataset.tab); });
 $('#tabs').addEventListener('keydown', e => { const i = ribbonSt.tab, n = TABS.length; const k = {ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1}[e.key];
   if (k !== undefined) { e.preventDefault(); e.stopPropagation(); ribbonSt.tab = k; ribbonSt.open = true; saveRibbon(); drawRibbon(); resize(); $(`#tabs [data-tab="${k}"]`).focus(); } });

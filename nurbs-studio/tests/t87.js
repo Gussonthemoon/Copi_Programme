@@ -32,5 +32,15 @@ await pg.reload();await W(1500);await pg.click('[data-menu="file"]');await W(300
 ok(await ev(()=>document.querySelector('#tabs .tab.on').textContent)==='Outils de surfaces','the open tab is remembered');
 // save as
 const dl=pg.waitForEvent('download');await type('SaveAs');await type('maquette');const d=await dl;ok(d.suggestedFilename()==='maquette.json','Enregistrer sous: maquette.json');
+// small screen: the tabs keep their width (no overlap), arrows and the wheel reach the hidden ones, the open tab stays in sight
+await pg.setViewportSize({width:1024,height:700});await W(300);
+const tabsAt=()=>ev(()=>{const T=[...document.querySelectorAll('#tabs .tab')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.right,b.scrollWidth<=b.clientWidth+1]});let ov=0;for(let i=1;i<T.length;i++)if(T[i][0]<T[i-1][1]-.5)ov++;return {ov,fit:T.every(t=>t[2])}});
+let ta=await tabsAt();ok(ta.ov===0&&ta.fit,'1024 px: tabs do not overlap, each label fits');
+ok(await ev(()=>!document.querySelector('#tabR').hidden&&document.querySelector('#tabL').hidden),'a › arrow shows that more tabs follow');
+await pg.click('#tabR');await W(600);ok(await ev(()=>document.querySelector('#tabs').scrollLeft>50&&!document.querySelector('#tabL').hidden),'› scrolls the tabs, ‹ appears');
+await ev(()=>{document.querySelector('#tabs').scrollLeft=0});await W(100);await pg.hover('#tabs');await pg.mouse.wheel(0,600);await W(200);ok(await ev(()=>document.querySelector('#tabs').scrollLeft>50),'the wheel scrolls the tabs');
+await ev(()=>{document.querySelector('#tabs').scrollLeft=0});await W(100);await ev(()=>document.querySelector('#tabs [data-tab="11"]').click());await W(200);
+ok(await ev(()=>{const n=document.querySelector('#tabs'),b=n.querySelector('.tab.on'),r=b.getBoundingClientRect(),q=n.getBoundingClientRect();return b.dataset.tab==='11'&&r.left>=q.left-1&&r.right<=q.right+1}),'the open tab (Stylet) is scrolled into sight');
+await pg.setViewportSize({width:1440,height:860});await W(300);
 await type('Quit');await W(300);ok(/fermez l’onglet/.test(await T.hint()),'Quitter explains how to close (scene saved)');
 console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
