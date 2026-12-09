@@ -2235,6 +2235,14 @@ function sweep(prof, rail) {
       return [...add(rc, add(add(mul(t, a), mul(r, bb)), mul(b, cc))), q[3] * rc[3]]; }); });
   return {pu: rail.p, pv: prof.p, ku: rail.k.slice(), kv: prof.k.slice(), cv};
 }
+// EdgeSrf with 3 curves: the 4th edge is made. An open chain (a U): the straight line between the two free ends. A closed
+// triangle: a degenerate edge, the corner shared by the 2nd and 3rd curves (opposite the first one), as Rhino does.
+function edge3(cs) { const E = cs.flatMap((c, i) => [0, 1].map(t => ({i, q: crvAt(c, t).slice(0, 3)})));
+  const size = Math.max(...cs.map(c => dist(crvAt(c, 0), crvAt(c, 1))), 1e-9), tol = Math.max(1e-6, size * 2e-3);
+  const free = E.filter(e => !E.some(f => f.i !== e.i && dist(f.q, e.q) < tol)), line = (a, b) => ({p: 1, k: [0, 0, 1, 1], cv: [[...a, 1], [...b, 1]]});
+  if (free.length === 2) return {cs: [...cs, line(free[0].q, free[1].q)], open: true};
+  const V = E.find(e => e.i === 1 && E.some(f => f.i === 2 && dist(f.q, e.q) < tol)) || E[2];
+  return {cs: [...cs, line(V.q, V.q)], open: false}; }
 function coons(cs4) {
   let [A, ...rest] = cs4; const a0 = crvPt(A, 0), a1 = crvPt(A, 1);
   const near = (c, p) => Math.min(dist(crvPt(c, 0), p), dist(crvPt(c, 1), p));
@@ -2611,11 +2619,12 @@ const HIST = {
   loft: (cs, h) => loft(cs, h.through, h.deg),
   edge2: cs => loft(cs, false, 1),
   edge4: cs => coons(cs).srf,
+  edge3: cs => coons(edge3(cs).cs).srf,
   network: cs => { const r = networkSrf(cs); return r.err ? null : r.srf; },
   revolve: ([c], h) => revolve(c, h.a, h.d, h.ang),
   extrude: ([c], h) => extrude(c, h.v),
   sweep1: ([rail, prof]) => sweep(prof, rail)};
-const HIST_N = {loft: 'Loft', edge2: 'EdgeSrf', edge4: 'EdgeSrf', network: 'NetworkSrf', revolve: 'Revolve', extrude: 'ExtrudeCrv', sweep1: 'Sweep1'};
+const HIST_N = {loft: 'Loft', edge2: 'EdgeSrf', edge3: 'EdgeSrf', edge4: 'EdgeSrf', network: 'NetworkSrf', revolve: 'Revolve', extrude: 'ExtrudeCrv', sweep1: 'Sweep1'};
 const numSig = L => { let h = 7; for (const x of L) h = (Math.imul(h, 31) + Math.round(x * 1e7)) | 0; return h; };
 const crvSig = c => numSig([c.p, ...c.k, ...c.cv.flat()]), srfSig = o => numSig([o.pu, o.pv, ...o.ku, ...o.kv, ...o.cv.flat(2), (o.trims || []).length]);
 function setHist(o, op, cs, opt = {}) { o.hist = {op, ids: cs.map(c => c.id), opt, in: cs.map(crvSig), out: srfSig(o)}; }
@@ -2935,10 +2944,13 @@ defCmd('NetworkSrf', ['Réseau', 'Reseau'], 'Surface à partir d’un réseau de
   hint('Calcul de la surface de réseau…'); await new Promise(r => setTimeout(r, 20));
   const r = networkSrf(cs); if (r.err) return hint('NetworkSrf : ' + r.err + '.', 'err');
   const o = mkSurf(r.srf, 'Surface de réseau'); add1(o, `Surface de réseau créée (${r.nu} × ${r.nv} courbes, écart max aux courbes ${fx(r.dev * 1000, 2)} mm).`); setHist(o, 'network', cs); });
-defCmd('EdgeSrf', ['Bords', 'SurfaceBords'], 'Surface à partir de 2 ou 4 courbes de bord', async () => {
-  const cs = await selectObjs(isGeoCrv, '2 ou 4 courbes de bord', 2, EDG); if (!cs) return;
+defCmd('EdgeSrf', ['Bords', 'SurfaceBords'], 'Surface à partir de 2, 3 ou 4 courbes de bord (avec 3, le 4e bord est créé)', async () => {
+  const cs = await selectObjs(isGeoCrv, '2, 3 ou 4 courbes de bord', 2, EDG); if (!cs) return;
+  if (cs.length === 3) { const e3 = edge3(cs), {srf, gap} = coons(e3.cs), o = mkSurf(srf, 'Surface de bords');
+    add1(o, (e3.open ? 'Surface de 3 bords créée : le 4e bord est la droite entre les deux bouts libres.' : 'Surface de 3 bords créée : le 4e bord se réduit au coin commun aux 2e et 3e courbes.') + (gap > 1e-3 ? ` Écart de ${fx(gap)} m dans le contour : accrochez les extrémités.` : ''));
+    return setHist(o, 'edge3', cs); }
   if (cs.length === 2) { const o = mkSurf(HIST.edge2(cs), 'Surface de bords'); add1(o, 'Surface réglée entre 2 bords créée.'); return setHist(o, 'edge2', cs); }
-  if (!need(cs.length === 4, cs.length === 3 ? 'EdgeSrf à 3 bords non pris en charge : ajoutez un 4e bord ou utilisez NetworkSrf.' : 'EdgeSrf : sélectionnez 2 ou 4 courbes.')) return;
+  if (!need(cs.length === 4, 'EdgeSrf : sélectionnez 2, 3 ou 4 courbes.')) return;
   const {srf, gap} = coons(cs), o = mkSurf(srf, 'Surface de bords'); add1(o, gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} m : accrochez les extrémités.` : 'Surface de bords créée.'); setHist(o, 'edge4', cs); });
 defCmd('Revolve', ['Révolution', 'Revolution'], 'Révolution d’une courbe autour d’un axe', async () => {
   const cs = await selectObjs(isGeoCrv, 'les courbes à révolutionner', 1, EDG); if (!cs) return;
