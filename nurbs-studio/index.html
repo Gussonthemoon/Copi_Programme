@@ -21,6 +21,7 @@ button,input,select{font:inherit;color:inherit}
 #app{display:grid;grid-template:44px auto 36px minmax(0,1fr) 28px/80px minmax(0,1fr) 272px;height:100vh;height:100dvh}
 #app>header{grid-row:1}#ribbon{grid-row:2}#cmdbar{grid-row:3}#left,#vp,#right{grid-row:4}#app>footer{grid-row:5}
 #app.full{grid-template:0 0 36px minmax(0,1fr) 0/0 minmax(0,1fr) 0}#app.full>header,#app.full #ribbon,#app.full #left,#app.full #right,#app.full>footer{visibility:hidden;overflow:hidden;padding:0;border:0;min-height:0}#fullTip{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:30;max-width:80%;padding:6px 12px;border-radius:8px;background:rgba(21,24,27,.92);border:1px solid var(--line);color:#e8edf2;font-size:13px;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vp.penmode .pane{cursor:var(--penCur)}#vp.penmode.erasing .pane{cursor:var(--eraCur)}#vp.penmode .pane.act{box-shadow:inset 0 0 0 2px #ff4fa3}#penBtn{display:inline-flex;align-items:center;gap:5px}#penBtn svg{width:16px;height:16px}#penBtn.on{background:#ff4fa3;color:#15181b;border-color:#ff4fa3}
 #app.noleft{grid-template-columns:0 minmax(0,1fr) 272px}#app.noleft #left{visibility:hidden;padding:0;border:0;overflow:hidden}
 #cmdbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 10px;background:#181b1f;border-bottom:1px solid var(--line);position:relative;z-index:6}
 #cmdprompt{white-space:nowrap;font-size:12.5px;max-width:62%;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
@@ -221,6 +222,7 @@ header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2)
   <span class="sep"></span>
   <button type="button" class="b ib" data-run="Undo" aria-label="Annuler" title="Annuler (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
   <button type="button" class="b ib" data-run="Redo" aria-label="Rétablir" title="Rétablir (Ctrl+Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H10a6 6 0 0 0 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
+  <button type="button" class="b mb" id="penBtn" aria-pressed="false" title="Mode stylet : dessiner au stylet (reprend le dernier outil du stylet) · cliquez encore pour en sortir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L15.5 5a1.8 1.8 0 0 1 2.5 0l1 1a1.8 1.8 0 0 1 0 2.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M4 20l1-4.5 3.5 3.5z" fill="currentColor"/></svg><span id="penLbl">Stylet</span></button>
   <span class="sep"></span>
   <button type="button" class="b tsc" id="tabL" aria-label="Onglets précédents" title="Onglets précédents" hidden>‹</button>
   <nav id="tabs" role="tablist" aria-label="Onglets d’outils"></nav>
@@ -4561,6 +4563,10 @@ defCmd('ShowEdges', ['MontrerBords', 'BordsLibres', 'BordsNus', 'AfficherBords']
 // One pen tool at a time takes the viewport's pointer first (see the pane handlers): down / move / up / hover / key / wheel get
 // the pane and a sample {x, y (pane pixels), clientX, clientY, p: pressure (a mouse gives 0.5), tilt [x, y]°, t (ms), pen, eraser, shift, alt, ctrl}.
 // Everything also works with a mouse: the pressure is then constant and the cards offer the settings the pen gives.
+const PEN_CUR = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><path d="M3 23l1.4-6L17.6 3.8a2.2 2.2 0 0 1 3.1 0l1.5 1.5a2.2 2.2 0 0 1 0 3.1L9 21.6z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 23l1.4-6 4.6 4.6z" fill="#ff4fa3" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/></svg>',
+  ERA_CUR = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><path d="M3 18.5l9.5-9.5 6 6-7 7H7z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.5 9l5-5a1.6 1.6 0 0 1 2.3 0l3.7 3.7a1.6 1.6 0 0 1 0 2.3l-5 5z" fill="#ff4fa3" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+document.documentElement.style.setProperty('--penCur', `url("data:image/svg+xml,${encodeURIComponent(PEN_CUR)}") 3 23, crosshair`);
+document.documentElement.style.setProperty('--eraCur', `url("data:image/svg+xml,${encodeURIComponent(ERA_CUR)}") 5 20, cell`);
 let penTool = null, penDrag = null, penErase = false; // penErase: the Gomme switch of the card (or the E key), for pens without an eraser end
 const penG = new T.Group(); helpers.add(penG);
 function penSample(p, e) { const r = p.el.getBoundingClientRect();
@@ -4604,7 +4610,7 @@ function hoverRadius(p, s) { if (prefs.penTip === false) return penTip(null); if
 // Every pen command is a mode: its card (settings, mini tutorial), the tool, Enter / right click / Échap to finish.
 // The steps it makes are recorded as they happen (Ctrl+Z undoes them one by one), so finishing never loses work.
 async function penMode(cmd, tool, html = '', wire) {
-  penTool = tool; tutoFirst(cmd);
+  penTool = tool; prefs.penLast = cmd; penModeUI(cmd); tutoFirst(cmd);
   opts.innerHTML = `<button type="button" class="x" id="oclose" title="Terminer (Entrée)" aria-label="Terminer">×</button><h3>${cmdIco(cardCmd = cmd)}${esc(TLBL[cmd] || cmd)}</h3>${html}
     ${tool.erase ? `<label class="chk"><input type="checkbox" id="pErase"> <b>Gomme</b> (touche E) : ${tool.erase}</label>` : ''}
     <label class="chk"><input type="checkbox" id="pTip"${prefs.penTip === false ? '' : ' checked'}> Rayon sous le stylet au survol</label>
@@ -4613,9 +4619,15 @@ async function penMode(cmd, tool, html = '', wire) {
   $('#pTip').onchange = e => { prefs.penTip = e.target.checked; if (!e.target.checked) penTip(null); }; wire?.(); tool.view?.();
   if (tool.erase) $('#pErase').onchange = e => penEraseSet(e.target.checked);
   try { await ask('dialog', tool.prompt || 'Dessinez au stylet (ou à la souris) · Entrée pour terminer', {def: 'ok'}); }
-  finally { penTool = null; penDrag = null; penErase = false; penShow([]); penSVGclear(); penTip(null); tool.end?.(); closeCard(); for (const p of Object.values(panes)) p.el.style.cursor = ''; } }
+  finally { penTool = null; penDrag = null; penErase = false; penModeUI(null); penShow([]); penSVGclear(); penTip(null); tool.end?.(); closeCard(); for (const p of Object.values(panes)) p.el.style.cursor = ''; } }
 // The Gomme switch: the pen (or the mouse) then erases as the back end of a pen would
-function penEraseSet(on) { penErase = on; const c = $('#pErase'); if (c) c.checked = on;
+// Pen mode is visible: pencil (or eraser) pointer over the views, pink frame on the active view, the ✎ Stylet button lit with the tool name
+function penModeUI(cmd) { const vp = $('#vp'), btn = $('#penBtn');
+  vp.classList.toggle('penmode', !!cmd); vp.classList.toggle('erasing', !!cmd && penErase);
+  $('#penLbl').textContent = cmd ? `Stylet : ${TLBL[cmd] || cmd}${penErase ? ' · Gomme' : ''}` : 'Stylet';
+  btn.title = cmd ? 'Mode stylet actif · cliquez (ou Entrée) pour en sortir' : 'Mode stylet : dessiner au stylet (reprend le dernier outil du stylet)';
+  btn.classList.toggle('on', !!cmd); btn.setAttribute('aria-pressed', !!cmd); }
+function penEraseSet(on) { penErase = on; const c = $('#pErase'); if (c) c.checked = on; if (penTool) penModeUI(cardCmd);
   if (penTool) setPrompt(on ? `Gomme : ${penTool.erase} · E pour revenir au crayon` : penTool.prompt || 'Dessinez au stylet (ou à la souris) · Entrée pour terminer', {def: 'ok'}); }
 const rangeRow = (id, label, v, a = 0, b = 1, st = .01) => `<div class="row"><label for="${id}">${label}</label><span class="rng"><input id="${id}" type="range" min="${a}" max="${b}" step="${st}" value="${v}"><output id="${id}v">${(+v).toFixed(2)}</output></span></div>`;
 const onRange = (id, f) => { const el = $('#' + id); el.oninput = () => { $('#' + id + 'v').textContent = (+el.value).toFixed(2); f(+el.value, false); }; el.onchange = () => f(+el.value, true); };
@@ -4725,7 +4737,7 @@ async function elasticMode(auto) {
       const D = N.map((nn, i) => auto && h[i] > .12 ? mul(nn, size * .012 * (h[i] + .1)) : [0, 0, 0]);
       E.lines.push({P, N, uv, h, D}); sel = {id: o.id, li: E.lines.length - 1}; elRefine(o); elApply(o); view();
       record(auto ? `Ligne de caractère posée (${h.reduce((a, b) => a + b, 0) / h.length > .6 ? 'arête vive' : h.some(x => x > .12) ? 'nervure' : 'ligne douce'}) : attrapez-la pour la reprendre.` : 'Trait élastique posé : attrapez-le et tirez (Maj : tout le trait · Alt : direction libre).'); },
-    hover(p, s) { const hit = lineAt(p, s); p.el.style.cursor = hit ? 'grab' : 'crosshair'; if (!hit) hoverRadius(p, s); else penTip(s, 'Attrapez et tirez · Gomme (E) : effacer'); return true; },
+    hover(p, s) { const hit = lineAt(p, s); p.el.style.cursor = hit ? 'grab' : ''; if (!hit) hoverRadius(p, s); else penTip(s, 'Attrapez et tirez · Gomme (E) : effacer'); return true; },
     key(e) { if ((e.key === 'Delete' || e.key === 'Backspace') && selL()) { const {o} = selL(); o.elastic.lines.splice(sel.li, 1); sel = null; elApply(o); view(); record('Trait supprimé : la surface revient.'); return true; } } };
   await penMode(cmd, tool, `<p>${auto ? 'Tracez sur la carrosserie : <b>léger</b> = ligne douce, <b>moyen</b> = nervure, <b>fort</b> = arête vive. La ligne reste un réglage : attrapez-la pour la reprendre.' : 'Dessinez sur une surface : le trait s’y colle. <b>Attrapez-le et tirez</b> : la surface suit comme un chewing-gum, plus vous tirez, plus la zone entraînée s’élargit.'}</p>
     ${rangeRow('elH', 'Dureté du trait choisi', .5)}${rangeRow('elHard', 'Dureté à la souris', prefs.elHard ?? .5)}
@@ -4879,7 +4891,7 @@ defCmd('Sketch', ['TraitJuste', 'Croquis', 'DessinLibre', 'Repasser'], 'Trait ju
       const e0 = snapEnd(p, S.s0), e1 = S.last && snapEnd(p, S.last); if (e0) P[0] = e0; if (e1) P[P.length - 1] = e1;
       const closed = !e1 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 15 && px > 80;
       const o = addStrokeCrv(closed ? fitClosedPts(P, tol) : fitTolPts(P, tol), 'Trait', `Trait posé (${closed ? 'fermé' : e0 || e1 ? 'accroché' : 'libre'}) : repassez dessus pour l’affiner.`); clus = {id: o.id, passes: [P], t: now}; },
-    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; }, end() { ghosts.length = 0; } };
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = ''; return false; }, end() { ghosts.length = 0; } };
   await penMode('Sketch', tool, '<p>Dessinez librement, sur le plan de la vue ou sur une surface. <b>Repassez</b> plusieurs fois au même endroit : les passages se fondent en une seule courbe propre. Repassez une partie d’une courbe existante (de bout à bout) : elle se corrige. <b>Appui léger</b> : trait de construction gris.</p>' +
     rangeRow('skTol', 'Souplesse du lissage (pixels)', prefs.skTol ?? 2, .5, 8, .5) + symRow(), () => { onRange('skTol', v => { prefs.skTol = v; }); symWire(); }); });
 
@@ -4899,7 +4911,7 @@ defCmd('TapeLine', ['Ruban', 'RubanAdhésif', 'RubanAdhesif', 'Scotch'], 'Ruban 
       const P = S.T.map(q => to3(S, ...q)).filter(Boolean); if (P.length < 2 || dist(P[0], P[P.length - 1]) < 1e-9 && P.length < 4) return;
       const e0 = snapEnd(p, S.s0); if (e0) P[0] = e0; const c = S.straight || P.length < 4 ? polyCrv([P[0], P[P.length - 1]]) : fitTolPts(resampleBy(P, [], clamp(P.length, 8, 80)).P, 1.5 * wppAt(p, P[P.length >> 1]));
       addStrokeCrv(c, S.straight ? 'Ligne' : 'Ruban', S.straight ? 'Ligne droite posée.' : 'Ruban posé : une ligne tendue, sans tremblement.'); },
-    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = ''; return false; } };
   await penMode('TapeLine', tool, '<p>La ligne suit votre stylet <b>au bout d’une ficelle</b>, comme un ruban adhésif qu’on déroule : un geste rapide et léger donne une grande courbe tendue, un geste lent et appuyé suit les détails. Maj : ligne droite.</p>' +
     rangeRow('tapeK', 'Longueur de la ficelle', prefs.tapeK ?? 1, .3, 2.5, .1) + symRow(), () => { onRange('tapeK', v => { prefs.tapeK = v; }); symWire(); }); });
 
@@ -4987,7 +4999,7 @@ defCmd('Markup', ['Remarques', 'Remarque', 'Feutre', 'Revue', 'Annoter'], 'Feutr
       if (closed) { const d = diagnose(p, S.S); if (d) { const n = {S: [S.P], txt: d, cam: camOf(p), t: Date.now(), kind: 'diag'}; notes.push(n); last = {n, k: notes.length - 1, t: S.t0}; return changed(`Zone entourée : ${d}.`); } }
       if (ln) { ln.S.push(S.P); last.t = S.t0; return changed('Remarque complétée.'); }
       const n = {S: [S.P], txt: '', cam: camOf(p), t: Date.now(), kind: 'note'}; notes.push(n); last = {n, k: notes.length - 1, t: S.t0}; changed(`Remarque ${notes.length} : sa vue est gardée (« Voir » pour y revenir).`); },
-    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = ''; return false; } };
   await penMode('Markup', tool, '<p>Écrivez et dessinez <b>sur le modèle</b>, comme au feutre sur un tirage. Chaque remarque garde la vue où elle a été faite. <b>Entourez une zone</b> : la remarque répond (rayon mini, selle, cassure entre surfaces). En mode <b>Mesure</b>, un trait droit entre deux points devient une cote, un trait le long d’une courbe donne son rayon.</p>' +
     `<div class="row"><label for="mkM">Feutre</label><select id="mkM"><option value="note">Remarque (rouge)</option><option value="mes">Mesure (bleu)</option></select></div><label class="chk"><input type="checkbox" id="ntV" checked> Remarques visibles (et dans Make2D)</label>
     <div id="ntList"></div><div class="dbtn"><button type="button" class="b" id="ntClr">Tout effacer</button></div>`, () => {
@@ -5038,7 +5050,7 @@ defCmd('Gestures', ['Gestes', 'Geste'], 'Gestes au stylet : entourer (sélection
         const tip = S[head], shaft = S.slice(0, head + 1), sh = gestShape(shaft); if (sh.straight || head < S.length - 1) { const P0 = ca.q, P1 = planeHit(p, clientOf(p, ...tip), viewDir(p), P0); if (P1 && dist(P0, P1) > 1e-9) {
           const o = mkSurf(extrude(ca.o, sub(P1, P0)), 'Extrusion'); return add1(o, `Geste « flèche » : courbe extrudée de ${fmtLen(dist(P0, P1))} mm.`); } } }
       hint('Geste non reconnu. Essayez : entourer, gribouiller, zigzag le long d’une courbe, V sur un coin, pont d’un bout à l’autre, flèche depuis une courbe.', 'err'); },
-    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = 'crosshair'; return false; } };
+    hover(p, s) { hoverRadius(p, s); p.el.style.cursor = ''; return false; } };
   await penMode('Gestures', tool, '<div class="gest">' + GESTS.map(([n, d, path]) => `<div><svg viewBox="0 0 62 52" width="44" height="37"><path d="${path}" fill="none" stroke="#b98cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>${n}</b> ${d}</span></div>`).join('') + '</div>'); });
 
 /* =================== STYLET : mini tutos et guide =================== */
@@ -5403,6 +5415,7 @@ for (const p of Object.values(panes)) {
     if (h) { press = {p, o: h.o, pt: h.pt, x: e.clientX, y: e.clientY, alt: e.altKey, soft}; el.setPointerCapture(e.pointerId);
       press.t = setTimeout(() => { if (!press) return; band = {p, x: press.x, y: press.y, r: el.getBoundingClientRect()}; press = null; ptBand(); }, HOLD_MS); return; }
     band = {p, x: e.clientX, y: e.clientY, r: el.getBoundingClientRect()}; el.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'pen' && !pending) fullTip('Le stylet sélectionne, comme la souris. Pour dessiner : bouton ✎ Stylet en haut, ou un outil de l’onglet Stylet.', 5000);
     band.t = setTimeout(() => { if (band && !band.moved) ptBand(); }, HOLD_MS);
   });
   el.addEventListener('pointermove', e => {
@@ -6551,6 +6564,7 @@ function tabShow() { const n = $('#tabs'), b = n.querySelector('.tab.on'); if (!
     tabScroll(); } }
 $('#tabs').addEventListener('scroll', tabScroll, {passive: true});
 $('#tabs').addEventListener('wheel', e => { const n = e.currentTarget; if (n.scrollWidth <= n.clientWidth + 1) return; e.preventDefault(); n.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; }, {passive: false});
+$('#penBtn').onclick = () => { if (penTool) return answer('ok'); runCmd(cmds[(prefs.penLast || '').toLowerCase()] ? prefs.penLast : 'Sketch'); };
 $('#tabL').onclick = () => $('#tabs').scrollBy({left: -$('#tabs').clientWidth * .7, behavior: 'smooth'});
 $('#tabR').onclick = () => $('#tabs').scrollBy({left: $('#tabs').clientWidth * .7, behavior: 'smooth'});
 new ResizeObserver(tabScroll).observe($('#tabs'));

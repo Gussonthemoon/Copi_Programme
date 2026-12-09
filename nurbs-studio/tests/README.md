@@ -35,6 +35,8 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   points roses des icônes de points de contrôle, Courbe en points blancs).
   t88 : touche Tab façon Adobe (plein écran des 4 vues avec la seule ligne de commande, messages en bulle,
   retour des panneaux ; Tab pendant la saisie d'un point verrouille toujours la direction).
+  t89 : mode stylet visible (bouton ✎ Stylet pour entrer et sortir, dernier outil repris, pointeur crayon
+  ou gomme, cadre rose ; conseil quand le stylet trace une fenêtre de sélection hors du mode stylet).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).
