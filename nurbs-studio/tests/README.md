@@ -49,6 +49,8 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t99 : Raccorder aux voisines : voisines trouvées sur chaque bord A..D, Libre ou G0 à G4 par bord, une rondeur par bord, G0 exact et tangence au milieu des bords, liens vivants, Annuler.
   t100 : Ligne de force : nouvelle courbe sur un bord entre deux croisements, bouts fixés, G0 à G4 avec ce qui la prolonge (G2 vérifié), points glissés, surfaces inchangées.
   t101 : Arête de contrôle : rangée posée exactement où on clique (rangée ajoutée, forme inchangée), glissée en bloc, dureté en direct, autre rangée par un clic, annuler, un seul pas d’annulation ; curseur Dureté du panneau des points.
+  t102 : Réparer les cassures : surface à nœuds empilés (cassure de pente), avertissement en mode points, un seul nœud par ligne après réparation, surface lisse.
+  t103 : Poids : poids des points sélectionnés (sans points : ils s’affichent), ×5 en direct, annuler, valeur exacte, un seul pas d’annulation.
   ou gomme, cadre rose ; conseil quand le stylet trace une fenêtre de sélection hors du mode stylet).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,

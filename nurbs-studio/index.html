@@ -1696,12 +1696,12 @@ function refitCurve(c, n, p) { const m = Math.max(4 * n, 24), [a, b] = dom(c.k, 
 function refitSurf(s, nu, nv, pu, pv) { const [u0, u1] = dom(s.ku, s.pu, s.cv.length), [v0, v1] = dom(s.kv, s.pv, s.cv[0].length);
   return fitGrid((a, b) => srfPt(s, u0 + (u1 - u0) * a, v0 + (v1 - v0) * b), nu, nv, pu, pv); }
 // Least-squares surface through F(a, b), a and b in [0, 1]: rows in b first, then their control points across a
-function fitGrid(F, nu, nv, pu, pv) {
+function fitGrid(F, nu, nv, pu, pv, KU, KV) { // KU, KV: clamped knot vectors on [0, 1] (default: uniform)
   const M = Math.max(3 * nu, 20), Nn = Math.max(3 * nv, 20);
   const tu = [...Array(M)].map((_, i) => i / (M - 1)), tv = [...Array(Nn)].map((_, j) => j / (Nn - 1));
-  const rowsFit = tu.map(a => lsq(tv.map(b => F(a, b)), tv, nv, pv));
+  const rowsFit = tu.map(a => lsq(tv.map(b => F(a, b)), tv, nv, pv, KV));
   const cv = [];
-  const cols = [...Array(nv)].map((_, j) => lsq(rowsFit.map(r => r.cv[j].slice(0, 3)), tu, nu, pu));
+  const cols = [...Array(nv)].map((_, j) => lsq(rowsFit.map(r => r.cv[j].slice(0, 3)), tu, nu, pu, KU));
   for (let i = 0; i < nu; i++) { cv.push([]); for (let j = 0; j < nv; j++) cv[i].push(cols[j].cv[i]); }
   return {pu: cols[0].p, pv: rowsFit[0].p, ku: cols[0].k, kv: rowsFit[0].k, cv};
 }
@@ -3113,7 +3113,8 @@ defCmd('EdgeOfControl', ['ArêteDeContrôle', 'AreteDeControle', 'Dureté', 'Dur
     click(p, e) { const r = srfHit(p, e); if (!r || r.o !== o) return false; pick(r.uv, e.shiftKey ? (S.dir === 'u' ? 'v' : 'u') : null); sync(); return true; }};
   const sync = () => { const w = wOf(); $('#eocW').value = Math.log10(Math.max(0.1, Math.min(10, w))); $('#eocWv').textContent = '×' + w.toFixed(2);
     $('#eocRow').textContent = `Rangée ${S.dir === 'u' ? 'U' : 'V'} ${S.i + 1} sur ${count()}`;
-    $('#eocSet').textContent = [S.added ? `${S.added} rangée(s) ajoutée(s), forme inchangée` : '', o.pu < 2 || o.pv < 2 ? 'Surface de degré 1 : la dureté se voit peu, glissez plutôt la rangée (ou Reconstruire en degré 3).' : ''].filter(Boolean).join(' · '); drawHandles(); };
+    $('#eocSet').textContent = [S.added ? `${S.added} rangée(s) ajoutée(s), forme inchangée` : '', hasStacked(o) ? 'Nœuds empilés : la surface est cassée, fermez et lancez RéparerCassures.' : '', o.pu < 2 || o.pv < 2 ? 'Surface de degré 1 : la dureté se voit peu, glissez plutôt la rangée (ou Reconstruire en degré 3).' : ''].filter(Boolean).join(' · '); drawHandles(); };
+  if (hasStacked(o)) hint(STACK_MSG, 'err');
   pick(h.uv); refresh(o);
   const r = await dialog('Arête de contrôle', `<div class="row"><span id="eocRow" style="flex:1"></span><button type="button" class="b sm" id="eocPrev" title="Rangée précédente">◀</button><button type="button" class="b sm" id="eocNext" title="Rangée suivante">▶</button><button type="button" class="b sm" id="eocDir" title="Rangée dans l’autre direction, au même endroit">U / V</button></div>
     <div class="row"><label for="eocW">Dureté</label><span class="rng"><input id="eocW" type="range" min="-1" max="1" step="0.01" value="0"><output id="eocWv">×1.00</output></span></div>
@@ -3631,7 +3632,40 @@ defCmd('PointsOn', ['Points'], 'Affiche les points de contrôle (F10)', async ()
   const R = L.filter(o => isSrf(o) && o.trims && o.trims.length).map(o => shrinkTrimmed(o)).filter(Boolean);
   L.forEach(o => pointsOn.add(o.id)); objs.forEach(refresh); ui();
   if (R.length) record('Points de contrôle visibles · ' + shrinkMsg(R) + ' (Ctrl+Z pour revenir).');
+  else if (L.some(hasStacked)) hint(STACK_MSG, 'err');
   else hint('Points de contrôle visibles : cliquez ou fenêtrez pour les sélectionner, glissez pour les déplacer.'); });
+// Stacked knots: an inner knot repeated in a surface cuts it into pieces that only touch (G0) or keep their tangent but not
+// their curvature (G1): a break that zebra stripes show at once. Older versions of EdgeOfControl could stack them.
+const stacked = (U, p) => { const a = U[p], b = U[U.length - p - 1], out = []; for (let i = p + 1; i < U.length - p - 1; i++) if (U[i] > a + 1e-12 && U[i] < b - 1e-12 && Math.abs(U[i] - U[i - 1]) < 1e-9 && !out.some(x => Math.abs(x - U[i]) < 1e-9)) out.push(U[i]); return out; };
+const hasStacked = o => isSrf(o) && !(o.trims && o.trims.length) && (stacked(o.ku, o.pu).length > 0 || stacked(o.kv, o.pv).length > 0);
+const STACK_MSG = 'Cette surface a des nœuds empilés : elle est cassée le long de ces lignes (les zébrures se coupent). Commande RéparerCassures pour la rendre lisse.';
+function unstack(o) { const one = (U, p) => { const a = U[p], b = U[U.length - p - 1], inner = []; for (const x of U.slice(p + 1, U.length - p - 1)) if (x > a + 1e-12 && x < b - 1e-12 && !inner.some(y => Math.abs(y - x) < 1e-9)) inner.push(x);
+    return [...Array(p + 1).fill(0), ...inner.map(x => (x - a) / (b - a)), ...Array(p + 1).fill(1)]; };
+  const KU = one(o.ku, o.pu), KV = one(o.kv, o.pv), nu = KU.length - o.pu - 1, nv = KV.length - o.pv - 1, [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length);
+  Object.assign(o, fitGrid((x, y) => srfPt(o, u0 + (u1 - u0) * x, v0 + (v1 - v0) * y), nu, nv, o.pu, o.pv, KU, KV)); }
+// Weight (Poids): the weight of the selected control points, the NURBS hardness of a point. Above 1 the curve or surface is
+// drawn to the points (firmer), below 1 it relaxes; the points themselves do not move. Live, Cancel restores.
+defCmd('Weight', ['Poids', 'PoidsPoints', 'DuretéPoints'], 'Poids des points de contrôle sélectionnés (dureté), en direct', async () => {
+  if (!selCV.size) { const L = await selectObjs(o => isCrv(o) || isSrf(o), 'les courbes ou surfaces dont régler le poids des points'); if (!L) return;
+    L.forEach(o => pointsOn.add(o.id)); objs.forEach(refresh); ui(); return hint('Points visibles : sélectionnez les points à durcir ou assouplir (clic, fenêtre), puis relancez Poids.'); }
+  const K = [...selCV].map(k => k.split('|').map(Number)).filter(([id]) => byId(id)), base = K.map(([id, i, j]) => getCV(byId(id), i, j)[3] ?? 1), O = new Set(K.map(([id]) => byId(id)));
+  const set = w => { K.forEach(([id, i, j], n) => { getCV(byId(id), i, j)[3] = w == null ? base[n] : w; }); O.forEach(o => refresh(o)); };
+  const w0 = base.reduce((s, x) => s + x, 0) / base.length;
+  const r = await dialog('Poids des points', `<p class="note">${K.length} point(s) sélectionné(s)${base.some(x => Math.abs(x - base[0]) > 1e-9) ? ' (poids différents : ils recevront tous la même valeur)' : ''}.</p>
+    <div class="row"><label for="wtR">Dureté</label><span class="rng"><input id="wtR" type="range" min="-1" max="1" step="0.01" value="${Math.log10(Math.max(0.1, Math.min(10, w0)))}"><output id="wtRv">×${w0.toFixed(2)}</output></span></div>
+    <div class="row"><label for="wtN">Poids exact</label><input id="wtN" type="number" min="0.01" max="100" step="0.05" value="${fx(w0, 3)}"></div>
+    <div class="row"><button type="button" class="b sm" data-w="0.5">×0.5</button><button type="button" class="b sm" data-w="1">×1 (normal)</button><button type="button" class="b sm" data-w="2">×2</button><button type="button" class="b sm" data-w="5">×5</button></div>
+    <p class="note">Plus de 1 : la forme est attirée vers les points (plus dure). Moins de 1 : elle s’assouplit. Les points ne bougent pas. Pour une rangée entière : Arête de contrôle.</p>`, () => {
+    const go = w => { w = Math.max(0.01, Math.min(100, +w || 1)); set(w); $('#wtN').value = fx(w, 3); $('#wtRv').textContent = '×' + w.toFixed(2); $('#wtR').value = Math.log10(Math.max(0.1, Math.min(10, w))); };
+    $('#wtR').oninput = e => go(10 ** +e.target.value); $('#wtN').onchange = e => go(e.target.value);
+    document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => go(+b.dataset.w)); });
+  if (r !== 'ok') { set(null); return hint('Poids inchangés.'); }
+  record(`Poids ×${(getCV(byId(K[0][0]), K[0][1], K[0][2])[3]).toFixed(2)} sur ${K.length} point(s).`); cvPanel(); });
+defCmd('RemoveStackedKnots', ['RéparerCassures', 'ReparerCassures', 'LisserCassures'], 'Répare une surface cassée par des nœuds empilés : un seul nœud par ligne, la surface redevient lisse (G2) partout', async () => {
+  const L = await selectObjs(isSrf, 'les surfaces à réparer'); if (!L) return; const B = L.filter(hasStacked);
+  if (!B.length) return hint('Aucune cassure de nœuds empilés sur ces surfaces : elles sont déjà lisses le long de leurs lignes de nœuds.');
+  const n = B.map(o => stacked(o.ku, o.pu).length + stacked(o.kv, o.pv).length); B.forEach(o => { unstack(o); refresh(o); }); selCV.clear();
+  record(`${B.length} surface(s) réparée(s) : ${n.reduce((s, x) => s + x, 0)} ligne(s) de nœuds empilés remplacée(s) par un nœud simple, surface lisse (Ctrl+Z pour revenir).`); });
 defCmd('PointsOff', [], 'Masque tous les points de contrôle (F11)', () => { pointsOn.clear(); selCV.clear(); objs.forEach(refresh); ui(); hint('Points masqués.'); }, {norepeat: true});
 defCmd('SelPt', [], 'Sélectionne tous les points de contrôle visibles', () => { for (const id of pointsOn) { const o = byId(id); if (!o || !shown(o) || locked(o)) continue;
   if (isCrv(o)) o.cv.forEach((_, i) => selCV.add(key(id, i, 0))); else o.cv.forEach((r, i) => r.forEach((_, j) => selCV.add(key(id, i, j)))); } objs.forEach(refresh); ui(); hint(`${selCV.size} point(s) sélectionné(s).`); }, {norepeat: true});
@@ -6771,7 +6805,7 @@ const IC = (() => {
     revolve: `<path d="M12 3v18" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M12 4c5 2 5 6 2 8s-2 6 1 8" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M5 14a7 2.4 0 1 0 2-3.6" fill="none" stroke="#7fd6ff" stroke-width="1.5"/><path d="M7 8.2l.2 2.4-2.4.3" fill="none" stroke="#7fd6ff" stroke-width="1.5" stroke-linecap="round"/>`,
     extrudecrv: `<path d="M4 18c3-3 6-3 9-1s5 1 7-1V6c-2 2-4 3-7 1S7 5 4 8z" ${SRF}/><path d="M4 18c3-3 6-3 9-1s5 1 7-1" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M12 14V4m-2.5 2.5L12 4l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
     matchsrf: `<path d="M2 17l4-11h6l-2 11z" ${SRF}/><path d="M13 17l2-11h7l-3 11z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M15.5 11.5h-4.5m1.8-1.8L11 11.5l1.8 1.8" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>`,
-    edgeofcontrol: `<path d="M3 19C7 13 9 9 12 5c3 4 5 8 9 14" fill="none" stroke="#c9ced6" stroke-width="1.3"/><path d="M4 17h16" stroke="#ffd27a" stroke-width="1" stroke-dasharray="2 1.5"/><circle cx="12" cy="5" r="2.6" fill="#ff7a3d"/><circle cx="6" cy="14" r="1.6" fill="#ffd27a"/><circle cx="18" cy="14" r="1.6" fill="#ffd27a"/>`, lignedeforce: `<path d="M3 17h4M17 9h4" stroke="#ff7a3d" stroke-width="1.6"/><path d="M7 17C10 6 14 6 17 9" fill="none" stroke="#5a98dc" stroke-width="2.2" stroke-dasharray="2.5 1.6"/><circle cx="7" cy="17" r="2.6" fill="none" stroke="#3ddc84" stroke-width="1.4"/><circle cx="17" cy="9" r="2.6" fill="none" stroke="#3ddc84" stroke-width="1.4"/>`, raccordvoisines: `<path d="M8 8h8v8H8z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1"/><path d="M8 2h8v5H8zM8 17h8v5H8zM2 8h5v8H2zM17 8h5v8h-5z" fill="#d6e58a" stroke="#a9b85a" stroke-width=".8"/><path d="M8 8h8v8H8z" fill="none" stroke="#3ddc84" stroke-width="2"/>`, raccorder: `<path d="M2 18l3-12h6l-2 12z" ${SRF}/><path d="M13 18l2-12h7l-3 12z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M11.2 18l2-12" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round"/>`,
+    weight: `<path d="M3 19C7 12 9 9 12 9s5 3 9 10" fill="none" stroke="#c9ced6" stroke-width="1.3"/><circle cx="12" cy="6" r="3.2" fill="#ff7a3d"/><path d="M10.6 6h2.8M12 4.6v2.8" stroke="#1d2128" stroke-width="1"/>`, removestackedknots: `<path d="M3 17c4 0 5-9 9-9s5 9 9 9" fill="none" stroke="#c9ced6" stroke-width="1.5"/><path d="M12 4v4" stroke="#57b97a" stroke-width="1.6"/><path d="M9 6l3 3 3-3" fill="none" stroke="#57b97a" stroke-width="1.4"/>`, edgeofcontrol: `<path d="M3 19C7 13 9 9 12 5c3 4 5 8 9 14" fill="none" stroke="#c9ced6" stroke-width="1.3"/><path d="M4 17h16" stroke="#ffd27a" stroke-width="1" stroke-dasharray="2 1.5"/><circle cx="12" cy="5" r="2.6" fill="#ff7a3d"/><circle cx="6" cy="14" r="1.6" fill="#ffd27a"/><circle cx="18" cy="14" r="1.6" fill="#ffd27a"/>`, lignedeforce: `<path d="M3 17h4M17 9h4" stroke="#ff7a3d" stroke-width="1.6"/><path d="M7 17C10 6 14 6 17 9" fill="none" stroke="#5a98dc" stroke-width="2.2" stroke-dasharray="2.5 1.6"/><circle cx="7" cy="17" r="2.6" fill="none" stroke="#3ddc84" stroke-width="1.4"/><circle cx="17" cy="9" r="2.6" fill="none" stroke="#3ddc84" stroke-width="1.4"/>`, raccordvoisines: `<path d="M8 8h8v8H8z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1"/><path d="M8 2h8v5H8zM8 17h8v5H8zM2 8h5v8H2zM17 8h5v8h-5z" fill="#d6e58a" stroke="#a9b85a" stroke-width=".8"/><path d="M8 8h8v8H8z" fill="none" stroke="#3ddc84" stroke-width="2"/>`, raccorder: `<path d="M2 18l3-12h6l-2 12z" ${SRF}/><path d="M13 18l2-12h7l-3 12z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M11.2 18l2-12" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round"/>`,
     unlink: `<path d="M9.5 14.5l-2 2a3 3 0 0 1-4.2-4.2l2-2M14.5 9.5l2-2a3 3 0 0 1 4.2 4.2l-2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 6V3M6 9H3M15 18v3M18 15h3" stroke="#e5484d" stroke-width="1.6" stroke-linecap="round"/>`,
     continuity: `<path d="M3 19c3-9 6-13 9-14" fill="none" stroke="#3ddc84" stroke-width="2.4" stroke-linecap="round"/><path d="M12 5c3 1 5 4 9 14" fill="none" stroke="#ffc83d" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="5" r="2" fill="#fff"/>`,
     curvaturegraph: `<path d="M3 18C7 8 15 6 21 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M5 14.5l-2-1.5M8 10.6l-2.2-2.4M11.5 8.6l-1.6-3.4M15 7.8l-.6-3.6M18.5 8.3l.4-2.6" stroke="#ff9d3c" stroke-width="1.3" stroke-linecap="round"/><path d="M3 13C4 9 7 5 10 5s6-1.5 9-2.7" fill="none" stroke="#ff9d3c" stroke-width="1" stroke-dasharray="1.5 1.5"/>`,
@@ -6930,7 +6964,7 @@ const TLBL = {New: 'Nouveau', Open: 'Ouvrir', Save: 'Enregistrer', SaveAs: 'Enre
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
-  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G4, rondeur, maintenu)', RaccordVoisines: 'Raccorder aux voisines (tous les bords, G0 à G4)', LigneDeForce: 'Ligne de force (sur un bord, bouts fixés, G0 à G4)', EdgeOfControl: 'Arête de contrôle (dureté d’une rangée de points)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G4, rondeur, maintenu)', RaccordVoisines: 'Raccorder aux voisines (tous les bords, G0 à G4)', LigneDeForce: 'Ligne de force (sur un bord, bouts fixés, G0 à G4)', EdgeOfControl: 'Arête de contrôle (dureté d’une rangée de points)', RemoveStackedKnots: 'Réparer les cassures (nœuds empilés)', Weight: 'Poids des points (dureté)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
@@ -6938,7 +6972,7 @@ const TLBL = {New: 'Nouveau', Open: 'Ouvrir', Save: 'Enregistrer', SaveAs: 'Enre
 // m: left click; r: right click; f: flyout (Rhino: hold, right-click without r, or the corner triangle)
 const SIDEBAR = [
   {t: 'Sélection', m: '!esc', r: 'SelNone', f: ['SelAll', 'SelNone', 'SelCrv', 'SelSrf', 'SelPt', 'SelLayer']},
-  {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'EdgeOfControl', 'InsertKnot', 'Refine']},
+  {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'Weight', 'EdgeOfControl', 'RemoveStackedKnots', 'InsertKnot', 'Refine']},
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
   {t: 'Outils de courbes', m: 'Fillet', r: 'BlendCrv', f: ['Fillet', 'ChamferCrv', 'BlendCrv', 'MatchCrv', 'LigneDeForce', 'Extend', 'Offset', 'Fair', 'Smooth', 'Rebuild', 'FitCrv', 'Convert', 'ChangeDegree', 'SetPt', 'CloseCrv', 'MakePeriodic', 'CrvSeam', 'InsertControlPoint', 'RemoveControlPoint', 'InsertKink', 'RemoveKnot', 'TweenCurves']},
