@@ -55,6 +55,14 @@ ok(/Point 1 · Milieu/.test(await tip()),'and it sticks to the curve’s middle'
 s0=await P('top',H[1]);const s2=await P('top',[H[1][0]+(H[1][0]-H[0][0]),H[1][1]+(H[1][1]-H[0][1]),0]);await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s2[0],s2[1],{steps:6});await W(60);
 ok(/Galbe 1 · SurLigne/.test(await tip()),'dragging a handle: it slides on the tangent (tip)');await pg.mouse.up();await W(80);
 await pg.keyboard.press('Enter');await W(200);ok(await ev(()=>__t.objs.length)===3&&!(await tip()),'Enter adds the blend, tip gone');
+// MatchCrv: point 1 slides along its curve (sticks to the middle); Inverser 1 keeps the other side, the part past 1 is dropped
+await setup();await type('MatchCrv');[x,y]=await at([-.9,.55,0]);await pg.mouse.click(x,y);await W(120);[x,y]=await at([0,-.5,0],7,-5);await pg.mouse.click(x,y);await W(200);
+ok(await ev(()=>!!document.querySelector('#binv1')&&!!document.querySelector('#binv2')),'MatchCrv: Inverser 1 and Inverser 2');
+H=await ev(()=>__t.hdlPts());s0=await P('top',H[0]);await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();s1=await P('top',[-1.3,.7,0]);await pg.mouse.move(s1[0]+5,s1[1]+4,{steps:6});await W(60);
+ok(/Point 1 · Milieu/.test(await tip()),'MatchCrv: dragging point 1 along its curve sticks to its middle');await pg.mouse.up();await W(80);
+H=await ev(()=>__t.hdlPts());ok(Math.hypot(H[0][0]+1.3,H[0][1]-.7)<1e-6,'point 1 exactly on the middle');
+await pg.click('#binv1');await W(80);await pg.click('#dok');await W(200);
+{const q=await ev(()=>{const o=__t.objs[0];return [__t.crvAt(o,0),__t.crvAt(o,1)]});ok(q.some(v=>Math.hypot(v[0]+.6,v[1]-.4)<1e-6)&&q.some(v=>Math.hypot(v[0],v[1]+.5)<1e-9)&&!q.some(v=>Math.hypot(v[0]+2,v[1]-1)<1e-3),'Inverser 1: the far side kept, its cut end moved onto the target');}
 // the marks go away with the command
 await type('MatchCrv');await at([-.9,.55,0]);await pg.keyboard.press('Escape');await W(100);ok((await marks()).pts.length===0&&!(await tip()),'Escape clears the marks and the tip');
 console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();

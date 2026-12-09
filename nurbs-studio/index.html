@@ -1857,11 +1857,11 @@ const zebraMat = new T.ShaderMaterial({
 const ptsMat = new T.PointsMaterial({size: 9, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true});
 const hullMat = new T.LineBasicMaterial({color: 0xc0508a, depthTest: false, transparent: true, opacity: 0.55});
 const combMat = new T.LineBasicMaterial({color: 0xff9d3c, depthTest: false, transparent: true, opacity: 0.9});
-const disp = new Map(), SELC = 0x3cc8b4;
+const disp = new Map(), SELC = 0xff5cd6; // selection: a pink outline, as in Rhino's highlight
 const pickSrfMat = new T.MeshBasicMaterial({side: T.DoubleSide}), pickLineMat = new T.LineBasicMaterial();
 const SHARED = new Set([zebraMat, ptsMat, hullMat, pickSrfMat, pickLineMat, combMat]);
 // Curves are screen-space ribbons: their width in pixels is adjustable and they stay readable in every display mode.
-const fatRes = {value: new T.Vector2(1, 1)}, fatW = {value: view.curveW};
+const fatRes = {value: new T.Vector2(1, 1)}, fatW = {value: view.curveW}, selW = {get value() { return fatW.value + 1.5; }}; // selected: a little wider, not heavy
 const FAT_VS = `uniform float width;uniform vec2 resolution;attribute vec3 iA;attribute vec3 iB;
 void trimSeg(const in vec4 s,inout vec4 e){float ne=-.5*projectionMatrix[3][2]/projectionMatrix[2][2];float a=(ne-s.z)/(e.z-s.z);e.xyz=mix(s.xyz,e.xyz,a);}
 void main(){vec4 a=modelViewMatrix*vec4(iA,1.);vec4 b=modelViewMatrix*vec4(iB,1.);
@@ -1874,12 +1874,12 @@ const FAT_FS = `uniform vec3 color;void main(){gl_FragColor=vec4(color,1.);
 #include <encodings_fragment>
 }`;
 const QUAD = [0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0];
-function fatLine(P, color) { return fatSegs([P], color); } // P: flat x,y,z list of a polyline
-function fatSegs(Ps, color) { // several polylines in one draw call (each instance is an independent segment)
+function fatLine(P, color, w) { return fatSegs([P], color, w); } // P: flat x,y,z list of a polyline
+function fatSegs(Ps, color, w = fatW) { // several polylines in one draw call (each instance is an independent segment)
   const g = new T.InstancedBufferGeometry(), n = Ps.reduce((s, P) => s + Math.max(0, P.length / 3 - 1), 0), A = new Float32Array(3 * n), B = new Float32Array(3 * n); let i = 0;
   for (const P of Ps) for (let k = 0; k + 1 < P.length / 3; k++, i++) for (let d = 0; d < 3; d++) { A[3 * i + d] = P[3 * k + d]; B[3 * i + d] = P[3 * k + 3 + d]; }
   g.setAttribute('position', new T.Float32BufferAttribute(QUAD, 3)); g.setAttribute('iA', new T.InstancedBufferAttribute(A, 3)); g.setAttribute('iB', new T.InstancedBufferAttribute(B, 3)); g.instanceCount = n;
-  const m = new T.Mesh(g, new T.ShaderMaterial({uniforms: {color: {value: new T.Color(color)}, width: fatW, resolution: fatRes}, vertexShader: FAT_VS, fragmentShader: FAT_FS}));
+  const m = new T.Mesh(g, new T.ShaderMaterial({uniforms: {color: {value: new T.Color(color)}, width: w, resolution: fatRes}, vertexShader: FAT_VS, fragmentShader: FAT_FS}));
   m.frustumCulled = false; m.raycast = () => {}; m.userData.nopick = true; return m; }
 // On the dark viewports, very dark colours are lifted for lines so curves and wires stay visible
 function readable(c) { const k = new T.Color(c), h = {}; k.getHSL(h); if (h.l < 0.45) k.setHSL(h.h, h.s, 0.45 + h.l * 0.3); return k; }
@@ -2054,25 +2054,26 @@ function refresh(o, force) {
     let mat; // Shaded (and X-ray): the modelling look, or the active surface analysis
     if (analysis === 'zebra') mat = zebraMat;
     else if (wantK) { geo.setAttribute('color', new T.Float32BufferAttribute(kColors(t.kv), 3)); mat = new T.MeshLambertMaterial({vertexColors: true, ...off}); }
-    else mat = new T.MeshPhysicalMaterial({color: col, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, emissive: sel ? 0x0d3a33 : 0, ...off});
+    else mat = new T.MeshPhysicalMaterial({color: col, metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.55, emissive: sel ? 0x2a0b22 : 0, ...off});
     put(new T.Mesh(geo, mat), L_SHADE);
     const rm = put(new T.Mesh(geo, renderMat(o)), L_REND); rm.castShadow = true; rm.userData.rend = true;
-    const gm = put(new T.Mesh(geo, new T.MeshPhongMaterial({color: col, transparent: true, opacity: view.ghost, depthWrite: false, shininess: 30, emissive: sel ? 0x0d3a33 : 0, side: T.DoubleSide})), L_GHOST);
+    const gm = put(new T.Mesh(geo, new T.MeshPhongMaterial({color: col, transparent: true, opacity: view.ghost, depthWrite: false, shininess: 30, emissive: sel ? 0x2a0b22 : 0, side: T.DoubleSide})), L_GHOST);
     gm.renderOrder = 1; gm.userData.ghostMat = true;
     put(new T.Mesh(geo, pickSrfMat), L_PICKSRF);
     const wc = sel ? SELC : readable(col), all = E.length ? iso.concat(E) : iso;
     segs(all, lm(wc), L_WIRE); // Wireframe and Ghosted: isocurves and edges in the object colour
-    if (showIso || sel) segs(iso, lm(sel ? SELC : 0x15181b, {transparent: true, opacity: sel ? 1 : 0.6}), L_DARK);
+    if (showIso || sel) segs(iso, lm(sel ? SELC : 0x15181b, {transparent: true, opacity: sel ? 0.4 : 0.6}), L_DARK);
     if (E.length) segs(E, lm(sel ? SELC : 0x0b0d0f), L_DARK);
     segs(all, lm(wc, {depthTest: false, transparent: true, opacity: 0.75}), L_XRAY).renderOrder = 6; // X-ray: wires seen through
-    if (sel) segs(all, lm(SELC), L_REND);
+    if (sel) { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else for (const Q of natBorders(o)) B.push(Q.flat()); // the pink outline, in every display mode
+      if (B.length) put(fatSegs(B, SELC, selW), 0).renderOrder = 4; else segs(all, lm(SELC), L_REND); }
   } else if (o.dim) { // dimension, text or leader: lines, arrows and texts in its plane
     const D = dimObjects(o, sel ? SELC : lk ? '#6b7078' : readable(col)); D.out.forEach(x => { put(x, 0).renderOrder = 4; });
     const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(D.pick.flat(), 3)); put(new T.LineSegments(geo, pickLineMat), L_PICK);
   } else {
     const [a, b] = dom(o.k, o.p, o.cv.length), N = o.p === 1 ? o.cv.length - 1 : Math.max(60, o.cv.length * 16), P = [];
     for (let i = 0; i <= N; i++) P.push(...crvPt(o, a + (b - a) * i / N));
-    put(fatLine(P, sel ? SELC : lk ? '#6b7078' : readable(col)), 0).renderOrder = 4;
+    put(fatLine(P, sel ? SELC : lk ? '#6b7078' : readable(col), sel ? selW : fatW), 0).renderOrder = 4;
     const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); put(new T.Line(geo, pickLineMat), L_PICK);
     const H = combOn.has(o.id) && combLines(o);
     if (H) { const cg = new T.BufferGeometry(); cg.setAttribute('position', new T.Float32BufferAttribute(H, 3)); put(new T.LineSegments(cg, combMat), 0).renderOrder = 5; }
@@ -3635,6 +3636,11 @@ function chainSegs(S) { const key = q => q.map(x => Math.round(x * 1e6)).join(),
     for (let q; (q = next(P[P.length - 1]));) P.push(q); for (let q; (q = next(P[0]));) P.unshift(q); out.push(P); }
   return out; }
 const natEdges = new WeakMap();
+// The natural edges of an untrimmed surface (polylines of points), measured once per shape: a seam of a closed surface (the same edge twice) or a collapsed edge (a pole) is not a border
+function natBorders(o) { const c = natEdges.get(o); if (c?.cv === o.cv) return c.out; const out = [];
+  const Ed = [0, 1, 2, 3].map(k => Array.from({length: 65}, (_, i) => edgePt(o, k, i / 64).slice(0, 3))), Lg = Ed.map(Q => Q.reduce((a, q, i) => i ? a + dist(q, Q[i - 1]) : 0, 0)), tol = Math.max(...Lg) * 1e-4 + 1e-9;
+  const same = (A, B) => A.every((q, i) => dist(q, B[i]) < tol) || A.every((q, i) => dist(q, B[64 - i]) < tol);
+  Ed.forEach((Q, k) => { if (Lg[k] < tol * 10) return; if (Ed.some((R, j) => j !== k && Lg[j] >= tol * 10 && same(Q, R))) return; out.push(Q); }); natEdges.set(o, {cv: o.cv, out}); return out; }
 // The 3D lines of an object for a view: borders and silhouettes of surfaces, curves, annotations facing the view
 function m2dObjLines(o, v, dims) {
   // an annotation shows in the views that face its plane
@@ -3645,10 +3651,7 @@ function m2dObjLines(o, v, dims) {
   if (E.length) { const key = (a, b) => { const A = a.map(x => Math.round(x * 1e5)).join(), B = b.map(x => Math.round(x * 1e5)).join(); return A < B ? A + '|' + B : B + '|' + A; }, cnt = new Map(), B = [];
     for (let i = 0; i < E.length; i += 6) { const a = [E[i], E[i + 1], E[i + 2]], b = [E[i + 3], E[i + 4], E[i + 5]], k = key(a, b); B.push([a, b, k]); cnt.set(k, (cnt.get(k) || 0) + 1); }
     for (const [a, b, k] of B) if (cnt.get(k) === 1) S.push([a, b]); }
-  else if (natEdges.get(o)?.cv === o.cv) out.push(...natEdges.get(o).out); // the same for every view: measured once
-  else { const Ed = [0, 1, 2, 3].map(k => Array.from({length: 65}, (_, i) => edgePt(o, k, i / 64).slice(0, 3))), Lg = Ed.map(Q => Q.reduce((a, q, i) => i ? a + dist(q, Q[i - 1]) : 0, 0)), tol = Math.max(...Lg) * 1e-4 + 1e-9;
-    const same = (A, B) => A.every((q, i) => dist(q, B[i]) < tol) || A.every((q, i) => dist(q, B[64 - i]) < tol);
-    Ed.forEach((Q, k) => { if (Lg[k] < tol * 10) return; if (Ed.some((R, j) => j !== k && Lg[j] >= tol * 10 && same(Q, R))) return; out.push(Q); }); natEdges.set(o, {cv: o.cv, out: out.slice()}); }
+  else out.push(...natBorders(o));
   // silhouette: where the surface normal turns from facing the view to facing away (zero crossing of n·d inside each triangle)
   const f = new Float32Array(P.length / 3); for (let i = 0; i < f.length; i++) { const x = Nn[3 * i] * v.d[0] + Nn[3 * i + 1] * v.d[1] + Nn[3 * i + 2] * v.d[2]; f[i] = Math.abs(x) < 1e-4 ? 1e-4 : x; } // a seam lying on the silhouette: no flicker
   for (let i = 0; i < I.length; i += 3) { const V = [I[i], I[i + 1], I[i + 2]], Z = [];
@@ -3955,17 +3958,22 @@ defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder
   const a = await pickCrv('Point 1 : courbe à modifier, cliquez près du bout à raccorder', {snap: false, mark: h => ({q: endOf(h), t: '1'})}); if (!a) return;
   const P1 = endOf(a), b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
   if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
-  const S = {g: +(prefs.matchG ?? 2), endA: a.t > .5 ? 1 : 0, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
-  const make = () => matchCrv(a.o, S.endA, b.o, S.tB, S.g, S.inv, S.keep);
+  // Point 1 slides along the curve to change (Rhino: the end, or a point inside, the part past it then dropped); keepA: the side kept (0 start, 1 end)
+  const S = {g: +(prefs.matchG ?? 2), tA: a.t > .5 ? 1 : 0, keepA: a.t > .5 ? 0 : 1, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
+  const partA = () => keepPart(a.o, S.tA, S.keepA), pos1 = () => crvAt(a.o, S.tA).slice(0, 3);
+  const make = () => matchCrv(partA(), S.keepA ? 0 : 1, b.o, S.tB, S.g, S.inv, S.keep);
+  const setTA = t => { S.tA = t < .01 ? 0 : t > .99 ? 1 : t; if (S.tA === 0) S.keepA = 1; else if (S.tA === 1) S.keepA = 0; };
   hdl = {view() { const c = make(), Cq = []; for (let i = 0; i <= 160; i++) Cq.push(crvAt(c, i / 160)); this.c = c;
-      const Q2 = crvAt(b.o, S.tB).slice(0, 3); return {pts: [Q2], crv: Cq, comb: S.comb ? combLines(c) : null, lines: dist(P1, Q2) > 1e-9 ? [[P1, Q2]] : [], labels: [{q: P1, t: '1'}, {q: Q2, t: '2'}]}; },
-    move(i, p, e) { const t = crvScreenT(b.o, p, e), sn = crvSnapT(b.o, t, p, e, true); S.tB = sn.snap ? sn.t : t < .01 ? 0 : t > .99 ? 1 : t; penTip(e, 'Point 2 · ' + (sn.snap || 'SurCourbe')); }, up() { penTip(null); }};
+      const Q1 = pos1(), Q2 = crvAt(b.o, S.tB).slice(0, 3); return {pts: [Q1, Q2], crv: Cq, comb: S.comb ? combLines(c) : null, lines: dist(Q1, Q2) > 1e-9 ? [[Q1, Q2]] : [], labels: [{q: Q1, t: '1'}, {q: Q2, t: '2'}]}; },
+    move(i, p, e) { const o = i ? b.o : a.o, t = crvScreenT(o, p, e), sn = crvSnapT(o, t, p, e, true), u = sn.snap ? sn.t : t < .01 ? 0 : t > .99 ? 1 : t;
+      if (i) S.tB = u; else setTA(u); penTip(e, `Point ${i ? 2 : 1} · ` + (sn.snap || 'SurCourbe')); }, up() { penTip(null); }};
   const sync = () => drawHandles();
-  const r = await dialog('Raccorder une courbe', contRadios(['Raccord'], [S.g]) + `<div class="dbtn"><button type="button" class="b" id="binv1">Inverser la direction</button></div>
+  const r = await dialog('Raccorder une courbe', contRadios(['Raccord'], [S.g]) + `<div class="dbtn"><button type="button" class="b" id="binv1" title="Garder l’autre côté de la courbe 1 (au bout : passe à l’autre bout)">Inverser 1</button><button type="button" class="b" id="binv2" title="Inverser la direction du raccord sur la cible">Inverser 2</button></div>
     <label class="chk"><input type="checkbox" id="bkeep"${S.keep ? ' checked' : ''}> Préserver l’autre extrémité</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
-    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p><b>1</b> : le bout qui bouge · <b>2</b> : où il va. Glissez le point <b>2</b> le long de la courbe cible ; il s’accroche aux bouts et au milieu (aimants Osnap).</p>`, () => {
+    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p><b>1</b> : le bout qui bouge · <b>2</b> : où il va. Glissez <b>1</b> le long de sa courbe (au milieu, la partie au-delà est coupée) et <b>2</b> le long de la cible ; ils s’accrochent aux bouts et au milieu (aimants Osnap).</p>`, () => {
     opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; sync(); });
-    $('#binv1').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; sync(); };
+    $('#binv1').onclick = () => { if (S.tA === 0 || S.tA === 1) setTA(1 - S.tA); else S.keepA = 1 - S.keepA; sync(); };
+    $('#binv2').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; sync(); };
     $('#bjoin').onchange = e => S.join = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
   if (r !== 'ok') return hint('Raccord annulé.');
   prefs.matchG = S.g; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.matchKeep = S.keep ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
