@@ -62,6 +62,10 @@ h2:first-child{margin-top:2px}
 #opts .x{position:absolute;right:4px;top:4px;background:none;border:0;color:var(--mut);font-size:18px;line-height:1;cursor:pointer;min-width:28px;min-height:28px}
 #opts .x:hover{color:var(--ink)}
 #opts.show{display:block}
+#opts .gset{border:0;border-top:1px solid var(--line);margin:6px 0;padding:4px 0 0}#opts .gset legend{color:var(--mut);font-size:12px;padding:0 4px 0 0}
+.gtab{border-collapse:collapse;width:100%;font-size:12px}.gtab th{font-weight:600;color:var(--mut);width:36px}.gtab td{padding:2px 0}.gtab td:not(:first-child){text-align:center}.gtab input{accent-color:var(--acc);margin:0}
+#opts .chk{display:flex;align-items:center;gap:6px;font-size:12px;margin:5px 0;cursor:pointer}#opts .chk input{accent-color:var(--acc);margin:0}
+#opts .dbtn{display:flex;gap:6px;margin:8px 0 4px}#opts .dbtn .b{flex:1}
 #opts h3{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:7px}
 svg.ci{width:20px;height:20px;flex:none;color:var(--acc)}#cmdprompt svg.ci{width:17px;height:17px;vertical-align:-4px;margin-right:5px}
 #opts p{margin:0 0 8px;color:var(--mut);font-size:12px}
@@ -3772,8 +3776,6 @@ const pickCrv = prompt => ask('crvpick', prompt);
 function arcCrv(c, r, x, y, th) { const ns = Math.max(1, Math.ceil(th / (Math.PI / 2) - 1e-9)), dt = th / ns, w = Math.cos(dt / 2), at = a => add(c, add(mul(x, r * Math.cos(a)), mul(y, r * Math.sin(a)))), P = [[...at(0), 1]], K = [0, 0, 0];
   for (let i = 1; i <= ns; i++) { const m = (i - .5) * dt; P.push([...add(c, mul(add(mul(x, Math.cos(m)), mul(y, Math.sin(m))), r / w)), w], [...at(i * dt), 1]); if (i < ns) K.push(i / ns, i / ns); }
   return {p: 2, k: [...K, 1, 1, 1], cv: P}; }
-// End of a curve as a blend sees it: point, direction leaving the curve, curvature vector
-function crvEnd(o, end) { const [C, d1, d2] = crvD2(o, end); return {q: C, d: norm(end ? d1 : mul(d1, -1)), k: curvVec(d1, d2)}; }
 const keepPart = (o, t, pickT) => { const [a, b] = dom(o.k, o.p, o.cv.length); if (t <= 1e-9 || t >= 1 - 1e-9) return {p: o.p, k: o.k, cv: o.cv};
   const [P1, P2] = splitCrvAt(o, [a + (b - a) * t]); return pickT < t ? P1 : P2; };
 
@@ -3804,40 +3806,127 @@ defCmd('Fillet', ['FilletCrv', 'CongéCourbes', 'CongeCourbes', 'Arrondi', 'Arro
   const c = mul(add(C1, C2), .5), x = norm(sub(crvAt(c1.o, u1), c)), y0 = norm(sub(crvAt(c2.o, u2), c)), yy = norm(cross(N, x)), y = dot(yy, y0) >= 0 ? yy : mul(yy, -1);
   const arc = arcCrv(c, r, x, y, Math.acos(clamp(dot(x, y0), -1, 1)));
   finishFillet(c1.o, c2.o, keepPart(c1.o, u1, c1.t), keepPart(c2.o, u2, c2.t), arc, J, A, `Congé de rayon ${fmtNum(r)}`); });
-function finishFillet(o1, o2, k1, k2, arc, J, A, msg) {
+function finishFillet(o1, o2, k1, k2, arc, J, A, msg, name = 'Congé') {
   if (A) { Object.assign(o1, {p: k1.p, k: k1.k, cv: k1.cv}); Object.assign(o2, {p: k2.p, k: k2.k, cv: k2.cv}); }
   if (J && A) { const r = joinCurves([k1, arc, k2].filter(Boolean), 1e-5); if (r) { const j = mkCurve(r.c, o1.name); for (const f of ['layer', 'color', 'colorBy']) if (o1[f] !== undefined) j[f] = o1[f];
       objs = objs.filter(o => o !== o1 && o !== o2); refreshAll(); return add1(j, msg + ', courbes jointes.'); } }
-  if (A) [o1, o2].forEach(o => refresh(o, true)); if (arc) return add1(mkCurve(arc, 'Congé'), msg + '.'); record(msg + '.'); }
+  if (A) [o1, o2].forEach(o => refresh(o, true)); if (arc) return add1(mkCurve(arc, name), msg + '.'); record(msg + '.'); }
 
-defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder'], 'Raccorde le bout d’une courbe au bout d’une autre en G0, G1 ou G2 (la courbe à changer est modifiée)', async () => {
-  const a = await pickCrv('Courbe à modifier (cliquez près du bout à raccorder)'); if (!a) return; const b = await pickCrv('Courbe cible (cliquez près de son bout)'); if (!b) return;
-  if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
-  const g = await getOpt('Continuité', ['G0', 'G1', 'G2'], prefs.matchG || 'G2'); if (!g) return; prefs.matchG = g;
-  const ord = +g[1], endA = a.t > .5 ? 1 : 0, T = crvEnd(b.o, b.t > .5 ? 1 : 0), D = mul(T.d, -1); // A arrives at the target end and goes on into B
-  let c = {p: a.o.p, k: a.o.k.slice(), cv: a.o.cv.map(q => q.slice())}; if (!endA) c = reverseCurve(c);
-  if (c.p === 1 && ord >= 1) c = elevateLinear(c, 3);
-  // enough control points that the other end keeps its shape: insert knots in the last span
-  for (let guard = 0; c.cv.length < 2 * (ord + 1) && guard < 8; guard++) { const K = c.k, n = c.cv.length - 1, u = (K[n] + K[n + 1]) / 2; const r = insertKnot(c.cv, c.p, c.k, u); c = {p: c.p, cv: r.P, k: r.U}; }
-  const n = c.cv.length - 1, P = c.cv, w = P[n][3] ?? 1; P[n] = [...T.q, w];
-  if (ord >= 1) { const L1 = Math.max(dist(P[n].slice(0, 3), P[n - 1].slice(0, 3)), 1e-6); P[n - 1] = [...sub(T.q, mul(D, L1)), P[n - 1][3] ?? 1]; }
-  if (ord >= 2 && c.p >= 2) { const [a0, b0] = dom(c.k, c.p, c.cv.length), Nd = ders(span(n, c.p, b0, c.k), b0, c.p, 2, c.k), p = c.p, A1 = Nd[1][p] * dist(P[n].slice(0, 3), P[n - 1].slice(0, 3));
-    const cur = add(add(mul(P[n].slice(0, 3), Nd[2][p]), mul(P[n - 1].slice(0, 3), Nd[2][p - 1])), mul(P[n - 2].slice(0, 3), Nd[2][p - 2])), tgt = add(mul(D, dot(cur, D)), mul(T.k, A1 * A1));
-    P[n - 2] = [...mul(sub(sub(tgt, mul(P[n].slice(0, 3), Nd[2][p])), mul(P[n - 1].slice(0, 3), Nd[2][p - 1])), 1 / Nd[2][p - 2]), P[n - 2][3] ?? 1]; }
-  if (!endA) c = reverseCurve(c); Object.assign(a.o, {p: c.p, k: c.k, cv: c.cv}); refresh(a.o, true); record(`Courbe raccordée en ${g}.`); });
-
-// Blend: a Bézier between two curve ends, G0 to G2 at each end, its handles set by a roundness per side
-function blendCrv(A, B, gA, gB, bA, bB) { const n = gA + gB + 1, L = dist(A.q, B.q), P = Array(n + 1);
-  const side = (E, g, bl, at, dir) => { const h = bl * L / Math.max(n, 2), Q = [E.q]; if (g >= 1) Q.push(add(E.q, mul(E.d, h))); if (g >= 2) Q.push(add(sub(mul(Q[1], 2), E.q), mul(E.k, n * h * h / (n - 1)))); Q.forEach((q, i) => P[at + dir * i] = q); };
-  side(A, gA, bA, 0, 1); side(B, gB, bB, n, -1);
+// Derivatives 0..nd of a (rational) curve at the normalised parameter t, with respect to t (The NURBS Book A4.2)
+function crvDn(c, t, nd) { const [a, b] = dom(c.k, c.p, c.cv.length), u = a + (b - a) * clamp(t, 0, 1), n = c.cv.length - 1, p = c.p, s = span(n, p, u, c.k), N = ders(s, u, p, Math.min(nd, p), c.k), L = b - a;
+  const A = [...Array(nd + 1)].map((_, k) => { const r = [0, 0, 0, 0]; if (k <= p) for (let j = 0; j <= p; j++) { const q = c.cv[s - p + j], w = q[3] ?? 1, f = N[k][j]; r[0] += f * w * q[0]; r[1] += f * w * q[1]; r[2] += f * w * q[2]; r[3] += f * w; } return r; });
+  const C = [], bin = (m, i) => { let r = 1; for (let j = 1; j <= i; j++) r = r * (m - i + j) / j; return r; };
+  for (let k = 0; k <= nd; k++) { let v = A[k].slice(0, 3); for (let i = 1; i <= k; i++) v = sub(v, mul(C[k - i], bin(k, i) * A[i][3])); C.push(mul(v, 1 / A[0][3])); }
+  return C.map((v, k) => k ? mul(v, L ** k) : v); }
+const binom = (m, i) => { let r = 1; for (let j = 1; j <= i; j++) r = r * (m - i + j) / j; return r; }, fact = k => k < 2 ? 1 : k * fact(k - 1);
+const G_LBL = ['Position', 'Tangence', 'Courbure', 'G3', 'G4'];
+// Blend (Rhino BlendCrv): one Bézier between a point of curve A and a point of curve B. At each end its derivatives up to
+// the chosen order g are those of the curve, continued past the blend point (sA, sB: +1 = along the curve's direction),
+// scaled so that the first handle is bulge × chord / 3 long. Equal derivatives (C^g) give G^g.
+function blendCrv(A, tA, sA, gA, bA, B, tB, sB, gB, bB) {
+  const n = Math.max(1, gA + gB + 1), DA = crvDn(A, tA, gA), DB = crvDn(B, tB, gB), L = Math.max(dist(DA[0], DB[0]), 1e-9), P = Array(n + 1);
+  const lam = (D, bl, s) => D.length > 1 ? s * bl * L * n / 3 / Math.max(len(D[1]), 1e-12) : 0, la = lam(DA, bA, sA), lb = lam(DB, bB, -sB);
+  P[0] = DA[0]; for (let k = 1; k <= gA; k++) { let v = mul(DA[k], la ** k * fact(n - k) / fact(n)); for (let i = 0; i < k; i++) v = sub(v, mul(P[i], (-1) ** (k - i) * binom(k, i))); P[k] = v; }
+  P[n] = DB[0]; for (let k = 1; k <= gB; k++) { let v = mul(DB[k], lb ** k * fact(n - k) / fact(n)); for (let i = 0; i < k; i++) v = sub(v, mul(P[n - i], (-1) ** i * binom(k, i))); P[n - k] = mul(v, (-1) ** k); }
   return {p: n, k: [...Array(n + 1).fill(0), ...Array(n + 1).fill(1)], cv: P.map(q => [...q, 1])}; }
-defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord'], 'Courbe de raccord réglable entre les bouts de deux courbes (G0, G1 ou G2 de chaque côté, rondeur)', async () => {
-  const a = await pickCrv('Première courbe (cliquez près du bout)'); if (!a) return; const b = await pickCrv('Seconde courbe (cliquez près du bout)'); if (!b) return;
-  const EA = crvEnd(a.o, a.t > .5 ? 1 : 0), EB = crvEnd(b.o, b.t > .5 ? 1 : 0); prefs.blG1 ??= 'G2'; prefs.blG2 ??= 'G2'; prefs.blB1 ??= 1; prefs.blB2 ??= 1;
-  const make = () => blendCrv(EA, EB, +String(prefs.blG1)[1], +String(prefs.blG2)[1], +prefs.blB1, +prefs.blB2), show = () => { const c = make(), Q = []; for (let i = 0; i <= 80; i++) Q.push(crvAt(c, i / 80)); rubber(Q); };
-  const G = [['G0', 'G0 (position)'], ['G1', 'G1 (tangence)'], ['G2', 'G2 (courbure)']];
-  card('BlendCrv', 'Raccord entre les deux bouts ; l’aperçu suit les réglages.', [['blG1', 'Continuité 1', 'sel', G, show], ['blB1', 'Rondeur 1', 'range', [.1, 3, .05], show], ['blG2', 'Continuité 2', 'sel', G, show], ['blB2', 'Rondeur 2', 'range', [.1, 3, .05], show]],
-    () => { closeCard(); rubber(null); add1(mkCurve(make(), 'Courbe de raccord'), `Courbe de raccord ${prefs.blG1}/${prefs.blG2}.`); }, 'Créer'); show(); });
+// Parameter (normalised) of curve o nearest to the cursor on screen
+function crvScreenT(o, p, e) { const m = ndc(p, e), scr = t => { const s = proj(p, crvAt(o, t), m); return Math.hypot(s[0] - m.px, s[1] - m.py); }; let bt = 0, bd = Infinity;
+  for (let i = 0; i <= 200; i++) { const d = scr(i / 200); if (d < bd) { bd = d; bt = i / 200; } }
+  let a = Math.max(0, bt - .005), b = Math.min(1, bt + .005); for (let it = 0; it < 30; it++) { const t1 = b - (b - a) * .618, t2 = a + (b - a) * .618; if (scr(t1) < scr(t2)) b = t2; else a = t1; } return (a + b) / 2; }
+// Parameter along the line O + D·s nearest to the cursor's ray
+function rayLineS(p, e, O, D) { const m = ndc(p, e); ray.setFromCamera(m, p.cam); const R0 = ray.ray.origin.toArray(), R = ray.ray.direction.toArray(), w = sub(O, R0), a = dot(D, D), b = dot(D, R), c = dot(R, R), d = dot(D, w), f = dot(R, w), den = a * c - b * b;
+  return Math.abs(den) < 1e-14 ? 0 : (b * f - c * d) / den; }
+
+/* Live handles of an interactive tool (blend points, bulge handles): drawn over everything, dragged with the left button.
+   hdl = {view() -> {pts, lines, crv, comb, labels}, move(i, p, e), up()} */
+let hdl = null, hDrag = null;
+const hdlG = new T.Group(); hdlG.renderOrder = 22; helpers.add(hdlG);
+const lblTex = new Map(), lblSprite = t => { if (!lblTex.has(t)) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+    g.fillStyle = '#111'; g.beginPath(); g.arc(32, 32, 26, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, 32, 34);
+    const tx = new T.CanvasTexture(c); tx.encoding = T.sRGBEncoding; lblTex.set(t, tx); }
+  const s = new T.Sprite(new T.SpriteMaterial({map: lblTex.get(t), depthTest: false, sizeAttenuation: false})); s.scale.set(.045, .045, 1); s.center.set(1.25, 1.1); s.renderOrder = 23; return s; };
+function drawHandles() { for (const c of hdlG.children.slice()) { hdlG.remove(c); c.geometry?.dispose(); if (!(c.material.map && lblTex.has(c.material.map))) c.material.dispose(); }
+  if (hdl) { const H = hdl.view(), V = q => new T.Vector3(...q), lay = o => { o.renderOrder = 22; hdlG.add(o); };
+    if (H.crv?.length > 1) lay(new T.Line(new T.BufferGeometry().setFromPoints(H.crv.map(V)), new T.LineBasicMaterial({color: 0xffffff, depthTest: false})));
+    if (H.lines?.length) lay(new T.LineSegments(new T.BufferGeometry().setFromPoints(H.lines.flat().map(V)), new T.LineBasicMaterial({color: 0xd8dee6, transparent: true, opacity: .75, depthTest: false})));
+    if (H.comb?.length) lay(new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(H.comb, 3)), new T.LineBasicMaterial({color: 0xff5fa2, depthTest: false})));
+    if (H.pts?.length) lay(new T.Points(new T.BufferGeometry().setFromPoints(H.pts.map(V)), new T.PointsMaterial({color: 0xffffff, size: 9, sizeAttenuation: false, depthTest: false})));
+    for (const l of H.labels || []) { const s = lblSprite(l.t); s.position.set(...l.q); hdlG.add(s); } }
+  req(); }
+function hdlAt(p, e) { if (!hdl) return -1; const m = ndc(p, e), P = hdl.view().pts || []; let bi = -1, bd = 11;
+  P.forEach((q, i) => { const s = proj(p, q, m), d = Math.hypot(s[0] - m.px, s[1] - m.py); if (s[2] < 1 && d < bd) { bd = d; bi = i; } }); return bi; }
+
+// A Rhino-style dialog in the options panel; resolves through the command's pending 'dialog' step (Entrée = Accepter, Échap = Annuler)
+function contRadios(sides, val, max = 4) { return `<fieldset class="gset"><legend>Continuité</legend><table class="gtab"><tr><td></td>${sides.map(s => `<th>${s}</th>`).join('')}</tr>` +
+  G_LBL.slice(0, max + 1).map((l, g) => `<tr><td>${l}</td>${sides.map((s, i) => `<td><input type="radio" name="g${i}" value="${g}" aria-label="${l} ${s}"${val[i] === g ? ' checked' : ''}></td>`).join('')}</tr>`).join('') + '</table></fieldset>'; }
+function dialog(title, body, wire) { opts.innerHTML = `<button type="button" class="x" id="oclose" title="Annuler (Échap)" aria-label="Annuler">×</button><h3>${cmdIco(cardCmd = curCmd || title)}${title}</h3>${body}
+  <div class="dbtn"><button type="button" class="b pri" id="dok">Accepter</button><button type="button" class="b" id="dno">Annuler</button></div>`;
+  opts.classList.add('show'); $('#oclose').onclick = $('#dno').onclick = () => answer(null); $('#dok').onclick = () => answer('ok'); wire();
+  return ask('dialog', title + ' : réglez, glissez les points dans la vue, puis Entrée ou Accepter', {def: 'ok'}).then(r => { closeCard(); hdl = null; hDrag = null; drawHandles(); return r; }); }
+
+defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord', 'AjusterRaccord'], 'Courbe de raccord entre deux courbes, réglable comme dans Rhino : continuité G0 à G4 de chaque côté, points glissés dans la vue', async () => {
+  const a = await pickCrv('Première courbe (cliquez près du bout à raccorder)'); if (!a) return; const b = await pickCrv('Seconde courbe (près du bout)'); if (!b) return;
+  if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
+  const S = {tA: a.t > .5 ? 1 : 0, tB: b.t > .5 ? 1 : 0, gA: +(prefs.blG1 ?? 2), gB: +(prefs.blG2 ?? 2), bA: 1, bB: 1, lim: prefs.blLim === 'oui', join: prefs.blJoin === 'oui', comb: prefs.blComb !== 'non'};
+  S.sA = S.tA ? 1 : -1; S.sB = S.tB ? 1 : -1; // the blend leaves each curve past its end
+  const make = () => blendCrv(a.o, S.tA, S.sA, S.gA, S.bA, b.o, S.tB, S.sB, S.gB, S.bB);
+  hdl = {view() { const c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3)), kA = S.gA, kB = S.gB, Cq = []; for (let i = 0; i <= 100; i++) Cq.push(crvAt(c, i / 100));
+      const pts = [P[0], ...P.slice(1, kA + 1), P[n], ...P.slice(n - kB, n).reverse()], lines = [];
+      for (let i = 0; i < kA; i++) lines.push([P[i], P[i + 1]]); for (let i = 0; i < kB; i++) lines.push([P[n - i], P[n - i - 1]]);
+      this.map = [['A', 0], ...P.slice(1, kA + 1).map((_, i) => ['A', i + 1]), ['B', 0], ...P.slice(n - kB, n).map((_, i) => ['B', i + 1])];
+      return {pts, lines, crv: Cq, comb: S.comb ? combLines(c) : null, labels: [{q: P[0], t: '1'}, {q: P[n], t: '2'}]}; },
+    move(i, p, e) { const [side, k] = this.map[i], c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3));
+      if (!k) { const t = crvScreenT(side === 'A' ? a.o : b.o, p, e); if (side === 'A') S.tA = t; else S.tB = t; }
+      else { const P0 = side === 'A' ? P[0] : P[n], Pk = side === 'A' ? P[k] : P[n - k], D = norm(sub(side === 'A' ? P[1] : P[n - 1], P0)), s0 = dot(sub(Pk, P0), D), s1 = rayLineS(p, e, P0, D);
+        if (s0 > 1e-12 && s1 > 1e-9) { const f = Math.pow(s1 / s0, 1 / k); if (side === 'A') S.bA = clamp(S.bA * f, .02, 20); else S.bB = clamp(S.bB * f, .02, 20); } } },
+    up() {}};
+  const sync = () => drawHandles();
+  const r = await dialog('Ajuster le raccord de courbes', contRadios(['1', '2'], [S.gA, S.gB]) + `<div class="dbtn"><button type="button" class="b" id="binv1">Inverser 1</button><button type="button" class="b" id="binv2">Inverser 2</button></div>
+    <label class="chk"><input type="checkbox" id="blim"${S.lim ? ' checked' : ''}> Limiter (coupe les courbes aux points de raccord)</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
+    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p>Glissez les points <b>1</b> et <b>2</b> le long des courbes, et les poignées pour la rondeur de chaque côté.</p>`, () => {
+    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { if (x.name === 'g0') S.gA = +x.value; else S.gB = +x.value; sync(); });
+    $('#binv1').onclick = () => { S.sA = -S.sA; sync(); }; $('#binv2').onclick = () => { S.sB = -S.sB; sync(); };
+    $('#blim').onchange = e => S.lim = e.target.checked; $('#bjoin').onchange = e => S.join = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
+  if (r !== 'ok') return hint('Raccord annulé.');
+  prefs.blG1 = S.gA; prefs.blG2 = S.gB; prefs.blLim = S.lim ? 'oui' : 'non'; prefs.blJoin = S.join ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
+  const c = make(), msg = `Courbe de raccord ${G_LBL[S.gA]} / ${G_LBL[S.gB]}`, cut = S.lim || S.join;
+  // the part of each curve kept is the one the blend does not continue into
+  const kA = cut ? keepPart(a.o, S.tA, S.sA > 0 ? 0 : 1) : null, kB = cut ? keepPart(b.o, S.tB, S.sB > 0 ? 0 : 1) : null;
+  finishFillet(a.o, b.o, kA, kB, c, S.join, cut, msg, 'Courbe de raccord'); });
+
+defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder'], 'Raccorde le bout d’une courbe à une autre courbe en G0 à G4, avec aperçu (la courbe à changer est modifiée)', async () => {
+  const a = await pickCrv('Courbe à modifier (cliquez près du bout à raccorder)'); if (!a) return; const b = await pickCrv('Courbe cible (cliquez près du point visé, souvent son bout)'); if (!b) return;
+  if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
+  const S = {g: +(prefs.matchG ?? 2), endA: a.t > .5 ? 1 : 0, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
+  const make = () => matchCrv(a.o, S.endA, b.o, S.tB, S.g, S.inv, S.keep);
+  hdl = {view() { const c = make(), Cq = []; for (let i = 0; i <= 160; i++) Cq.push(crvAt(c, i / 160)); this.c = c;
+      return {pts: [crvAt(b.o, S.tB)], crv: Cq, comb: S.comb ? combLines(c) : null, labels: [{q: crvAt(b.o, S.tB), t: '2'}]}; },
+    move(i, p, e) { const t = crvScreenT(b.o, p, e); S.tB = t < .01 ? 0 : t > .99 ? 1 : t; }, up() {}};
+  const sync = () => drawHandles();
+  const r = await dialog('Raccorder une courbe', contRadios(['Raccord'], [S.g]) + `<div class="dbtn"><button type="button" class="b" id="binv1">Inverser la direction</button></div>
+    <label class="chk"><input type="checkbox" id="bkeep"${S.keep ? ' checked' : ''}> Préserver l’autre extrémité</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
+    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p>Glissez le point <b>2</b> le long de la courbe cible pour choisir où raccorder.</p>`, () => {
+    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; sync(); });
+    $('#binv1').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; sync(); };
+    $('#bjoin').onchange = e => S.join = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
+  if (r !== 'ok') return hint('Raccord annulé.');
+  prefs.matchG = S.g; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.matchKeep = S.keep ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
+  const c = make(); Object.assign(a.o, {p: c.p, k: c.k, cv: c.cv}); const msg = `Courbe raccordée en ${G_LBL[S.g]}`;
+  if (S.join && (S.tB === 0 || S.tB === 1)) { const j = joinCurves([a.o, b.o], 1e-6); if (j) { const o = mkCurve(j.c, a.o.name); for (const f of ['layer', 'color', 'colorBy']) if (a.o[f] !== undefined) o[f] = a.o[f];
+      objs = objs.filter(x => x !== a.o && x !== b.o); refreshAll(); return add1(o, msg + ', courbes jointes.'); } }
+  refresh(a.o, true); record(msg + '.'); });
+// The end of A (endA: 0 start, 1 end) moved onto B at tB, its derivatives up to g those of B continued past that point
+// (into B when tB is an end, along B's direction otherwise; inv flips it), the speed of A at that end kept.
+function matchCrv(A, endA, B, tB, g, inv, keep) {
+  let c = {p: A.p, k: A.k.slice(), cv: A.cv.map(q => q.slice())}; if (!endA) c = reverseCurve(c);
+  if (c.p < Math.max(g, 1) || (c.p === 1 && g >= 1)) { const p = Math.min(Math.max(g, 3), 7); c = c.p === 1 && c.cv.every(q => (q[3] ?? 1) === 1) ? elevateLinear(c, p) : refitCurve(c, Math.max(c.cv.length + p - c.p, p + 1), p); }
+  const need = keep ? 2 * (g + 1) : g + 1; // enough points that the other end keeps its position, tangent, curvature…
+  for (let guard = 0; c.cv.length < need && guard < 12; guard++) { const K = c.k, n = c.cv.length - 1; let bi = c.p, bw = -1; for (let i = c.p; i <= n; i++) if (K[i + 1] - K[i] > bw) { bw = K[i + 1] - K[i]; bi = i; }
+    const r = insertKnot(c.cv, c.p, c.k, (K[bi] + K[bi + 1]) / 2); c = {p: c.p, cv: r.P, k: r.U}; }
+  const n = c.cv.length - 1, p = c.p, [, b0] = dom(c.k, p, c.cv.length), Nd = ders(span(n, p, b0, c.k), b0, p, Math.min(g, p), c.k), P = c.cv.map(q => q.slice(0, 3));
+  const sB = (tB >= 1 ? -1 : 1) * (inv ? -1 : 1), DB = crvDn(B, tB, g), sp = Nd[1] ? Nd[1][p] * dist(P[n], P[n - 1]) : 0, lam = DB.length > 1 ? sB * Math.max(sp, 1e-9) / Math.max(len(DB[1]), 1e-12) : 0;
+  P[n] = DB[0]; for (let k = 1; k <= Math.min(g, p); k++) { let v = mul(DB[k], lam ** k); for (let i = 0; i < k; i++) v = sub(v, mul(P[n - i], Nd[k][p - i])); P[n - k] = mul(v, 1 / Nd[k][p - k]); }
+  c.cv = P.map((q, i) => [...q, c.cv[i][3] ?? 1]); return endA ? c : reverseCurve(c); }
 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
@@ -4112,6 +4201,8 @@ for (const p of Object.values(panes)) {
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
       return answer(pending.kind === 'point' ? s.q : (pending.measure || (q => dist(pending.from, q)))(s.q)); }
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
+    if (hdl) { const i = hdlAt(p, e); if (i >= 0) { hDrag = {i, p}; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; return; } }
+    if (pending && pending.kind === 'dialog') return;
     if (pending && pending.kind === 'crvpick') { const h = crvPickAt(p, e); if (h) answer(h); else hint('Cliquez sur une courbe.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     const ctrl = e.ctrlKey || e.metaKey;
@@ -4139,6 +4230,8 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
+    if (hDrag) { if (hDrag.p === p) { hdl?.move(hDrag.i, p, e); drawHandles(); } return; }
+    if (hdl && e.buttons === 0) { const on = hdlAt(p, e) >= 0; el.style.cursor = on ? 'grab' : ''; if (on) return; }
     if (draw) { const s = hoverPick(p, e); if (s) { draw.hover = s.q; showSnap(s); updDraw(); } return; }
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r) r.c = r.o === pending.not ? '#ff4d4d' : '#ffffff'; markEdges([...[].concat(pending.keep || []), r && r.o !== pending.not ? r : null].filter(Boolean)); return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
@@ -4196,6 +4289,7 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
+    if (hDrag) { hDrag = null; el.style.cursor = ''; hdl?.up?.(); return; }
     if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (d.gz?.type === 'rot') gzProtractor(null); if (!d.moved) { if (d.kind !== 'gzmove' && (d.gz?.type === 'axis' || d.gz?.type === 'rot')) gzNumber(d.gz, e); return; }
       if (d.gz && d.A1) gzOff.A = d.A1; // the gumball's axes turn with the part (or alone with Ctrl)
       if (d.gz && d.kind !== 'gzmove' && (d.gz.type === 'rot' || d.gz.type === 'scale')) gzOff.pin = d.gzc; // and it stays on its pivot
@@ -4246,7 +4340,8 @@ addEventListener('keydown', e => {
   if (!vmenu.hidden && k === 'Escape') { e.preventDefault(); return closeViewMenu(); }
   if (!fly.hidden && k === 'Escape') { e.preventDefault(); return closeFly(true); }
   if (!inCmd && (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) {
-    if (opts.contains(ae) && k === 'Escape') { e.preventDefault(); closeCard(); }
+    if (opts.contains(ae) && pending?.kind === 'dialog' && (k === 'Escape' || k === 'Enter')) { e.preventDefault(); answer(k === 'Enter' ? 'ok' : null); }
+    else if (opts.contains(ae) && k === 'Escape') { e.preventDefault(); closeCard(); }
     else if (opts.contains(ae) && k === 'Enter' && $('#oapply')) { e.preventDefault(); ae.dispatchEvent(new Event('change', {bubbles: true})); $('#oapply').click(); }
     return; }
   if (tag === 'BUTTON' && (k === 'Enter' || k === ' ')) return;
