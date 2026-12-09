@@ -3086,30 +3086,48 @@ defCmd('LigneDeForce', ['LigneForce', 'ForceLine', 'CharacterLine'], 'Ligne de f
   prefs.lfN = S.n; prefs.blComb = S.comb ? 'oui' : 'non'; if (J[0] || J[1]) prefs.lfG = [Math.max(...S.g.filter((g, i) => J[i]))];
   Object.assign(c, {color: '#5a98dc', colorBy: 'object', sym: false, layer: curLayer});
   add1(c, `Ligne de force créée (${J.map((j, i) => j ? `bout ${i + 1} en ${G_LBL[S.g[i]]}` : `bout ${i + 1} fixé`).join(', ')}) ; les surfaces n’ont pas bougé.`); });
-// Edge of control (Arête de contrôle): the hardness of a whole row of control points of a surface, as their weight. Above 1
-// the surface is drawn to the row (a crisper edge, a firmer feature), below 1 it relaxes; several rows can be set before
-// accepting. The control points do not move: only their pull changes.
-defCmd('EdgeOfControl', ['ArêteDeContrôle', 'AreteDeControle', 'Dureté', 'Durete'], 'Arête de contrôle : la dureté (le poids) d’une rangée entière de points de contrôle d’une surface, en direct', async () => {
-  const h = await ask('srfpick', 'Cliquez sur la surface, près de la rangée de points de contrôle à durcir ou assouplir'); if (!h) return;
-  const o = h.o, base = JSON.stringify(o.cv), nu = o.cv.length, nv = o.cv[0].length, n01 = g => { const a = g[0], b = g[g.length - 1] - a || 1; return g.map(x => (x - a) / b); };
-  const gu = n01(greville(o.ku, o.pu, nu)), gv = n01(greville(o.kv, o.pv, nv)), near = (g, t) => g.reduce((bi, x, i) => Math.abs(x - t) < Math.abs(g[bi] - t) ? i : bi, 0);
-  const [u, v] = h.uv, iu = near(gu, u), jv = near(gv, v), S = {dir: Math.abs(gu[iu] - u) * (nu - 1) <= Math.abs(gv[jv] - v) * (nv - 1) ? 'u' : 'v', i: 0}, M = new Map();
-  S.i = S.dir === 'u' ? iu : jv;
-  const count = () => S.dir === 'u' ? nu : nv, row = () => S.dir === 'u' ? o.cv[S.i].map((_, j) => [S.i, j]) : o.cv.map((_, i) => [i, S.i]), keyOf = () => S.dir + S.i;
-  const apply = () => { o.cv = JSON.parse(base); for (const [k, w] of M) { const d = k[0], i = +k.slice(1), R = d === 'u' ? o.cv[i].map((_, j) => [i, j]) : o.cv.map((_, a) => [a, i]);
-      for (const [a, b] of R) o.cv[a][b][3] = (o.cv[a][b][3] ?? 1) * w; } refresh(o); drawHandles(); };
-  hdl = {view: () => { const P = row().map(([a, b]) => o.cv[a][b].slice(0, 3)); return {pts: P, lines: P.slice(1).map((q, i) => [P[i], q]), labels: [{q: P[0], t: (S.dir === 'u' ? 'U' : 'V') + (S.i + 1)}]}; }, move() {}, up() {}};
-  const sync = () => { const w = M.get(keyOf()) ?? 1; $('#eocW').value = Math.log10(w); $('#eocWv').textContent = '×' + w.toFixed(2);
-    $('#eocRow').textContent = `Rangée ${S.dir === 'u' ? 'U' : 'V'} ${S.i + 1} sur ${count()}`; $('#eocSet').textContent = M.size ? [...M].filter(([, w]) => Math.abs(w - 1) > 1e-6).map(([k, w]) => `${k[0].toUpperCase()}${+k.slice(1) + 1} ×${w.toFixed(2)}`).join(' · ') || 'aucune rangée modifiée' : 'aucune rangée modifiée'; drawHandles(); };
-  const r = await dialog('Arête de contrôle', `<div class="row"><span id="eocRow" style="flex:1"></span><button type="button" class="b sm" id="eocPrev" title="Rangée précédente">◀</button><button type="button" class="b sm" id="eocNext" title="Rangée suivante">▶</button><button type="button" class="b sm" id="eocDir" title="Rangées dans l’autre direction">U / V</button></div>
+// Edge of control (Arête de contrôle): a row of control points of a surface, placed where you click (an exact row is added
+// there when none is close), dragged as one edge in the view (Alt: one point), with its hardness (weight): above 1 the
+// surface is drawn to the row (crisper), below 1 it relaxes. Click elsewhere on the surface to work on another row.
+defCmd('EdgeOfControl', ['ArêteDeContrôle', 'AreteDeControle', 'Dureté', 'Durete'], 'Arête de contrôle : posez une rangée de points où vous voulez sur la surface, glissez-la, réglez sa dureté (poids), en direct', async () => {
+  const h = await ask('srfpick', 'Cliquez sur la surface, là où vous voulez l’arête de contrôle'); if (!h) return;
+  const o = h.o, orig = JSON.stringify({cv: o.cv, ku: o.ku, kv: o.kv}), S = {dir: 'u', i: 0, added: 0, moved: 0};
+  const n01 = g => { const a = g[0], b = g[g.length - 1] - a || 1; return g.map(x => (x - a) / b); };
+  const nearest = (g, t) => g.reduce((bi, x, i) => Math.abs(x - t) < Math.abs(g[bi] - t) ? i : bi, 0);
+  const count = () => S.dir === 'u' ? o.cv.length : o.cv[0].length, row = () => S.dir === 'u' ? o.cv[S.i].map((_, j) => [S.i, j]) : o.cv.map((_, i) => [i, S.i]);
+  // put the row at the normalized parameter t in direction d: the nearest row if it is close enough, otherwise an exact new one
+  const place = (d, t) => { const U = d === 'u' ? o.ku : o.kv, p = d === 'u' ? o.pu : o.pv, n = d === 'u' ? o.cv.length : o.cv[0].length, [a, b] = dom(U, p, n);
+    let g = n01(greville(U, p, n)), k = nearest(g, t); const gap = 0.015;
+    if (Math.abs(g[k] - t) > gap && t > 0.02 && t < 0.98) { insertIn(o, d, rowKnot(U, p, a + (b - a) * t)); S.added++; const n2 = d === 'u' ? o.cv.length : o.cv[0].length; g = n01(greville(d === 'u' ? o.ku : o.kv, p, n2)); k = nearest(g, t); refresh(o); }
+    S.dir = d; S.i = k; };
+  const pick = (uv, prefer) => { const [u, v] = uv, nu = o.cv.length, nv = o.cv[0].length;
+    const du = Math.abs(n01(greville(o.ku, o.pu, nu))[nearest(n01(greville(o.ku, o.pu, nu)), u)] - u) * (nu - 1), dv = Math.abs(n01(greville(o.kv, o.pv, nv))[nearest(n01(greville(o.kv, o.pv, nv)), v)] - v) * (nv - 1);
+    const d = prefer || (du <= dv ? 'u' : 'v'); place(d, d === 'u' ? u : v); };
+  // the knot to insert so that the new row of points sits exactly at T (its Greville abscissa, the average of p knots, is T)
+  const rowKnot = (U, p, T) => { const [a, b] = [U[p], U[U.length - p - 1]], gv = K => K.slice(1, K.length - p).map((_, i) => K.slice(i + 1, i + p + 1).reduce((s, x) => s + x, 0) / p);
+    let best = T, be = Infinity; for (let s = 1; s < 200; s++) { const us = a + (b - a) * s / 200, K = [...U, us].sort((x, y) => x - y);
+      for (let j = 0; j + p < K.length; j++) { const w = K.slice(j + 1, j + p + 1); if (!w.includes(us)) continue; const ex = p * T - (w.reduce((q, x) => q + x, 0) - us); if (!(ex > a && ex < b)) continue;
+        const e2 = Math.min(...gv([...U, ex].sort((x, y) => x - y)).map(g => Math.abs(g - T))); if (e2 < be - 1e-12 || (Math.abs(e2 - be) < 1e-12 && Math.abs(ex - T) < Math.abs(best - T))) { be = e2; best = ex; } } }
+    return best; };
+  const wOf = () => { const R = row(); return R.reduce((s, [a, b]) => s + (o.cv[a][b][3] ?? 1), 0) / R.length; };
+  hdl = {view: () => { const P = row().map(([a, b]) => o.cv[a][b].slice(0, 3)); return {pts: P, lines: P.slice(1).map((q, i) => [P[i], q]), labels: [{q: P[0], t: (S.dir === 'u' ? 'U' : 'V') + (S.i + 1)}]}; },
+    move(k, p, e) { const R = row(), [a0, b0] = R[k], q0 = o.cv[a0][b0], q = planeHit(p, e, p.n, q0.slice(0, 3)); if (!q) return; const d = [0, 1, 2].map(c => q[c] - q0[c]);
+      for (const [a, b] of e.altKey ? [R[k]] : R) for (let c = 0; c < 3; c++) o.cv[a][b][c] += d[c]; S.moved = 1; refresh(o); },
+    up() { sync(); },
+    click(p, e) { const r = srfHit(p, e); if (!r || r.o !== o) return false; pick(r.uv, e.shiftKey ? (S.dir === 'u' ? 'v' : 'u') : null); sync(); return true; }};
+  const sync = () => { const w = wOf(); $('#eocW').value = Math.log10(Math.max(0.1, Math.min(10, w))); $('#eocWv').textContent = '×' + w.toFixed(2);
+    $('#eocRow').textContent = `Rangée ${S.dir === 'u' ? 'U' : 'V'} ${S.i + 1} sur ${count()}`;
+    $('#eocSet').textContent = [S.added ? `${S.added} rangée(s) ajoutée(s), forme inchangée` : '', o.pu < 2 || o.pv < 2 ? 'Surface de degré 1 : la dureté se voit peu, glissez plutôt la rangée (ou Reconstruire en degré 3).' : ''].filter(Boolean).join(' · '); drawHandles(); };
+  pick(h.uv); refresh(o);
+  const r = await dialog('Arête de contrôle', `<div class="row"><span id="eocRow" style="flex:1"></span><button type="button" class="b sm" id="eocPrev" title="Rangée précédente">◀</button><button type="button" class="b sm" id="eocNext" title="Rangée suivante">▶</button><button type="button" class="b sm" id="eocDir" title="Rangée dans l’autre direction, au même endroit">U / V</button></div>
     <div class="row"><label for="eocW">Dureté</label><span class="rng"><input id="eocW" type="range" min="-1" max="1" step="0.01" value="0"><output id="eocWv">×1.00</output></span></div>
-    <p class="note">Plus de 1 : la surface se tend vers la rangée (arête plus vive). Moins de 1 : elle s’assouplit. Les points ne bougent pas.</p><p class="note" id="eocSet"></p>`, () => {
+    <p class="note">Cliquez sur la surface pour poser l’arête où vous voulez (Maj : dans l’autre direction). Glissez un point : toute la rangée suit (Alt : ce point seul). Dureté plus de 1 : la surface se tend vers la rangée ; moins de 1 : elle s’assouplit.</p><p class="note" id="eocSet"></p>`, () => {
     $('#eocPrev').onclick = () => { S.i = (S.i + count() - 1) % count(); sync(); }; $('#eocNext').onclick = () => { S.i = (S.i + 1) % count(); sync(); };
-    $('#eocDir').onclick = () => { S.dir = S.dir === 'u' ? 'v' : 'u'; S.i = S.dir === 'u' ? iu : jv; sync(); };
-    $('#eocW').oninput = e => { const w = 10 ** +e.target.value; if (Math.abs(w - 1) < 0.012) M.delete(keyOf()); else M.set(keyOf(), w); apply(); sync(); }; sync(); });
-  if (r !== 'ok') { o.cv = JSON.parse(base); refresh(o); return hint('Arête de contrôle annulée : la surface est remise comme avant.'); }
-  apply(); const L = [...M].filter(([, w]) => Math.abs(w - 1) > 1e-6);
-  record(L.length ? `Dureté réglée : ${L.map(([k, w]) => `rangée ${k[0].toUpperCase()}${+k.slice(1) + 1} ×${w.toFixed(2)}`).join(', ')}.` : 'Aucune dureté changée.'); });
+    $('#eocDir').onclick = () => { const R = row(), [a, b] = R[Math.floor(R.length / 2)], nu = o.cv.length, nv = o.cv[0].length;
+      place(S.dir === 'u' ? 'v' : 'u', S.dir === 'u' ? n01(greville(o.kv, o.pv, nv))[b] : n01(greville(o.ku, o.pu, nu))[a]); sync(); };
+    $('#eocW').oninput = e => { const w = 10 ** +e.target.value; for (const [a, b] of row()) o.cv[a][b][3] = Math.abs(w - 1) < 0.012 ? 1 : w; refresh(o); sync(); }; sync(); });
+  if (r !== 'ok') { Object.assign(o, JSON.parse(orig)); refresh(o); return hint('Arête de contrôle annulée : la surface est remise comme avant.'); }
+  record(`Arête de contrôle : rangée ${S.dir === 'u' ? 'U' : 'V'}${S.i + 1}${S.added ? `, ${S.added} rangée(s) ajoutée(s)` : ''}${S.moved ? ', déplacée' : ''}, dureté ×${wOf().toFixed(2)}.`); });
 defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes, la courbe projetée ne suit plus sa courbe ni sa surface', async () => {
   const L = await selectObjs(o => (isSrf(o) && !!o.hist) || !!o.proj, 'les surfaces ou courbes projetées dont arrêter l’historique'); if (!L) return;
   L.forEach(o => { delete o.hist; delete o.proj; }); ui(); record(`Historique arrêté sur ${L.length} objet(s).`); });
@@ -5754,7 +5772,7 @@ for (const p of Object.values(panes)) {
       return answer(pending.kind === 'point' ? s.q : (pending.measure || (q => dist(pending.from, q)))(s.q)); }
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
     if (hdl) { const i = hdlAt(p, e); if (i >= 0) { hDrag = {i, p}; el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing'; return; } }
-    if (pending && pending.kind === 'dialog') return;
+    if (pending && pending.kind === 'dialog') { if (hdl?.click?.(p, e)) drawHandles(); return; }
     if (pending && pending.kind === 'crvpick') { const h = crvPickSnap(p, e), r = pending.edges ? edgePickNear(p, e) : null, P = pending;
       if (!h && !r) { hint(pending.edges ? 'Cliquez sur une courbe ou un bord de surface.' : 'Cliquez sur une courbe.', 'err'); return; }
       crvOrEdge(e, h, r).then(v => { if (pending !== P) return; markEdges([]); if (v === 'c') answer(h); else if (v === 'e') answer(crvPickSnap(p, e, edgeTmp(r))); }); return; }
