@@ -15,6 +15,7 @@ ok(Math.abs(await zAt(.5,.5))<1e-12,'laying the line does not change the shape')
 const m=await scr('persp',[1,1,0]);await stroke('persp',line(m,[m[0],m[1]-15],10));console.log(await T.hint());
 let zc=await zAt(.5,.5),G=await zGrid();console.log('pull z',zc);
 ok(zc>.05&&zc<.5,'pulling the middle of the line lifts the surface ('+zc.toFixed(3)+')');
+{const n=await ev(()=>{const o=__t.objs[0];return [o.cv.length,o.cv[0].length,o.pu,o.pv]});console.log('CV',n);ok(n[0]<=40&&n[1]<=40&&n[2]>=3&&n[3]>=3,'few control points, degree 3: light and curvature continuous ('+n[0]+' × '+n[1]+')');}
 ok(Math.max(...G.filter(q=>Math.hypot(q[0]-1,q[1]-1)>1.3).map(q=>Math.abs(q[2])))<1e-9,'the pull stays local: corners untouched');
 const prof=[0,.1,.2,.3,.4].map(d=>G.filter(q=>Math.abs(q[0]-1)<1e-9&&Math.abs(Math.abs(q[1]-1)-d)<1e-9).map(q=>q[2])[0]);console.log('across',prof.map(x=>x.toFixed(4)).join(' '));
 ok(prof.every((z,i)=>!i||z<=prof[i-1]+1e-9),'across the line the surface falls smoothly');
