@@ -2815,6 +2815,7 @@ function submitText(txt, hl) {
     if (q) pickPane = active; return q ? addDrawPt(q) : hint('Point attendu : x,y,z, x,y (plan de construction) ou @dx,dy,dz.', 'err'); }
   if (pending) { const p = pending;
     if (p.kind === 'text') return answer(txt);
+    if (p.kind === 'crvpick') { const q = parsePt(txt), h = q && crvNear3(q); return h ? answer(h) : hint('Cliquez sur une courbe, ou tapez un point x,y,z proche de la courbe.', 'err'); }
     if (p.opts) { const o = p.opts.find(x => x.toLowerCase().startsWith(txt.toLowerCase())); if (o) return answer(o); }
     if (p.kind === 'number') { if (num !== null) return answer(num); const other = findCmd(txt); return other ? runCmd(other.name) : hint('Nombre attendu.', 'err'); }
     if (p.kind === 'edgepick') { const q = parsePt(txt); if (!q) return hint('Cliquez près d’un bord, ou tapez un point x,y,z proche du bord.', 'err');
@@ -3747,6 +3748,97 @@ defCmd('Make2D', ['Plan', 'MiseEnPlan', 'Blueprint', 'Dessin2D', 'Plans'], 'Met 
         sh.title = prefs.m2dTitle; showSheet(sh); hint(`Plan prêt en ${((performance.now() - t0) / 1000).toFixed(1)} s, échelle 1:${+sh.scale.toFixed(3)}.`, 'ok'); }, 30); }, 'Créer le plan'); }, {norepeat: true});
 
 
+/* =================== OUTILS DE COURBES : Fillet, MatchCrv, BlendCrv =================== */
+// Point and first two derivatives of a (rational) curve at the normalised parameter t (derivatives with respect to t)
+function crvD2(c, t) { const [a, b] = dom(c.k, c.p, c.cv.length), u = a + (b - a) * clamp(t, 0, 1), n = c.cv.length - 1, p = c.p, s = span(n, p, u, c.k), N = ders(s, u, p, 2, c.k), A = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  for (let k = 0; k <= Math.min(2, p); k++) for (let j = 0; j <= p; j++) { const q = c.cv[s - p + j], w = q[3] ?? 1, f = N[k][j]; A[k][0] += f * w * q[0]; A[k][1] += f * w * q[1]; A[k][2] += f * w * q[2]; A[k][3] += f * w; }
+  const W0 = A[0][3], C = mul(A[0], 1 / W0), C1 = mul(sub(A[1], mul(C, A[1][3])), 1 / W0), C2 = mul(sub(sub(A[2], mul(C1, 2 * A[1][3])), mul(C, A[2][3])), 1 / W0), L = b - a;
+  return [C.slice(0, 3), mul(C1, L), mul(C2, L * L)]; }
+const curvVec = (d1, d2) => { const s = dot(d1, d1); return s < 1e-30 ? [0, 0, 0] : mul(sub(d2, mul(d1, dot(d2, d1) / s)), 1 / s); }; // curvature vector (towards the centre, length 1/R)
+// The curve under the cursor (screen distance), with the normalised parameter of the nearest point
+function crvPickAt(p, e, maxd = 12) { const m = ndc(p, e), scr = q => { const s = proj(p, q, m); return s[2] < 1 ? Math.hypot(s[0] - m.px, s[1] - m.py) : Infinity; }; let best = null;
+  for (const o of objs) { if (!isGeoCrv(o) || !shown(o) || locked(o)) continue; const N = 120; let bt = 0, bd = Infinity;
+    for (let i = 0; i <= N; i++) { const d = scr(crvAt(o, i / N)); if (d < bd) { bd = d; bt = i / N; } }
+    let a = Math.max(0, bt - 1 / N), b = Math.min(1, bt + 1 / N); for (let it = 0; it < 30; it++) { const t1 = b - (b - a) * .618, t2 = a + (b - a) * .618; if (scr(crvAt(o, t1)) < scr(crvAt(o, t2))) b = t2; else a = t1; }
+    const t = (a + b) / 2, d = scr(crvAt(o, t)); if (d < maxd && (!best || d < best.d)) best = {o, t, q: crvAt(o, t).slice(0, 3), d}; }
+  return best; }
+function crvNear3(q) { let best = null; for (const o of objs) { if (!isGeoCrv(o) || !shown(o) || locked(o)) continue; let bt = 0, bd = Infinity;
+    for (let i = 0; i <= 200; i++) { const d = dist(crvAt(o, i / 200), q); if (d < bd) { bd = d; bt = i / 200; } }
+    let a = Math.max(0, bt - .005), b = Math.min(1, bt + .005); for (let it = 0; it < 40; it++) { const t1 = b - (b - a) * .618, t2 = a + (b - a) * .618; if (dist(crvAt(o, t1), q) < dist(crvAt(o, t2), q)) b = t2; else a = t1; }
+    const t = (a + b) / 2, d = dist(crvAt(o, t), q); if (!best || d < best.d) best = {o, t, q: crvAt(o, t).slice(0, 3), d}; }
+  return best; }
+const pickCrv = prompt => ask('crvpick', prompt);
+// Rational quadratic arc (The NURBS Book A7.1): centre c, radius r, from direction x turning towards y by th
+function arcCrv(c, r, x, y, th) { const ns = Math.max(1, Math.ceil(th / (Math.PI / 2) - 1e-9)), dt = th / ns, w = Math.cos(dt / 2), at = a => add(c, add(mul(x, r * Math.cos(a)), mul(y, r * Math.sin(a)))), P = [[...at(0), 1]], K = [0, 0, 0];
+  for (let i = 1; i <= ns; i++) { const m = (i - .5) * dt; P.push([...add(c, mul(add(mul(x, Math.cos(m)), mul(y, Math.sin(m))), r / w)), w], [...at(i * dt), 1]); if (i < ns) K.push(i / ns, i / ns); }
+  return {p: 2, k: [...K, 1, 1, 1], cv: P}; }
+// End of a curve as a blend sees it: point, direction leaving the curve, curvature vector
+function crvEnd(o, end) { const [C, d1, d2] = crvD2(o, end); return {q: C, d: norm(end ? d1 : mul(d1, -1)), k: curvVec(d1, d2)}; }
+const keepPart = (o, t, pickT) => { const [a, b] = dom(o.k, o.p, o.cv.length); if (t <= 1e-9 || t >= 1 - 1e-9) return {p: o.p, k: o.k, cv: o.cv};
+  const [P1, P2] = splitCrvAt(o, [a + (b - a) * t]); return pickT < t ? P1 : P2; };
+
+defCmd('Fillet', ['FilletCrv', 'CongéCourbes', 'CongeCourbes', 'Arrondi', 'Arrondir'], 'Congé entre deux courbes : arc de rayon donné tangent aux deux, courbes ajustées (et jointes)', async () => {
+  let J = prefs.filletJoin !== 'non', A = prefs.filletTrim !== 'non', r;
+  for (;;) { const v = await getNumber(`Rayon du congé (Joindre=${J ? 'Oui' : 'Non'}, Ajuster=${A ? 'Oui' : 'Non'})`, {def: prefs.filletR ?? .05, opts: ['Joindre', 'Ajuster']}); if (v === null) return;
+    if (v === 'Joindre') { J = !J; continue; } if (v === 'Ajuster') { A = !A; continue; } if (typeof v !== 'number' || v < 0) { hint('Rayon positif ou nul attendu.', 'err'); continue; } r = v; break; }
+  prefs.filletR = r; prefs.filletJoin = J ? 'oui' : 'non'; prefs.filletTrim = A ? 'oui' : 'non';
+  const c1 = await pickCrv('Première courbe (cliquez sur la partie à garder)'); if (!c1) return; const c2 = await pickCrv('Seconde courbe (partie à garder)'); if (!c2) return;
+  if (c1.o === c2.o) return hint('Choisissez deux courbes différentes.', 'err');
+  // where the curves meet (or come closest)
+  let t1 = 0, t2 = 0, bd = Infinity; const S = 100, P2 = []; for (let j = 0; j <= S; j++) P2.push(crvAt(c2.o, j / S));
+  for (let i = 0; i <= S; i++) { const p = crvAt(c1.o, i / S); for (let j = 0; j <= S; j++) { const d = dist(p, P2[j]); if (d < bd) { bd = d; t1 = i / S; t2 = j / S; } } }
+  const near = (o, q, t0) => { let t = t0; for (let it = 0; it < 20; it++) { const [C, d1, d2] = crvD2(o, t), g = dot(sub(C, q), d1), h = dot(d1, d1) + dot(sub(C, q), d2); if (Math.abs(h) < 1e-30) break; t = clamp(t - g / h, 0, 1); } return t; };
+  for (let it = 0; it < 12; it++) { t1 = near(c1.o, crvAt(c2.o, t2), t1); t2 = near(c2.o, crvAt(c1.o, t1), t2); }
+  const e1 = crvD2(c1.o, t1)[1], e2 = crvD2(c2.o, t2)[1], s1 = Math.sign(c1.t - t1) || 1, s2 = Math.sign(c2.t - t2) || 1, d1 = norm(mul(e1, s1)), d2 = norm(mul(e2, s2));
+  if (r === 0) return finishFillet(c1.o, c2.o, keepPart(c1.o, t1, c1.t), keepPart(c2.o, t2, c2.t), null, J, true, 'Coin vif');
+  if (Math.abs(dot(d1, d2)) > .9999) return hint('Courbes parallèles : pas de congé possible.', 'err');
+  const N = norm(cross(d1, d2)), side = (e, d) => dot(cross(N, e), d) > 0 ? 1 : -1, sg1 = side(e1, d2), sg2 = side(e2, d1); // offset of each curve towards the other's kept part
+  const ctr = (o, t, sg) => { const [C, d] = crvD2(o, t); return add(C, mul(norm(cross(N, d)), sg * r)); };
+  // first guess from the angle at the corner, then Gauss-Newton: both offset points are the same centre
+  const th = Math.acos(clamp(dot(d1, d2), -1, 1)), L0 = r / Math.tan(th / 2); let u1 = clamp(t1 + s1 * L0 / len(e1), 0, 1), u2 = clamp(t2 + s2 * L0 / len(e2), 0, 1);
+  for (let it = 0; it < 40; it++) { const F = sub(ctr(c1.o, u1, sg1), ctr(c2.o, u2, sg2)); if (len(F) < 1e-11 * (1 + r)) break;
+    const h = 1e-6, J1 = mul(sub(ctr(c1.o, u1 + h, sg1), ctr(c1.o, u1 - h, sg1)), 1 / (2 * h)), J2 = mul(sub(ctr(c2.o, u2 + h, sg2), ctr(c2.o, u2 - h, sg2)), -1 / (2 * h));
+    const a = dot(J1, J1), b = dot(J1, J2), c = dot(J2, J2), g1 = dot(J1, F), g2 = dot(J2, F), det = a * c - b * b; if (Math.abs(det) < 1e-30) break;
+    u1 = clamp(u1 - (c * g1 - b * g2) / det, 0, 1); u2 = clamp(u2 - (a * g2 - b * g1) / det, 0, 1); }
+  const C1 = ctr(c1.o, u1, sg1), C2 = ctr(c2.o, u2, sg2); if (dist(C1, C2) > Math.max(1e-6, r * 1e-4)) return hint('Pas de congé possible avec ce rayon entre ces courbes (trop grand ou courbes trop courtes).', 'err');
+  const c = mul(add(C1, C2), .5), x = norm(sub(crvAt(c1.o, u1), c)), y0 = norm(sub(crvAt(c2.o, u2), c)), yy = norm(cross(N, x)), y = dot(yy, y0) >= 0 ? yy : mul(yy, -1);
+  const arc = arcCrv(c, r, x, y, Math.acos(clamp(dot(x, y0), -1, 1)));
+  finishFillet(c1.o, c2.o, keepPart(c1.o, u1, c1.t), keepPart(c2.o, u2, c2.t), arc, J, A, `Congé de rayon ${fmtNum(r)}`); });
+function finishFillet(o1, o2, k1, k2, arc, J, A, msg) {
+  if (A) { Object.assign(o1, {p: k1.p, k: k1.k, cv: k1.cv}); Object.assign(o2, {p: k2.p, k: k2.k, cv: k2.cv}); }
+  if (J && A) { const r = joinCurves([k1, arc, k2].filter(Boolean), 1e-5); if (r) { const j = mkCurve(r.c, o1.name); for (const f of ['layer', 'color', 'colorBy']) if (o1[f] !== undefined) j[f] = o1[f];
+      objs = objs.filter(o => o !== o1 && o !== o2); refreshAll(); return add1(j, msg + ', courbes jointes.'); } }
+  if (A) [o1, o2].forEach(o => refresh(o, true)); if (arc) return add1(mkCurve(arc, 'Congé'), msg + '.'); record(msg + '.'); }
+
+defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder'], 'Raccorde le bout d’une courbe au bout d’une autre en G0, G1 ou G2 (la courbe à changer est modifiée)', async () => {
+  const a = await pickCrv('Courbe à modifier (cliquez près du bout à raccorder)'); if (!a) return; const b = await pickCrv('Courbe cible (cliquez près de son bout)'); if (!b) return;
+  if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
+  const g = await getOpt('Continuité', ['G0', 'G1', 'G2'], prefs.matchG || 'G2'); if (!g) return; prefs.matchG = g;
+  const ord = +g[1], endA = a.t > .5 ? 1 : 0, T = crvEnd(b.o, b.t > .5 ? 1 : 0), D = mul(T.d, -1); // A arrives at the target end and goes on into B
+  let c = {p: a.o.p, k: a.o.k.slice(), cv: a.o.cv.map(q => q.slice())}; if (!endA) c = reverseCurve(c);
+  if (c.p === 1 && ord >= 1) c = elevateLinear(c, 3);
+  // enough control points that the other end keeps its shape: insert knots in the last span
+  for (let guard = 0; c.cv.length < 2 * (ord + 1) && guard < 8; guard++) { const K = c.k, n = c.cv.length - 1, u = (K[n] + K[n + 1]) / 2; const r = insertKnot(c.cv, c.p, c.k, u); c = {p: c.p, cv: r.P, k: r.U}; }
+  const n = c.cv.length - 1, P = c.cv, w = P[n][3] ?? 1; P[n] = [...T.q, w];
+  if (ord >= 1) { const L1 = Math.max(dist(P[n].slice(0, 3), P[n - 1].slice(0, 3)), 1e-6); P[n - 1] = [...sub(T.q, mul(D, L1)), P[n - 1][3] ?? 1]; }
+  if (ord >= 2 && c.p >= 2) { const [a0, b0] = dom(c.k, c.p, c.cv.length), Nd = ders(span(n, c.p, b0, c.k), b0, c.p, 2, c.k), p = c.p, A1 = Nd[1][p] * dist(P[n].slice(0, 3), P[n - 1].slice(0, 3));
+    const cur = add(add(mul(P[n].slice(0, 3), Nd[2][p]), mul(P[n - 1].slice(0, 3), Nd[2][p - 1])), mul(P[n - 2].slice(0, 3), Nd[2][p - 2])), tgt = add(mul(D, dot(cur, D)), mul(T.k, A1 * A1));
+    P[n - 2] = [...mul(sub(sub(tgt, mul(P[n].slice(0, 3), Nd[2][p])), mul(P[n - 1].slice(0, 3), Nd[2][p - 1])), 1 / Nd[2][p - 2]), P[n - 2][3] ?? 1]; }
+  if (!endA) c = reverseCurve(c); Object.assign(a.o, {p: c.p, k: c.k, cv: c.cv}); refresh(a.o, true); record(`Courbe raccordée en ${g}.`); });
+
+// Blend: a Bézier between two curve ends, G0 to G2 at each end, its handles set by a roundness per side
+function blendCrv(A, B, gA, gB, bA, bB) { const n = gA + gB + 1, L = dist(A.q, B.q), P = Array(n + 1);
+  const side = (E, g, bl, at, dir) => { const h = bl * L / Math.max(n, 2), Q = [E.q]; if (g >= 1) Q.push(add(E.q, mul(E.d, h))); if (g >= 2) Q.push(add(sub(mul(Q[1], 2), E.q), mul(E.k, n * h * h / (n - 1)))); Q.forEach((q, i) => P[at + dir * i] = q); };
+  side(A, gA, bA, 0, 1); side(B, gB, bB, n, -1);
+  return {p: n, k: [...Array(n + 1).fill(0), ...Array(n + 1).fill(1)], cv: P.map(q => [...q, 1])}; }
+defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord'], 'Courbe de raccord réglable entre les bouts de deux courbes (G0, G1 ou G2 de chaque côté, rondeur)', async () => {
+  const a = await pickCrv('Première courbe (cliquez près du bout)'); if (!a) return; const b = await pickCrv('Seconde courbe (cliquez près du bout)'); if (!b) return;
+  const EA = crvEnd(a.o, a.t > .5 ? 1 : 0), EB = crvEnd(b.o, b.t > .5 ? 1 : 0); prefs.blG1 ??= 'G2'; prefs.blG2 ??= 'G2'; prefs.blB1 ??= 1; prefs.blB2 ??= 1;
+  const make = () => blendCrv(EA, EB, +String(prefs.blG1)[1], +String(prefs.blG2)[1], +prefs.blB1, +prefs.blB2), show = () => { const c = make(), Q = []; for (let i = 0; i <= 80; i++) Q.push(crvAt(c, i / 80)); rubber(Q); };
+  const G = [['G0', 'G0 (position)'], ['G1', 'G1 (tangence)'], ['G2', 'G2 (courbure)']];
+  card('BlendCrv', 'Raccord entre les deux bouts ; l’aperçu suit les réglages.', [['blG1', 'Continuité 1', 'sel', G, show], ['blB1', 'Rondeur 1', 'range', [.1, 3, .05], show], ['blG2', 'Continuité 2', 'sel', G, show], ['blB2', 'Rondeur 2', 'range', [.1, 3, .05], show]],
+    () => { closeCard(); rubber(null); add1(mkCurve(make(), 'Courbe de raccord'), `Courbe de raccord ${prefs.blG1}/${prefs.blG2}.`); }, 'Créer'); show(); });
+
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
 // Arrows move along X/Y/Z, squares in a plane, the ball in the view plane; a click on an arrow types an exact distance.
@@ -4020,6 +4112,7 @@ for (const p of Object.values(panes)) {
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
       return answer(pending.kind === 'point' ? s.q : (pending.measure || (q => dist(pending.from, q)))(s.q)); }
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
+    if (pending && pending.kind === 'crvpick') { const h = crvPickAt(p, e); if (h) answer(h); else hint('Cliquez sur une courbe.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     if (!pending) { const g = gzHit(p, e); if (g && (!e.shiftKey || g.type === 'rot') && (!ctrl || g.type !== 'scale') && gzStart(p, e, g)) return; } // Ctrl: the gumball moves alone; Shift(+Ctrl) on an arc: angle steps
@@ -4906,6 +4999,9 @@ const IC = (() => {
     radius: `<path d="M3 20a17 17 0 0 1 17-17" ${L} stroke="#ffd27a"/><path d="M20 20L8 8" ${L}/>${pts([[20, 20]])}`,
     area: `<path d="M4 18L7 6l13 2-3 11z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><text x="7.5" y="15.5" font-size="7" fill="#fff" font-family="sans-serif">m²</text>`,
     evaluatept: `<path d="M12 3v18M3 12h18" ${L} stroke-opacity=".5"/>${pts([[12, 12]])}<text x="13.5" y="9" font-size="6" fill="#ffd27a" font-family="sans-serif">xyz</text>`,
+    fillet: `<path d="M4 3v9a8 8 0 0 0 8 8h9" ${L} stroke-opacity=".45"/><path d="M4 3v6M15 20h6" ${L}/><path d="M4 9a6 11 0 0 0 11 11" ${L} stroke="#ffd27a"/>${pts([[4, 9], [15, 20]])}`,
+    matchcrv: `<path d="M3 18c4-1 6-6 9-9" ${L}/><path d="M12 9c3-3 6-4 9-4" ${L} stroke="#ffd27a"/>${pts([[12, 9]])}<text x="12" y="21" font-size="7" fill="#9cc8f2" font-family="sans-serif">G2</text>`,
+    blendcrv: `<path d="M3 5h6M15 19h6" ${L}/><path d="M9 5c5 0 1 14 6 14" ${L} stroke="#ffd27a"/>${pts([[9, 5], [15, 19]])}`,
     make2d: `<rect x='2.5' y='4' width='19' height='16' rx='1' fill='#123f7a' stroke='#8fb2e3' stroke-width='1'/><path d='M5 15l3-6h6l3 6z' fill='none' stroke='#fff' stroke-width='1.2'/><path d='M5 17.5h12' stroke='#fff' stroke-width='.8' stroke-dasharray='1.5 1'/><rect x='14' y='16' width='6' height='3' fill='none' stroke='#fff' stroke-width='.6'/>`,
     dupedge: `<path d="M3 19C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 19C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="2.4" stroke-linecap="round"/><path d="M9 21C12 14 12 10 10 6" fill="none" stroke="#ffd27a" stroke-width="1.4" stroke-dasharray="2 1.6"/>`,
     breakhistory: `<path d="M3 18C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 18C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="1.5"/><path d="M14 8l6 6m0-6l-6 6" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>`,
@@ -4979,7 +5075,7 @@ IC.curvatureanalysis = IC.curvature;
 IC.setdisplaymode = IC.display;
 IC.pointson = IC.points;
 IC['!esc'] = IC.select;
-const TLBL = {Make2D: 'Mise en plan (blueprint, PDF, AI)', Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
+const TLBL = {Fillet: 'Congé entre deux courbes', MatchCrv: 'Raccorder une courbe (G0, G1, G2)', BlendCrv: 'Courbe de raccord réglable', Make2D: 'Mise en plan (blueprint, PDF, AI)', Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
@@ -4994,6 +5090,7 @@ const SIDEBAR = [
   {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot', 'Refine']},
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
+  {t: 'Outils de courbes', m: 'Fillet', r: 'BlendCrv', f: ['Fillet', 'MatchCrv', 'BlendCrv']},
   {t: 'Courbes depuis des objets', m: 'Project', r: 'DupEdge', f: ['Project', 'DupEdge', 'BreakHistory']},
   {t: 'Cotes', m: 'Dim', r: 'DimAligned', f: ['Dim', 'DimAligned', 'DimAngle', 'DimRadius', 'DimDiameter', 'Text', 'Leader', 'DimStyle']},
   {t: 'Mesures', m: 'Distance', r: 'Length', f: ['Distance', 'Angle', 'Length', 'Radius', 'Area', 'EvaluatePt']}, {m: 'Make2D'},
