@@ -16,7 +16,13 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t75 : vue Perspective, projection parallèle automatique en vue de face et retour en perspective en tournant ;
   t76 : cotes, textes, repères et mesures ;
   t77 : Make2D, mise en plan avec lignes cachées et export PDF/AI/SVG, vérifié avec pdfinfo et pdftotext ;
-  t78 : outils de courbes Fillet, MatchCrv (G2 vérifié par les courbures) et BlendCrv).
+  t78 : fenêtres de raccord MatchCrv (G2 et G4 vérifiés par les dérivées) et BlendCrv, congé de courbes ;
+  t79 : palettes détachées du menu de gauche (ouverture, déplacement, mémoire entre les sessions) ;
+  t80 : outils de courbes (chanfrein, prolonger, décaler, carénage, ajuster, périodique, points et nœuds…) ;
+  t81 : courbes depuis les surfaces (intersection, contours, coupe, silhouette, plaquer, isocourbes, géodésique…) ;
+  t82 : création de surfaces et de solides (plane à trous, Sweep2, Patch, drapé, boîte, cône, tore, tuyau…) ;
+  t83 : outils de surfaces (congés et chanfreins de surfaces avec ajustement, prolonger exact, décaler, fusionner,
+  extruder, alléger, déplier, bords libres)).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).
