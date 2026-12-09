@@ -9,7 +9,7 @@ const clickAt=async q=>{const [x,y]=await P('top',q);await pg.mouse.move(x,y);aw
 await type('Sweep2');await clickAt([-1,.3,0]);await clickAt([1,.3,.5]);
 console.log(await T.prompt());
 await clickAt([0,-1,.25]);await clickAt([0,1,.25]);await pg.keyboard.press('Enter');await W(400);
-const radios=await ev(()=>[...document.querySelectorAll('#opts input[type=radio]')].map(x=>x.name+x.value+(x.disabled?'d':'')));console.log(radios.join(' '),await ev(()=>document.querySelector('#swInfo')?.textContent));
+const radios=await ev(()=>[...document.querySelectorAll('#opts input[type=radio]')].map(x=>x.name+x.value+(x.disabled?'d':'')));console.log(radios.join(' '),await ev(()=>document.querySelector('#swInfo')?.innerText));ok(JSON.stringify(await ev(()=>[...document.querySelectorAll('#opts .gtab th')].map(t=>t.textContent)))==='["A","B","C","D"]'&&(await ev(()=>__t.hdlLabels())).join()==='A,B,C,D','edges named A, B, C, D in the window and in the view');
 ok(radios.length===20&&radios.filter(r=>r.endsWith('d')).length===8,'window: 4 edges × G0..G4; the two profile edges (plain lines) only G0');
 // rows next to rail A (x = -1) and rail B (x = 1): G1 = the first inner row stays flat (z of the plane), G2 = two rows
 // the rows function needs per-row access

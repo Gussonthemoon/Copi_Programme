@@ -43,7 +43,7 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t93 : Reconstruire une courbe (fenêtre façon Rhino) : points, degré, continuité G0 à G4 gardée aux extrémités (vérifiée sur les dérivées), segments, écart maximum, original gardé ou non.
   t94 : Points de contrôle d’une courbe reliée à une autre : le raccord garde sa continuité (auto = celle mesurée, ou G0 à G4 au choix dans le panneau du point), le bout reste sur l’autre courbe, mode Libres.
   t95 : Un bord de surface compte comme une courbe (Loft, Balayages, BlendCrv…) ; courbe posée sur le bord : menu de sélection Courbe / Bord de surface / Aucun ; courbes de bord temporaires retirées à la fin.
-  t96 : Balayage 2 rails sur des bords de surface : fenêtre Continuité des bords (G0 à G4 sur les 4 bords, G0 seul pour une simple courbe), aperçu, rangées ajoutées pour G3/G4, raccords vivants après Accepter.
+  t96 : Balayage 2 rails sur des bords de surface : bords A, B, C, D (lettres dans la vue et dans la fenêtre), continuité G0 à G4 sur les 4 bords, G0 seul pour une simple courbe), aperçu, rangées ajoutées pour G3/G4, raccords vivants après Accepter.
   ou gomme, cadre rose ; conseil quand le stylet trace une fenêtre de sélection hors du mode stylet).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,

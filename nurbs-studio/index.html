@@ -4021,7 +4021,7 @@ const lblTex = new Map(), lblSprite = t => { if (!lblTex.has(t)) { const c = doc
     const tx = new T.CanvasTexture(c); tx.encoding = T.sRGBEncoding; lblTex.set(t, tx); }
   const s = new T.Sprite(new T.SpriteMaterial({map: lblTex.get(t), depthTest: false, sizeAttenuation: false})); s.scale.set(.045, .045, 1); s.center.set(1.25, 1.1); s.renderOrder = 23;
   // same size on screen in every view: a parallel view does not shrink sprites with distance, so its scale follows the view's height
-  s.onBeforeRender = (r, sc, cam) => { const k = cam.isOrthographicCamera ? .045 * (cam.top - cam.bottom) / cam.zoom / 2 : .045; if (s.scale.x !== k) { s.scale.set(k, k, 1); s.updateMatrixWorld(); } };
+  s.onBeforeRender = (r, sc, cam) => { const k = cam.isOrthographicCamera ? .045 / Math.tan((panes.persp?.cam.fov ?? 45) * Math.PI / 360) * (cam.top - cam.bottom) / cam.zoom / 2 : .045; if (s.scale.x !== k) { s.scale.set(k, k, 1); s.updateMatrixWorld(); } };
   return s; };
 function drawHandles() { for (const c of hdlG.children.slice()) { hdlG.remove(c); c.geometry?.dispose(); if (!(c.material.map && lblTex.has(c.material.map))) c.material.dispose(); }
   if (hdl) { const H = hdl.view(), V = q => new T.Vector3(...q), lay = o => { o.renderOrder = 22; hdlG.add(o); };
@@ -4502,7 +4502,7 @@ defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le pro
   const S0 = loft(secs, true, 3), o = mkSurf(S0, 'Balayage 2 rails');
   // Edge continuity (Rhino's « Continuité des bords », here on the 4 edges): an edge of the sweep built on a surface edge can
   // be G0 to G4 with that surface; it is kept live afterwards (as Raccorder), so the sweep follows when that surface changes.
-  const ins = [{t: 'Rail A', c: a.o}, {t: 'Rail B', c: b.o}, ...prs.map((c, i) => ({t: prs.length > 1 ? 'Profil ' + (i + 1) : 'Profil', c}))];
+  const ins = [{t: 'Rail 1', c: a.o}, {t: 'Rail 2', c: b.o}, ...prs.map((c, i) => ({t: prs.length > 1 ? 'Profil ' + (i + 1) : 'Profil', c}))];
   const size = Math.max(1e-6, ...[0, 1, 2, 3].map(k => dist(edgePt(o, k, 0), edgePt(o, k, 1)))), tol = size * 1e-3 + 1e-6;
   const sides = [0, 1, 2, 3].map(k => { let best = null;
     for (const it of ins) { const d = Math.max(...[.1, .5, .9].map(f => { const q = edgePt(o, k, f).slice(0, 3); return dist(crvPt(it.c, crvClosest(it.c, q)), q); })); if (d < tol && (!best || d < best.d)) best = {...it, d}; }
@@ -4517,14 +4517,15 @@ defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le pro
     return notes; };
   if (!sides.some(sd => sd.R)) return add1(o, `Balayage sur 2 rails (${prs.length} profil(s)). Pour régler la continuité G1 à G4 d’un bord, prenez un bord de surface comme rail ou profil.`);
   objs.push(o); let notes = build(); refresh(o);
-  const info = () => { const el = $('#swInfo'); if (el) el.innerHTML = sides.map((sd, i) => sd.R ? `${sd.t} → « ${esc(sd.R.name)} »` : `${sd.t} : courbe, G0 seulement`).join(' · ') + (notes.length ? `<br><span style="color:var(--warn)">${[...new Set(notes)].join(', ')}</span>` : ''); };
-  const r = await dialog('Balayage sur 2 rails', contRadios(sides.map(sd => sd.t), G).replace('<legend>Continuité</legend>', '<legend>Continuité des bords</legend>') + '<p class="note" id="swInfo"></p>', () => {
-    sides.forEach((sd, i) => $$(`#opts input[name=g${i}]`).forEach(x => { if (!sd.R && +x.value) x.disabled = true; x.onchange = () => { G[i] = +x.value; notes = build(); refresh(o); info(); }; })); info(); });
+  const ABC = 'ABCD'; hdl = {view: () => ({pts: [], lines: [], labels: sides.map((sd, i) => ({q: edgePt(o, sd.k, .5).slice(0, 3), t: ABC[i]}))}), move() {}, up() {}}; drawHandles();
+  const info = () => { const el = $('#swInfo'); if (el) el.innerHTML = sides.map((sd, i) => `<b>${ABC[i]}</b> · ${sd.t} ` + (sd.R ? `→ « ${esc(sd.R.name)} »` : ': courbe, G0 seulement')).join('<br>') + (notes.length ? `<br><span style="color:var(--warn)">${[...new Set(notes)].join(', ')}</span>` : ''); };
+  const r = await dialog('Balayage sur 2 rails', contRadios(sides.map((_, i) => 'ABCD'[i]), G).replace('<legend>Continuité</legend>', '<legend>Continuité des bords (lettres dans la vue)</legend>') + '<p class="note" id="swInfo"></p>', () => {
+    sides.forEach((sd, i) => $$(`#opts input[name=g${i}]`).forEach(x => { if (!sd.R && +x.value) x.disabled = true; x.onchange = () => { G[i] = +x.value; notes = build(); refresh(o); info(); drawHandles(); }; })); info(); });
   objs = objs.filter(x => x !== o); refresh(o);
   if (r !== 'ok') return hint('Balayage annulé.');
   prefs.sw2G = sides.map((sd, i) => sd.R ? G[i] : (prefs.sw2G || [])[i] ?? 0);
   const L = links(); if (L.length) o.links = L;
-  add1(o, `Balayage sur 2 rails (${prs.length} profil(s))` + (L.length ? ` · ${L.map(l => `${sides.find(sd => sd.k === l.ef).t} en G${l.g}`).join(', ')}, raccord(s) vivant(s).` : '.')); });
+  add1(o, `Balayage sur 2 rails (${prs.length} profil(s))` + (L.length ? ` · ${L.map(l => { const i = sides.findIndex(sd => sd.k === l.ef); return `bord ${'ABCD'[i]} (${sides[i].t.toLowerCase()}) en G${l.g}`; }).join(', ')}, raccord(s) vivant(s).` : '.')); });
 defCmd('RailRevolve', ['RévolutionRail', 'RevolutionRail'], 'Révolution d’un profil autour d’un axe, sa taille suivant un rail', async () => {
   const pr = await pickCrv('Courbe profil', EDG); if (!pr) return; const rl = await pickCrv('Rail (le profil s’y appuie)', EDG); if (!rl) return; if (pr.o === rl.o) return hint('Profil et rail différents.', 'err');
   const a = await getPoint('Début de l’axe'); if (!a) return; const b = await getPoint('Fin de l’axe', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe nul.')) return;
