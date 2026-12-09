@@ -3978,19 +3978,33 @@ defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder
   // Point 1 slides along the curve to change (Rhino: the end, or a point inside, the part past it then dropped); keepA: the side kept (0 start, 1 end)
   const S = {g: +(prefs.matchG ?? 2), tA: a.t > .5 ? 1 : 0, keepA: a.t > .5 ? 0 : 1, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
   const partA = () => keepPart(a.o, S.tA, S.keepA), pos1 = () => crvAt(a.o, S.tA).slice(0, 3);
-  const make = () => matchCrv(partA(), S.keepA ? 0 : 1, b.o, S.tB, S.g, S.inv, S.keep);
+  // Like Rhino's blend adjustment: the control points at the matched end slide on its tangent (dotted) and set its bulge;
+  // the free control points (neither end's continuity) move in the view's plane to refine the curve (off: their displacements)
   const setTA = t => { S.tA = t < .01 ? 0 : t > .99 ? 1 : t; if (S.tA === 0) S.keepA = 1; else if (S.tA === 1) S.keepA = 0; };
-  hdl = {view() { const c = make(), Cq = []; for (let i = 0; i <= 160; i++) Cq.push(crvAt(c, i / 160)); this.c = c;
-      const Q1 = pos1(), Q2 = crvAt(b.o, S.tB).slice(0, 3); return {pts: [Q1, Q2], crv: Cq, comb: S.comb ? combLines(c) : null, lines: dist(Q1, Q2) > 1e-9 ? [[Q1, Q2]] : [], labels: [{q: Q1, t: '1'}, {q: Q2, t: '2'}]}; },
-    move(i, p, e) { const o = i ? b.o : a.o, t = crvScreenT(o, p, e), sn = crvSnapT(o, t, p, e, true), u = sn.snap ? sn.t : t < .01 ? 0 : t > .99 ? 1 : t;
-      if (i) S.tB = u; else setTA(u); penTip(e, `Point ${i ? 2 : 1} · ` + (sn.snap || 'SurCourbe')); }, up() { penTip(null); }};
+  S.bulge = 1; S.off = new Map(); const reset = () => S.off.clear();
+  const raw = () => matchCrv(partA(), S.keepA ? 0 : 1, b.o, S.tB, S.g, S.inv, S.keep, S.bulge);
+  const make = () => { const c = raw(); for (const [j, d] of S.off) if (c.cv[j]) c.cv[j] = [...add(c.cv[j].slice(0, 3), d), c.cv[j][3] ?? 1]; return c; };
+  const roles = c => { const n = c.cv.length - 1, g = Math.min(S.g, c.p), m = S.keepA ? 0 : n, at = k => S.keepA ? k : n - k, fixed = new Set();
+    for (let k = 0; k <= g; k++) fixed.add(at(k)); if (S.keep) for (let k = 0; k <= g; k++) fixed.add(S.keepA ? n - k : k);
+    return {m, tan: [...Array(g)].map((_, k) => at(k + 1)), free: c.cv.map((_, j) => j).filter(j => !fixed.has(j))}; };
+  hdl = {view() { const c = make(), Cq = []; for (let i = 0; i <= 160; i++) Cq.push(crvAt(c, i / 160)); this.c = c; const P = c.cv.map(q => q.slice(0, 3)), R = this.r = roles(c);
+      const Q1 = pos1(), Q2 = crvAt(b.o, S.tB).slice(0, 3), lines = P.slice(1).map((q, j) => [P[j], q]); if (dist(Q1, Q2) > 1e-9) lines.push([Q1, Q2]);
+      return {pts: [Q1, Q2, ...R.tan.map(j => P[j]), ...R.free.map(j => P[j])], crv: Cq, comb: S.comb ? combLines(c) : null, lines, labels: [{q: Q1, t: '1'}, {q: Q2, t: '2'}]}; },
+    move(i, p, e) { if (i < 2) { const o = i ? b.o : a.o, t = crvScreenT(o, p, e), sn = crvSnapT(o, t, p, e, true), u = sn.snap ? sn.t : t < .01 ? 0 : t > .99 ? 1 : t;
+        if (i) S.tB = u; else setTA(u); reset(); penTip(e, `Point ${i ? 2 : 1} · ` + (sn.snap || 'SurCourbe')); return; }
+      const c = this.c || make(), P = c.cv.map(q => q.slice(0, 3)), R = this.r || roles(c);
+      if (i - 2 < R.tan.length) { const k = i - 1, P0 = P[R.m], Pk = P[R.tan[k - 1]], D = norm(sub(P[R.tan[0]], P0)), s0 = dot(sub(Pk, P0), D), s1 = rayLineS(p, e, P0, D);
+        if (s0 > 1e-12 && s1 > 1e-9) S.bulge = clamp(S.bulge * Math.pow(s1 / s0, 1 / k), .02, 20); penTip(e, `Galbe · SurLigne (tangente) · ×${fx(S.bulge, 2)}`); return; }
+      const j = R.free[i - 2 - R.tan.length]; if (j === undefined) return; const q = planeHit(p, e, viewDir(p), P[j]); if (!q) return;
+      S.off.set(j, add(S.off.get(j) || [0, 0, 0], sub(q, P[j]))); penTip(e, 'Point de contrôle · plan de la vue'); },
+    up() { penTip(null); }};
   const sync = () => drawHandles();
   const r = await dialog('Raccorder une courbe', contRadios(['Raccord'], [S.g]) + `<div class="dbtn"><button type="button" class="b" id="binv1" title="Garder l’autre côté de la courbe 1 (au bout : passe à l’autre bout)">Inverser 1</button><button type="button" class="b" id="binv2" title="Inverser la direction du raccord sur la cible">Inverser 2</button></div>
     <label class="chk"><input type="checkbox" id="bkeep"${S.keep ? ' checked' : ''}> Préserver l’autre extrémité</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
-    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p><b>1</b> : le bout qui bouge · <b>2</b> : où il va. Glissez <b>1</b> le long de sa courbe (au milieu, la partie au-delà est coupée) et <b>2</b> le long de la cible ; ils s’accrochent aux bouts et au milieu (aimants Osnap).</p>`, () => {
-    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; sync(); });
-    $('#binv1').onclick = () => { if (S.tA === 0 || S.tA === 1) setTA(1 - S.tA); else S.keepA = 1 - S.keepA; sync(); };
-    $('#binv2').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; sync(); };
+    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p><b>1</b> : le bout qui bouge · <b>2</b> : où il va. Glissez <b>1</b> le long de sa courbe (au milieu, la partie au-delà est coupée) et <b>2</b> le long de la cible ; ils s’accrochent aux bouts et au milieu (aimants Osnap). Les poignées sur la tangente règlent le galbe, les autres points de contrôle affinent la courbe.</p>`, () => {
+    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; reset(); sync(); });
+    $('#binv1').onclick = () => { if (S.tA === 0 || S.tA === 1) setTA(1 - S.tA); else S.keepA = 1 - S.keepA; reset(); sync(); };
+    $('#binv2').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; reset(); sync(); };
     $('#bjoin').onchange = e => S.join = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
   if (r !== 'ok') return hint('Raccord annulé.');
   prefs.matchG = S.g; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.matchKeep = S.keep ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
@@ -4000,14 +4014,14 @@ defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder
   refresh(a.o, true); record(msg + '.'); });
 // The end of A (endA: 0 start, 1 end) moved onto B at tB, its derivatives up to g those of B continued past that point
 // (into B when tB is an end, along B's direction otherwise; inv flips it), the speed of A at that end kept.
-function matchCrv(A, endA, B, tB, g, inv, keep) {
+function matchCrv(A, endA, B, tB, g, inv, keep, bulge = 1) { // bulge: the handles along the tangent, ×
   let c = {p: A.p, k: A.k.slice(), cv: A.cv.map(q => q.slice())}; if (!endA) c = reverseCurve(c);
   if (c.p < Math.max(g, 1) || (c.p === 1 && g >= 1)) { const p = Math.min(Math.max(g, 3), 7); c = c.p === 1 && c.cv.every(q => (q[3] ?? 1) === 1) ? elevateLinear(c, p) : refitCurve(c, Math.max(c.cv.length + p - c.p, p + 1), p); }
   const need = keep ? 2 * (g + 1) : g + 1; // enough points that the other end keeps its position, tangent, curvature…
   for (let guard = 0; c.cv.length < need && guard < 12; guard++) { const K = c.k, n = c.cv.length - 1; let bi = c.p, bw = -1; for (let i = c.p; i <= n; i++) if (K[i + 1] - K[i] > bw) { bw = K[i + 1] - K[i]; bi = i; }
     const r = insertKnot(c.cv, c.p, c.k, (K[bi] + K[bi + 1]) / 2); c = {p: c.p, cv: r.P, k: r.U}; }
   const n = c.cv.length - 1, p = c.p, [, b0] = dom(c.k, p, c.cv.length), Nd = ders(span(n, p, b0, c.k), b0, p, Math.min(g, p), c.k), P = c.cv.map(q => q.slice(0, 3));
-  const sB = (tB >= 1 ? -1 : 1) * (inv ? -1 : 1), DB = crvDn(B, tB, g), sp = Nd[1] ? Nd[1][p] * dist(P[n], P[n - 1]) : 0, lam = DB.length > 1 ? sB * Math.max(sp, 1e-9) / Math.max(len(DB[1]), 1e-12) : 0;
+  const sB = (tB >= 1 ? -1 : 1) * (inv ? -1 : 1), DB = crvDn(B, tB, g), sp = Nd[1] ? Nd[1][p] * dist(P[n], P[n - 1]) : 0, lam = DB.length > 1 ? sB * bulge * Math.max(sp, 1e-9) / Math.max(len(DB[1]), 1e-12) : 0;
   P[n] = DB[0]; for (let k = 1; k <= Math.min(g, p); k++) { let v = mul(DB[k], lam ** k); for (let i = 0; i < k; i++) v = sub(v, mul(P[n - i], Nd[k][p - i])); P[n - k] = mul(v, 1 / Nd[k][p - k]); }
   c.cv = P.map((q, i) => [...q, c.cv[i][3] ?? 1]); return endA ? c : reverseCurve(c); }
 

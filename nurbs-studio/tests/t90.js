@@ -63,6 +63,16 @@ ok(/Point 1 · Milieu/.test(await tip()),'MatchCrv: dragging point 1 along its c
 H=await ev(()=>__t.hdlPts());ok(Math.hypot(H[0][0]+1.3,H[0][1]-.7)<1e-6,'point 1 exactly on the middle');
 await pg.click('#binv1');await W(80);await pg.click('#dok');await W(200);
 {const q=await ev(()=>{const o=__t.objs[0];return [__t.crvAt(o,0),__t.crvAt(o,1)]});ok(q.some(v=>Math.hypot(v[0]+.6,v[1]-.4)<1e-6)&&q.some(v=>Math.hypot(v[0],v[1]+.5)<1e-9)&&!q.some(v=>Math.hypot(v[0]+2,v[1]-1)<1e-3),'Inverser 1: the far side kept, its cut end moved onto the target');}
+// MatchCrv handles, as in Rhino's blend adjustment: the matched end's control points on its tangent (bulge), the free ones in the view plane
+await setup();await type('MatchCrv');[x,y]=await at([-.9,.55,0]);await pg.mouse.click(x,y);await W(120);[x,y]=await at([0,-.5,0],7,-5);await pg.mouse.click(x,y);await W(200);
+await pg.click('#bkeep');await W(80);H=await ev(()=>__t.hdlPts());ok(H.length===2+2+1,'G2: two tangent handles and one free control point ('+H.length+')');
+const c0=await ev(()=>__t.hdlPts()[2]);s0=await P('top',c0);const tg=[c0[0]+(c0[0]-0)*.8,c0[1]+(c0[1]+.5)*.8,0];s1=await P('top',tg);
+await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s1[0],s1[1],{steps:6});await W(60);ok(/Galbe · SurLigne/.test(await tip()),'a tangent handle slides on the tangent (tip Galbe)');await pg.mouse.up();await W(80);
+const c1=await ev(()=>__t.hdlPts()[2]);ok(Math.hypot(c1[0],c1[1]+.5)>1.5*Math.hypot(c0[0],c0[1]+.5),'the handle moved away: more bulge');
+const f0=await ev(()=>__t.hdlPts()[4]);s0=await P('top',f0);s1=await P('top',[f0[0]+.3,f0[1]+.3,0]);await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s1[0],s1[1],{steps:6});await W(60);
+ok(/Point de contrôle/.test(await tip()),'a free control point moves in the view plane');await pg.mouse.up();await W(80);
+const f1=await ev(()=>__t.hdlPts()[4]);ok(Math.hypot(f1[0]-f0[0]-.3,f1[1]-f0[1]-.3)<.02,'it follows the pen');
+await pg.click('#dok');await W(200);e=await endA();ok(Math.hypot(e[0],e[1]+.5)<1e-9,'the end still lands on the target');
 // the marks go away with the command
 await type('MatchCrv');await at([-.9,.55,0]);await pg.keyboard.press('Escape');await W(100);ok((await marks()).pts.length===0&&!(await tip()),'Escape clears the marks and the tip');
 console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
