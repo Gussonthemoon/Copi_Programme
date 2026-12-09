@@ -2430,18 +2430,26 @@ function edgeDeriv(e, P, m) { let Q = P.slice(0, m + 1);
 function applyLink(F, R, l, grow, tension, w = 1) { // w < 1: F goes only part of the way (both surfaces meet halfway)
   const notes = []; let rf = edgeRows(F, l.ef); const rr = edgeRows(R, l.er), opp = F.links?.find(x => x !== l && x.ef === (l.ef ^ 1));
   let g = l.g;
-  if (grow) { const need = g + 1 + (opp ? opp.g + 2 : g + 1), deg = Math.min(need - 1, Math.max(rf.p, g >= 2 ? 3 : g));
+  if (grow) { const need = g + 1 + (opp ? opp.g + 2 : g + 1), deg = Math.min(need - 1, Math.max(rf.p, g >= 2 ? Math.max(3, g) : g));
     if (rf.nr < need || rf.p < g) { const nr = Math.max(rf.nr, need), d = Math.min(nr - 1, Math.max(deg, rf.p));
       Object.assign(F, rf.alongU ? refitSurf(F, F.cv.length, nr, F.pu, d) : refitSurf(F, nr, F.cv[0].length, d, F.pv)); notes.push(`${nr} rangées de points`); rf = edgeRows(F, l.ef); } }
   const kR = norm01(l.rev ? rr.aU.slice().reverse().map(x => -x) : rr.aU);
-  if (rf.na !== rr.na || rf.ap !== rr.ap || !sameK(norm01(rf.aU), kR)) { // same points, degree and knots along the edge
+  if ((rf.na < rr.na || rf.ap < rr.ap) && !sameK(norm01(rf.aU), kR)) { // too coarse along the edge for the reference: rebuilt like it
     const nu = F.cv.length, nv = F.cv[0].length;
     Object.assign(F, rf.alongU ? refitSurf(F, rr.na, nv, rr.ap, F.pv) : refitSurf(F, nu, rr.na, F.pu, rr.ap));
     if (rf.alongU) F.ku = kR.slice(); else F.kv = kR.slice(); rf = edgeRows(F, l.ef); notes.push('bord reconstruit comme la référence'); }
   g = Math.min(g, rf.nr - 1, rf.p); if (g < l.g) notes.push(`G${g} seulement (pas assez de rangées)`);
-  const n = rf.na, ref = [];
-  for (let k = 0; k < n; k++) { const kk = l.rev ? n - 1 - k : k, P = []; for (let r = 0; r <= Math.min(g, rr.nr - 1); r++) P.push(toH(rr.get(r, kk)));
-    ref.push([...Array(g + 1)].map((_, m) => m < P.length ? edgeDeriv(rr, P, m) : [0, 0, 0, 0])); }
+  const n = rf.na, ref = [], Rd = [];
+  for (let kk = 0; kk < rr.na; kk++) { const P = []; for (let r = 0; r <= Math.min(g, rr.nr - 1); r++) P.push(toH(rr.get(r, kk)));
+    Rd.push([...Array(g + 1)].map((_, m) => m < P.length ? edgeDeriv(rr, P, m) : [0, 0, 0, 0])); }
+  if (rf.na === rr.na && rf.ap === rr.ap && sameK(norm01(rf.aU), kR)) for (let k = 0; k < n; k++) ref.push(Rd[l.rev ? n - 1 - k : k]);
+  else { // another structure along the edge (an edge also held by another link got more points): the reference's cross
+    // derivatives, curves along the edge, fitted into this surface's basis; exact whenever its space holds them (knots added)
+    const UF = norm01(rf.aU), UR = norm01(rr.aU), N = Math.max(8 * n, 80), A = Array.from({length: n}, () => new Array(n).fill(0)), B = Array.from({length: n}, () => new Array(4 * (g + 1)).fill(0));
+    for (let i = 0; i <= N; i++) { const t = i / N, rowF = basisRow(n, rf.ap, UF, t), rowR = basisRow(rr.na, rr.ap, UR, l.rev ? 1 - t : t), v = [];
+      for (let m = 0; m <= g; m++) { const q = [0, 0, 0, 0]; rowR.forEach((x, j) => { if (x) for (let d = 0; d < 4; d++) q[d] += x * Rd[j][m][d]; }); v.push(...q); }
+      for (let a = 0; a < n; a++) { if (!rowF[a]) continue; for (let b = 0; b < n; b++) if (rowF[b]) A[a][b] += rowF[a] * rowF[b]; for (let d = 0; d < v.length; d++) B[a][d] += rowF[a] * v[d]; } }
+    solve(A, B).forEach(r => ref.push([...Array(g + 1)].map((_, m) => r.slice(4 * m, 4 * m + 4)))); }
   let sF = 0, sR = 0;
   for (let k = 0; k < n && g >= 1; k++) { sF += len(edgeDeriv(rf, [0, 1].map(r => toH(rf.get(r, k))), 1).slice(0, 3)); sR += len(ref[k][1].slice(0, 3)); }
   const lam = (sR > 1e-12 && sF > 1e-12 ? clamp(sF / sR, 0.05, 20) : 1) * (tension || 1);
@@ -2460,6 +2468,7 @@ function symSmooth(s) { if (!s.sym || s.symFree) return;
 function enforceLinks(F) {
   if (F.links) { F.links = F.links.filter(l => { const R = byId(l.ref); return R && R !== F && isSrf(R); }); if (!F.links.length) delete F.links; }
   for (const l of F.links || []) applyLink(F, byId(l.ref), l, false);
+  if (F.links?.length > 1) for (const l of F.links) applyLink(F, byId(l.ref), {...l, g: 0}, false); // several edges: positions last, so every edge stays on its neighbour up to the corners
   symSmooth(F); }
 // Called by refresh(o): o's own links and symmetry, then every surface that follows o, recursively (a loop stops once each is visited)
 let linking = null;
@@ -2965,8 +2974,8 @@ defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendicul
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
   const cs = await selectObjs(isGeoCrv, 'le rail puis le profil', 2, EDG); if (!cs) return;
   const o = mkSurf(HIST.sweep1([cs[0], cs[1]]), 'Balayage'); add1(o, cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); setHist(o, 'sweep1', [cs[0], cs[1]]); });
-const LINK_G = [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)'], ['G3', 'Fluide (G3)']];
-defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G3, rondeur réglable) entre deux bords A et B : A, B ou les deux se déforment ; il est maintenu quand une surface change', async () => {
+const LINK_G = [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)'], ['G3', 'Fluide (G3)'], ['G4', 'G4']];
+defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G4, rondeur réglable) entre deux bords A et B : A, B ou les deux se déforment ; il est maintenu quand une surface change', async () => {
   let a, b;
   try {
     a = await ask('edgepick', 'Bord A : cliquez près du bord de la première surface'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]);
@@ -2990,13 +2999,58 @@ defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure
     else { own(A, a.e, null); applyLink(A, B, lA, true, t, 0.5); own(B, b.e, lB); notes = applyLink(B, A, lB, true, t); } // A half way, then B onto it: exact
     refresh(A); refresh(B); histSettle(A); histSettle(B); drawHandles(); }; // the live link is kept on top of the history
   go();
-  card('Raccorder', `Bords <b>A</b> et <b>B</b> (lettres dans la vue). Aperçu en direct. G0 : les bords se touchent ; G1 : même pente ; G2 : reflets sans cassure ; G3 : la courbure elle-même varie sans à-coup. Rondeur 1 garde la tension actuelle de la surface ; plus haut, le raccord est plus plein et rond près du bord ; plus bas, plus tendu.`,
+  card('Raccorder', `Bords <b>A</b> et <b>B</b> (lettres dans la vue). Aperçu en direct. G0 : les bords se touchent ; G1 : même pente ; G2 : reflets sans cassure ; G3, G4 : la courbure elle-même varie sans à-coup. Rondeur 1 garde la tension actuelle de la surface ; plus haut, le raccord est plus plein et rond près du bord ; plus bas, plus tendu.`,
     [['linkSide', 'Se déforme', 'sel', [['A', 'A (B ne bouge pas)'], ['B', 'B (A ne bouge pas)'], ['AB', 'A et B (à mi-chemin)']], go], ['linkG', 'Continuité', 'sel', LINK_G, go], ['linkT', 'Rondeur', 'range', [0.3, 3, 0.05], go]],
     () => { if (pending && pending.kind === 'opt' && curCmd === 'Raccorder') answer(prefs.linkG); else closeCard(); }, 'Valider');
   let gs; try { gs = await getOpt('Continuité (ou réglez la fenêtre), Entrée pour valider', LINK_G.map(x => x[0]), prefs.linkG); } finally { hdl = null; drawHandles(); }
   closeCard(); if (!gs) { if (objs.includes(A) && objs.includes(B)) { reset(); refresh(A); refresh(B); } return hint('Raccord annulé : les surfaces sont remises comme avant.'); }
   if (gs !== prefs.linkG) { prefs.linkG = gs; go(); }
   record(msg()); });
+// A surface fitted to all its neighbours at once (Class A patch work): each natural edge lying on a natural edge of another
+// surface can be Libre or G0 to G4 with it; several surfaces can be fitted together (a shared edge follows the one chosen
+// first). Links are live, as with Raccorder.
+function srfNeighbours(F) { const diag = Math.max(1e-6, ...[0, 1, 2, 3].map(k => dist(edgePt(F, k, 0), edgePt(F, k, 1)))), tol = Math.max(1e-5, diag * 2e-4);
+  const samp = (o, k, n) => Array.from({length: n + 1}, (_, i) => edgePt(o, k, i / n).slice(0, 3)), onPoly = (q, Q) => { let d = Infinity;
+    for (let i = 1; i < Q.length; i++) { const a = Q[i - 1], v = sub(Q[i], a), L2 = dot(v, v) || 1e-18, t = clamp(dot(sub(q, a), v) / L2, 0, 1); d = Math.min(d, dist(q, add(a, mul(v, t)))); } return d; };
+  return [0, 1, 2, 3].map(k => { const a = edgePt(F, k, 0), b = edgePt(F, k, 1); if (dist(a, b) < tol) return null; let best = null;
+    for (const R of objs) { if (R === F || !isSrf(R) || !shown(R)) continue;
+      for (let er = 0; er < 4; er++) { const c = edgePt(R, er, 0), d = edgePt(R, er, 1); if (Math.min(dist(a, c) + dist(b, d), dist(a, d) + dist(b, c)) > 2 * tol) continue;
+        const Q = samp(R, er, 64), e = Math.max(...samp(F, k, 16).map(q => onPoly(q, Q))); if (e < tol && (!best || e < best.e)) best = {R, er, e}; } }
+    return best && {R: best.R, er: best.er, rev: isRev(F, k, best.R, best.er)}; }); }
+defCmd('RaccordVoisines', ['RaccorderVoisines', 'RaccordTout', 'MatchAll'], 'Raccorde une ou plusieurs surfaces à toutes leurs voisines : pour chaque bord A, B, C, D, Libre ou G0 à G4, raccords vivants', async () => {
+  const L = await selectObjs(isSrf, 'les surfaces à raccorder à leurs voisines (elles se déforment ; les voisines non choisies ne bougent pas)'); if (!L) return;
+  const multi = L.length > 1, ABC = 'ABCD', mark = (n, k) => (multi ? n + 1 : '') + ABC[k];
+  const items = L.map((F, n) => ({F, base: JSON.stringify(F), nb: srfNeighbours(F)}));
+  items.forEach((it, n) => it.nb.forEach((x, k) => { if (x && L.indexOf(x.R) > n) x.later = true; })); // a shared edge between two chosen surfaces: the later one follows the earlier
+  if (!items.some(it => it.nb.some(x => x && !x.later))) return hint('Aucune voisine trouvée : un bord doit se poser sur le bord entier d’une autre surface.', 'err');
+  const G = items.map(it => it.nb.map((x, k) => !x || x.later ? -1 : it.F.links?.find(l => l.ef === k && l.ref === x.R.id)?.g ?? +(prefs.mmG ?? 2)));
+  const TT = items.map(it => it.nb.map(() => +prefs.linkT || 1)); // the roundness of each edge (A..D): the two directions, and each neighbour, set apart
+  const put = it => { const S = JSON.parse(it.base); for (const k of Object.keys(it.F)) if (!(k in S)) delete it.F[k]; Object.assign(it.F, S); };
+  let notes = [];
+  const build = () => { items.forEach(put); notes = [];
+    items.forEach((it, n) => { const gu = [0, 1].map(k => G[n][k]), gv = [2, 3].map(k => G[n][k]), mu = Math.max(...gu), mv = Math.max(...gv);
+      if (mu < 0 || mv < 0) return; // edges held in both directions: enough points along each edge that its corners touch only its ends (exact refinement)
+      const want = g => 3 * (g + 1) + 3; for (let i = 0; i < 4 && it.F.cv[0].length < want(mu); i++) refineObj(it.F, ['v'], 2);
+      for (let i = 0; i < 4 && it.F.cv.length < want(mv); i++) refineObj(it.F, ['u'], 2); });
+    const LL = items.map((it, n) => { const mine = it.nb.map((x, k) => G[n][k] >= 0 ? {ref: x.R.id, ef: k, er: x.er, rev: x.rev, g: G[n][k]} : null).filter(Boolean);
+      const keep = (it.F.links || []).filter(l => !it.nb[l.ef] || it.nb[l.ef].later); it.F.links = keep.concat(mine); if (!it.F.links.length) delete it.F.links; return mine; });
+    for (let pass = 0; pass < 3; pass++) items.forEach((it, n) => LL[n].forEach(l => { const r = applyLink(it.F, byId(l.ref), l, pass === 0, pass || !l.g ? 1 : TT[n][l.ef]); if (!pass) notes.push(...r); })); // the roundness once: later passes keep the tension reached
+    items.forEach((it, n) => { if (LL[n].length > 1) LL[n].forEach(l => applyLink(it.F, byId(l.ref), {...l, g: 0}, false)); }); // positions last: each edge on its neighbour up to the corners
+    items.forEach(it => { refresh(it.F); histSettle(it.F); }); drawHandles(); };
+  hdl = {view: () => ({pts: [], lines: [], labels: items.flatMap((it, n) => [0, 1, 2, 3].map(k => ({q: edgePt(it.F, k, .5).slice(0, 3), t: mark(n, k)})))}), move() {}, up() {}};
+  const table = n => { const it = items[n];
+    let h = contRadios([0, 1, 2, 3].map(k => mark(n, k)), G[n]).replace('<legend>Continuité</legend>', `<legend>${multi ? `Surface ${n + 1} « ${esc(it.F.name)} »` : 'Continuité avec les voisines'}</legend>`).replace(/name="g(\d)"/g, (m, i) => `name="m${n}_${i}"`);
+    h = h.replace('</th></tr>', '</th></tr><tr><td>Libre</td>' + [0, 1, 2, 3].map(k => `<td><input type="radio" name="m${n}_${k}" value="-1" aria-label="Libre ${mark(n, k)}"${G[n][k] < 0 ? ' checked' : ''}></td>`).join('') + '</tr>');
+    return h + `<p class="note">${[0, 1, 2, 3].map(k => { const x = it.nb[k]; return `<b>${mark(n, k)}</b> ` + (!x ? ': pas de voisine' : x.later ? `: suit par l’autre surface choisie` : `→ « ${esc(x.R.name)} »`); }).join(' · ')}</p>`; };
+  build();
+  const sliders = n => [0, 1, 2, 3].filter(k => items[n].nb[k] && !items[n].nb[k].later).map(k => `<div class="row"><label for="mmT${n}_${k}">Rondeur ${mark(n, k)}</label><span class="rng"><input id="mmT${n}_${k}" type="range" min="0.3" max="3" step="0.05" value="${TT[n][k]}"><output id="mmTv${n}_${k}">${TT[n][k].toFixed(2)}</output></span></div>`).join('');
+  const r = await dialog('Raccorder aux voisines', items.map((_, n) => table(n) + sliders(n)).join('') + `<p class="note" id="mmInfo"></p>`, () => {
+    const info = () => { $('#mmInfo').innerHTML = notes.length ? `<span style="color:var(--warn)">${[...new Set(notes)].join(', ')}</span>` : ''; };
+    items.forEach((it, n) => [0, 1, 2, 3].forEach(k => $$(`#opts input[name=m${n}_${k}]`).forEach(x => { if (+x.value >= 0 && (!it.nb[k] || it.nb[k].later)) x.disabled = true; x.onchange = () => { G[n][k] = +x.value; build(); info(); }; })));
+    items.forEach((it, n) => [0, 1, 2, 3].forEach(k => { const el = $(`#mmT${n}_${k}`); if (el) el.oninput = e => { TT[n][k] = +e.target.value; $(`#mmTv${n}_${k}`).textContent = TT[n][k].toFixed(2); build(); info(); }; })); info(); });
+  if (r !== 'ok') { items.forEach(it => { put(it); refresh(it.F); }); return hint('Raccord annulé : les surfaces sont remises comme avant.'); }
+  const used = G.flat().filter(g => g >= 0); if (used.length) prefs.mmG = used[used.length - 1];
+  record(`Raccord aux voisines : ${items.map((it, n) => [0, 1, 2, 3].filter(k => G[n][k] >= 0).map(k => `${mark(n, k)} G${G[n][k]}`).join(', ')).filter(Boolean).join(' · ')}${notes.length ? ' · ' + [...new Set(notes)].join(', ') : ''}. Raccords vivants : ils suivent les voisines.`); });
 defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes, la courbe projetée ne suit plus sa courbe ni sa surface', async () => {
   const L = await selectObjs(o => (isSrf(o) && !!o.hist) || !!o.proj, 'les surfaces ou courbes projetées dont arrêter l’historique'); if (!L) return;
   L.forEach(o => { delete o.hist; delete o.proj; }); ui(); record(`Historique arrêté sur ${L.length} objet(s).`); });
@@ -6640,7 +6694,7 @@ const IC = (() => {
     revolve: `<path d="M12 3v18" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M12 4c5 2 5 6 2 8s-2 6 1 8" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M5 14a7 2.4 0 1 0 2-3.6" fill="none" stroke="#7fd6ff" stroke-width="1.5"/><path d="M7 8.2l.2 2.4-2.4.3" fill="none" stroke="#7fd6ff" stroke-width="1.5" stroke-linecap="round"/>`,
     extrudecrv: `<path d="M4 18c3-3 6-3 9-1s5 1 7-1V6c-2 2-4 3-7 1S7 5 4 8z" ${SRF}/><path d="M4 18c3-3 6-3 9-1s5 1 7-1" fill="none" stroke="#ffd27a" stroke-width="1.6"/><path d="M12 14V4m-2.5 2.5L12 4l2.5 2.5" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
     matchsrf: `<path d="M2 17l4-11h6l-2 11z" ${SRF}/><path d="M13 17l2-11h7l-3 11z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M15.5 11.5h-4.5m1.8-1.8L11 11.5l1.8 1.8" fill="none" stroke="#ffd27a" stroke-width="1.5" stroke-linecap="round"/>`,
-    raccorder: `<path d="M2 18l3-12h6l-2 12z" ${SRF}/><path d="M13 18l2-12h7l-3 12z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M11.2 18l2-12" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round"/>`,
+    raccordvoisines: `<path d="M8 8h8v8H8z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1"/><path d="M8 2h8v5H8zM8 17h8v5H8zM2 8h5v8H2zM17 8h5v8h-5z" fill="#d6e58a" stroke="#a9b85a" stroke-width=".8"/><path d="M8 8h8v8H8z" fill="none" stroke="#3ddc84" stroke-width="2"/>`, raccorder: `<path d="M2 18l3-12h6l-2 12z" ${SRF}/><path d="M13 18l2-12h7l-3 12z" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/><path d="M11.2 18l2-12" stroke="#3ddc84" stroke-width="2.6" stroke-linecap="round"/>`,
     unlink: `<path d="M9.5 14.5l-2 2a3 3 0 0 1-4.2-4.2l2-2M14.5 9.5l2-2a3 3 0 0 1 4.2 4.2l-2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9 6V3M6 9H3M15 18v3M18 15h3" stroke="#e5484d" stroke-width="1.6" stroke-linecap="round"/>`,
     continuity: `<path d="M3 19c3-9 6-13 9-14" fill="none" stroke="#3ddc84" stroke-width="2.4" stroke-linecap="round"/><path d="M12 5c3 1 5 4 9 14" fill="none" stroke="#ffc83d" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="5" r="2" fill="#fff"/>`,
     curvaturegraph: `<path d="M3 18C7 8 15 6 21 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M5 14.5l-2-1.5M8 10.6l-2.2-2.4M11.5 8.6l-1.6-3.4M15 7.8l-.6-3.6M18.5 8.3l.4-2.6" stroke="#ff9d3c" stroke-width="1.3" stroke-linecap="round"/><path d="M3 13C4 9 7 5 10 5s6-1.5 9-2.7" fill="none" stroke="#ff9d3c" stroke-width="1" stroke-dasharray="1.5 1.5"/>`,
@@ -6799,7 +6853,7 @@ const TLBL = {New: 'Nouveau', Open: 'Ouvrir', Save: 'Enregistrer', SaveAs: 'Enre
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
-  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G3, rondeur, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
+  Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G4, rondeur, maintenu)', RaccordVoisines: 'Raccorder aux voisines (tous les bords, G0 à G4)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
   SetDisplayMode: 'Mode d’affichage', Wireframe: 'Filaire', Shaded: 'Ombré', Rendered: 'Rendu', Ghosted: 'Semi-transparent', XRay: 'Rayons X',
@@ -6820,7 +6874,7 @@ const SIDEBAR = [
   {t: 'Plans', m: 'Plane', r: 'Plane3Pt', f: ['Plane', 'Plane3Pt', 'PlaneVertical', 'PlaneThroughPt', 'CutPlane']},
   {t: 'Surfaces par balayage', m: 'Sweep1', r: 'Sweep2', f: ['Sweep1', 'Sweep2', 'Revolve', 'RailRevolve', 'ExtrudeCrv', 'ExtrudeCrvTapered', 'ExtrudeCrvAlongCrv', 'ExtrudeCrvToPoint', 'Ribbon']},
   {t: 'Solides', m: 'Box', r: 'Sphere', f: ['Box', 'Sphere', 'Cylinder', 'Cone', 'TruncatedCone', 'Paraboloid', 'Torus', 'Tube', 'Pipe', 'ExtrudeSrf']}, {m: 'CarBase'},
-  {t: 'Raccords sans cassure', m: 'Raccorder', r: 'Continuity', f: ['Raccorder', 'Unlink', 'Continuity', 'MatchSrf', 'BlendSrf']},
+  {t: 'Raccords sans cassure', m: 'Raccorder', r: 'Continuity', f: ['Raccorder', 'RaccordVoisines', 'Unlink', 'Continuity', 'MatchSrf', 'BlendSrf']},
   {t: 'Outils de surfaces', m: 'FilletSrf', r: 'ChamferSrf', f: ['FilletSrf', 'VariableFilletSrf', 'ChamferSrf', 'VariableChamferSrf', 'ExtendSrf', 'OffsetSrf', 'MergeSrf', 'FitSrf', 'UnrollSrf', 'ShowEdges']},
   {t: 'Modifier la forme', m: 'Rebuild', f: ['Rebuild', 'Refine', 'InsertKnot', 'SwapUV', 'Dir']},
   0,

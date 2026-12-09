@@ -1,0 +1,30 @@
+const L=require('./lib.js');
+// RaccordVoisines: a surface fitted to all its neighbours at once, each edge A..D Libre or G0..G4, live links
+(async()=>{const T=await L();const {pg,W,ev,ok,hint,clk,type,objs,fresh}=T;
+const mkP=async(a,b)=>{await type('Plane');await type(a.join(','));await type(b.join(','));const o=await objs();return o[o.length-1].id;};
+const cont=()=>ev(()=>__t.cont());
+await fresh();
+const C=await mkP([0,0,0],[1,1,0]),Lf=await mkP([-1,0,0],[0,1,0]),Tp=await mkP([0,1,0],[1,2,0]);
+await type('SelNone');await clk('top',[-.5,.5,0]);await type('Rotate');await clk('front',[0,0,0]);await type('-20');await type('SelNone');
+await clk('top',[.5,1.5,0]);await type('Rotate');await clk('right',[0,1,0]);await type('25');await type('SelNone');
+console.log('before',JSON.stringify(await cont()));
+await ev(id=>__t.sel([id]),C);await type('RaccordVoisines');await W(300);
+const st=await ev(()=>({tables:document.querySelectorAll('#opts fieldset').length,dis:[...document.querySelectorAll('#opts input[type=radio]')].filter(x=>x.disabled).length,lab:__t.hdlLabels(),note:document.querySelector('#opts .note')?.innerText}));console.log(st);
+ok(st.tables===1&&st.lab.join()==='A,B,C,D','window: one table, edges A..D lettered in the view');
+ok(await ev(()=>[...document.querySelectorAll('#opts input[type=range]')].map(x=>x.id).join())==='mmT0_0,mmT0_3','one roundness slider per held edge (A and D)');
+ok(st.dis===10&&(st.note.match(/→/g)||[]).length===2,'two neighbours found; the two free edges only Libre');
+await pg.click('#dok');await W(300);let c=await cont();console.log(c,await hint());
+const meas=await ev(id=>{const F=__t.objs.find(o=>o.id===id),uv=(e,t)=>[[0,t],[1,t],[t,0],[t,1]][e],nrm=(o,u,v)=>{const h=1e-4,a=__t.srfPt(o,Math.min(1,u+h),v),b=__t.srfPt(o,Math.max(0,u-h),v),c=__t.srfPt(o,u,Math.min(1,v+h)),d=__t.srfPt(o,u,Math.max(0,v-h)),x=[a[0]-b[0],a[1]-b[1],a[2]-b[2]],y=[c[0]-d[0],c[1]-d[1],c[2]-d[2]],n=[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]],L=Math.hypot(...n);return n.map(z=>z/L)};
+  return F.links.map(l=>{const R=__t.objs.find(o=>o.id===l.ref);let gap=0,ang=0;for(let i=0;i<=20;i++){const t=i/20,[u,v]=uv(l.ef,t),q=__t.srfPt(F,u,v),c=__t.srfClosest(R,q);gap=Math.max(gap,Math.hypot(...q.map((x,k)=>x-c.S[k])));
+    if(t>=.3&&t<=.7){const a=nrm(F,u,v),b=nrm(R,c.u,c.v);ang=Math.max(ang,Math.acos(Math.min(1,Math.abs(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])))*180/Math.PI);}}return {gap,ang};});},C);console.log(meas);
+ok(meas.length===2&&meas.every(m=>m.gap<1e-6&&m.ang<0.05),'accepted: both edges stay on their neighbours (G0 exact) and tangent in the middle of the edges');
+ok(await ev(id=>(__t.objs.find(o=>o.id===id).links||[]).length,C)===2,'two live links stored on the surface');
+// G4 on one edge, Libre on the other
+await type('Undo');await W(200);await ev(id=>__t.sel([id]),C);await type('RaccordVoisines');await W(300);
+const live=await ev(()=>[...document.querySelectorAll('#opts input[type=radio]')].filter(x=>!x.disabled&&x.value!=='-1').map(x=>x.name).filter((v,i,a)=>a.indexOf(v)===i));
+await pg.click(`#opts input[name=${live[0]}][value="4"]`);await pg.click(`#opts input[name=${live[1]}][value="-1"]`);await W(300);await pg.click('#dok');await W(300);
+const lk=await ev(id=>(__t.objs.find(o=>o.id===id).links||[]).map(l=>l.g),C);console.log(lk,await hint());
+ok(lk.length===1&&lk[0]===4,'one edge in G4, the other Libre (no link)');
+await type('Undo');await W(200);await ev(id=>__t.sel([id]),C);await type('RaccordVoisines');await W(300);await pg.click('#dno');await W(200);
+ok(await ev(id=>!__t.objs.find(o=>o.id===id).links,C),'Annuler: surface left as before');
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
