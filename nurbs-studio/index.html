@@ -3455,7 +3455,7 @@ defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
 // Arrows move along X/Y/Z, squares in a plane, the ball in the view plane; a click on an arrow types an exact distance.
-// The arcs rotate about X/Y/Z through the centre (a click types an angle).
+// The arcs rotate about X/Y/Z through the centre (Shift: 45° steps, Shift+Ctrl: 10°; a click types an angle).
 // The boxes on the arrows scale along their axis from the centre (Shift: uniformly in 3D); letters name the axes.
 // Ctrl + drag a handle moves the gumball alone (the centre of the next moves and scales).
 const GZ_RR = .58, GZ_A0 = 12, GZ_A1 = 78; // rotation arcs: radius and angular span (degrees) in the plane of the two other axes
@@ -3543,7 +3543,7 @@ function gzStart(p, e, g) {
   const orig = new Map();
   if (selCV.size) { for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); } }
   else selObjs.map(byId).filter(o => o && shown(o) && !locked(o)).forEach(o => orig.set(o.id, JSON.parse(JSON.stringify(o.cv))));
-  const rel = e.ctrlKey || e.metaKey; // Ctrl + a handle: relocate the gumball, the objects stay
+  const rel = (e.ctrlKey || e.metaKey) && !(e.shiftKey && g.type === 'rot'); // Ctrl + a handle: relocate the gumball, the objects stay (Shift+Ctrl on an arc: 10° steps)
   drag = {kind: rel ? 'gzmove' : selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig: rel ? new Map() : orig, off0: gzOff.v.slice(), moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
   p.el.setPointerCapture(e.pointerId); return true; }
 // Click on an arrow: type the distance along that axis, as in Rhino
@@ -3695,9 +3695,9 @@ for (const p of Object.values(panes)) {
     if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     const ctrl = e.ctrlKey || e.metaKey;
+    if (!pending) { const g = gzHit(p, e); if (g && (!e.shiftKey || g.type === 'rot') && (!ctrl || g.type !== 'scale') && gzStart(p, e, g)) return; } // Ctrl: the gumball moves alone; Shift(+Ctrl) on an arc: angle steps
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
       const o = objAt(p, e); if (!o) return; const c = cvAt(p, e, o); if (!c) return; pointsOn.add(o.id); const k = key(o.id, c.i, c.j); selCV.has(k) ? selCV.delete(k) : selCV.add(k); refresh(o); ui(); return; }
-    if (!e.shiftKey && !pending) { const g = gzHit(p, e); if (g && (!ctrl || g.type !== 'scale') && gzStart(p, e, g)) return; } // Ctrl: the gumball moves alone
     const hit = cvAt(p, e);
     if (hit) {
       const k = key(hit.o.id, hit.i, hit.j);
@@ -3739,12 +3739,12 @@ for (const p of Object.values(panes)) {
       if (drag.gz?.type === 'rot' && drag.kind !== 'gzmove') { // an arc: rotate about its axis through the gumball centre
         const c = drag.gzc, a = GZ_AX[drag.gz.k]; let th = gzAng(drag.gz.k, hp, c) - gzAng(drag.gz.k, drag.start, c);
         th = Math.atan2(Math.sin(th), Math.cos(th)); if (drag.th != null) { while (th - drag.th > Math.PI) th -= 2 * Math.PI; while (th - drag.th < -Math.PI) th += 2 * Math.PI; } // keep turning past 180°
-        let deg = th * 180 / Math.PI; if (snap || e.shiftKey) deg = Math.round(deg / 5) * 5; drag.th = th; drag.deg = deg;
+        const stp = e.shiftKey ? (e.ctrlKey || e.metaKey ? 10 : 45) : snap ? 5 : 0; let deg = th * 180 / Math.PI; if (stp) deg = Math.round(deg / stp) * stp; drag.th = th; drag.deg = deg;
         const R = rotAbout(c, a, deg * Math.PI / 180), X = q => [...R(q), q[3]];
         if (drag.kind === 'obj') for (const [id, cv0] of drag.orig) { const o = byId(id); o.cv = isCrv(o) ? cv0.map(X) : cv0.map(r => r.map(X)); refresh(o); }
         else { const touched = new Set(); for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
           const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(refresh); cvPanel(); }
-        return hint(`Rotation ${fx(deg, 1)}° autour de ${'XYZ'[drag.gz.k]} (Maj : pas de 5°)`); }
+        return hint(`Rotation ${fx(deg, 1)}° autour de ${'XYZ'[drag.gz.k]} (Maj : 45° · Maj+Ctrl : 10°)`); }
       if (drag.gz?.type === 'scale') { // a scale box: stretch along its axis from the gumball centre; Shift: the same in 3D
         const c = drag.gzc, a = GZ_AX[drag.gz.k], d0 = dot(sub(drag.start, c), a); if (Math.abs(d0) < 1e-12) return;
         let f = dot(sub(hp, c), a) / d0; if (snap) f = Math.round(f * 20) / 20; if (Math.abs(f) < 1e-3) f = 1e-3 * Math.sign(f || 1);
@@ -4444,7 +4444,7 @@ function showHelp() {
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
     ['Molette', 'Zoom'], ['Clic molette', 'Menu circulaire des favoris (comme Blender) : visez un outil et cliquez, ou tapez son chiffre (8 haut, 2 bas, 4 gauche, 6 droite) · maintenir la molette, viser, relâcher · « Modes d’affichage » ouvre le menu des modes'], ['Favoris : ajouter / retirer', 'Ctrl+clic sur un outil de la barre latérale, ou « ✎ Modifier » dans le menu (✕ retire, + ajoute, clic remplace)'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
-    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Gumball : arc · cube', 'Arc : rotation autour de l’axe (Maj : pas de 5°, clic : taper l’angle) · cube : échelle sur l’axe (Maj : uniforme)'], ['Ctrl + Gumball', 'Ctrl + glisser une flèche, un carré, un arc ou la boule : déplace le gumball seul, sans bouger les objets'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
+    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Gumball : arc · cube', 'Arc : rotation autour de l’axe (Maj : de 45° en 45° · Maj+Ctrl : de 10° en 10° · clic : taper l’angle) · cube : échelle sur l’axe (Maj : uniforme)'], ['Ctrl + Gumball', 'Ctrl + glisser une flèche, un carré, un arc ou la boule : déplace le gumball seul, sans bouger les objets'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Alt + clic en dessinant', 'Aimant : le point s’accroche aux points proches, sinon se pose exactement sur la courbe ou le bord le plus proche (marque orange)'], ['Alt en glissant un point de contrôle', 'Même aimant : le point vient se poser sur un autre point, une courbe ou un bord de surface'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis masquer les points de contrôle et désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],

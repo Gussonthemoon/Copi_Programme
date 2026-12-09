@@ -21,6 +21,12 @@ e=await ext();console.log(JSON.stringify(e),await T.hint());
 ok(Math.abs(e[0][0]-1.5)<1e-3&&Math.abs(e[0][1]-0.5)<1e-3&&Math.abs(e[1][0]-1.5)<1e-3&&Math.abs(e[1][1]-1.5)<1e-3,'90° about Z through the moved gumball');
 ok(/Rotation de 90/.test(await T.hint()),'one undo step with the angle');
 await pg.keyboard.press('Control+z');await W(200);e=await ext();ok(Math.abs(e[1][0]-1)<1e-9&&Math.abs(e[1][1])<1e-9,'undo');
+// Shift: 45° steps; Shift+Ctrl: 10° steps (drag about 33°)
+const turn=async(mods,deg)=>{const c=await gc(),s=await ev(()=>__t.gz().s.top),R=.58*s;const [x,y]=await P('top',[c[0]+R*Math.cos(a0),c[1]+R*Math.sin(a0),0]);
+  await pg.mouse.move(x,y);for(const m of mods)await pg.keyboard.down(m);await pg.mouse.down();for(let i=1;i<=6;i++){const a=a0+deg*Math.PI/180*i/6;const r=await P('top',[c[0]+R*Math.cos(a),c[1]+R*Math.sin(a),0]);await pg.mouse.move(r[0],r[1]);}
+  await pg.mouse.up();for(const m of mods)await pg.keyboard.up(m);await W(200);const h=await T.hint();await pg.keyboard.press('Control+z');await W(150);return h;};
+let h=await turn(['Shift'],33);console.log(h);ok(/Rotation de 45\.0°/.test(h),'Shift: snapped to 45°');
+h=await turn(['Shift','Control'],33);console.log(h);ok(/Rotation de 30\.0°/.test(h),'Shift+Ctrl: snapped to 10° (30°), not a gumball move');
 // click on the arc: type an angle
 c=await gc();s=await ev(()=>__t.gz().s.top);[x,y]=await P('top',[c[0]+.58*s*Math.cos(a0),c[1]+.58*s*Math.sin(a0),0]);
 await pg.mouse.click(x,y);await W(150);ok(await ev(()=>!!document.querySelector('#gzin')),'click on an arc: angle box');
