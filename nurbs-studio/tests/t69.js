@@ -16,4 +16,17 @@ const run=async(cmd)=>{await T.fresh();
   ok(bad===0&&near>10&&ids.length===(cmd==='Trim'?1:2),`${cmd}: mesh follows the circle (${bad} points on the wrong side, ${near} on the circle, ${ids.length} surface(s))`);
   await pg.screenshot({path:__dirname+'/out/TC_'+cmd+'.png'});};
 await run('Trim');await run('Split');
+// a circle biting a corner (five sides left): the surface is rebuilt on the kept part, control points only there
+for(const [cx,cy,r] of [[0.7,-0.8,0.9],[0.9,-0.9,0.7]]){await T.fresh();
+  await type('Plane');await type('-1,-1,0');await type('1,1,0');const S=(await objs()).pop().id;
+  await ev(id=>{const o=__t.objs.find(o=>o.id===id);o.cv.forEach(r=>r.forEach(q=>q[2]=0.3*q[0]*q[0]+0.1*q[1]));__t.sel([]);},S);
+  {const [x,y]=await ev(()=>{const r=__t.panes.persp.el.getBoundingClientRect();return [r.right-20,r.bottom-20]});await pg.mouse.click(x,y);}
+  await type('Circle');await type(`${cx},${cy},1.5`);await type(String(r));await W(100);const C=(await objs()).pop().id;
+  await ev(id=>__t.sel([id]),C);await type('Trim');await clk('persp',[cx,cy,0.3*cx*cx+0.1*cy]);await W(300);const h=await T.hint();await pg.keyboard.press('Escape');
+  const st=await ev(([id,cx,cy,r])=>{const o=__t.objs.find(o=>o.id===id);let bad=0,edge=0;const nu=o.cv.length,nv=o.cv[0].length;const [u0,u1,v0,v1]=[o.ku[o.pu],o.ku[nu],o.kv[o.pv],o.kv[nv]];
+    for(let i=0;i<=40;i++)for(let j=0;j<=40;j++){const q=__t.srfPt(o,u0+(u1-u0)*i/40,v0+(v1-v0)*j/40),d=Math.hypot(q[0]-cx,q[1]-cy);if(d<r-3e-4)bad++;if(Math.abs(d-r)<3e-4)edge++;}
+    return {n:[nu,nv],trims:(o.trims||[]).length,bad,edge};},[S,cx,cy,r]);
+  console.log(h,JSON.stringify(st));
+  ok(st.trims===0&&st.bad===0&&st.edge>5&&st.n[0]<=11&&st.n[1]<=11,`corner bite (${cx},${cy},${r}): rebuilt without trim on the kept part, ${st.n.join(' x ')} points`);}
+
 console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();

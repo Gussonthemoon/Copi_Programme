@@ -2529,7 +2529,16 @@ const inPoly = (P, L) => { let inside = false; for (let i = 0, j = L.length - 1;
 // an open curve is extended to a frame around the domain and closed along it on either side (A, B).
 function trimPolys(o, c, dir) {
   const closed = dist(crvAt(c, 0), crvAt(c, 1)) < 1e-6, pts = closed ? sampleClosed(c) : [...Array(161)].map((_, i) => crvAt(c, i / 160));
-  const r = projectUV(o, pts, dir); if (!r.hits) return null;
+  let r = projectUV(o, pts, dir); if (!r.hits) return null;
+  // where the curve leaves the surface, found exactly (bisection on the curve): the cut meets the surface's edge there,
+  // not somewhere between two samples
+  const pj = srfProjector(o, dir), n = pts.length, fr = i => closed ? i / n : i / 160, U2 = [], O2 = [];
+  for (let i = 0; i < n; i++) { U2.push(r.uv[i]); O2.push(r.on[i]); const j = i + 1; if (j === n && !closed) break;
+    if (r.on[i] === r.on[j % n]) continue;
+    const hi_ = r.on[i] ? i : j % n; let tin = r.on[i] ? fr(i) : (j === n ? 1 : fr(j)), tout = r.on[i] ? (j === n ? 1 : fr(j)) : fr(i), best = {u: r.uv[hi_][0], v: r.uv[hi_][1]}, got = false;
+    for (let it = 0; it < 40; it++) { const tm = (tin + tout) / 2, h = pj.hit(crvAt(c, tm), best); if (h.on) { tin = tm; best = h; got = true; } else tout = tm; }
+    if (got) { U2.push([best.u, best.v]); O2.push(true); } }
+  r = {uv: U2, on: O2, hits: r.hits};
   if (closed) return {closed: true, A: r.uv};
   const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), du = u1 - u0, dv = v1 - v0;
   const F = [u0 - 0.2 * du, v0 - 0.2 * dv, u1 + 0.2 * du, v1 + 0.2 * dv], W = F[2] - F[0], H = F[3] - F[1], per = 2 * (W + H);
@@ -2583,19 +2592,20 @@ function updateHistory(c) {
    cubic curve. With history, the projected curves remember their curve, surface and direction (o.proj) and are
    projected again whenever one of them changes: drag a control point of the curve, or of the surface, and the
    projection follows live. History ends when the projected curve is edited directly, or its curve or surface deleted. */
-function projectCrvOnSrf(c, o, dir) {
+// Projection of points onto a surface along a direction, shared by Project and the cutting tools: hit(P, from) gives the
+// (u, v) where the line through P meets the untrimmed surface (Newton from the previous hit, else from a grid seen
+// along the direction), with S its point and on whether it really meets it
+function srfProjector(o, dir) {
   dir = norm(dir); const e1 = norm(Math.abs(dir[0]) < 0.9 ? cross(dir, [1, 0, 0]) : cross(dir, [0, 1, 0])), e2 = cross(dir, e1);
   const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const row of o.cv) for (const q of row) for (let d = 0; d < 3; d++) { if (q[d] < lo[d]) lo[d] = q[d]; if (q[d] > hi[d]) hi[d] = q[d]; }
-  const size = Math.max(dist(lo, hi), 1e-9), tolHit = 1e-6 * size, L = loopsOf(o);
+  const size = Math.max(dist(lo, hi), 1e-9), tolHit = 1e-6 * size;
   // the surface lies inside the hull of its control points: seen along the direction, nothing hits outside its box
   const box = [Infinity, Infinity, -Infinity, -Infinity], tb_ = 1e-6 * size; for (const row of o.cv) for (const q of row) { const a = dot(q, e1), b = dot(q, e2);
     if (a < box[0]) box[0] = a; if (b < box[1]) box[1] = b; if (a > box[2]) box[2] = a; if (b > box[3]) box[3] = b; }
   const inBox = P => { const a = dot(P, e1), b = dot(P, e2); return a > box[0] - tb_ && a < box[2] + tb_ && b > box[1] - tb_ && b < box[3] + tb_; };
-  if (!c.cv.some(inBox)) { const cb = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of c.cv) { const a = dot(q, e1), b = dot(q, e2); cb[0] = Math.min(cb[0], a); cb[1] = Math.min(cb[1], b); cb[2] = Math.max(cb[2], a); cb[3] = Math.max(cb[3], b); }
-    if (cb[0] > box[2] || cb[2] < box[0] || cb[1] > box[3] || cb[3] < box[1]) return []; } // the curve's hull misses the surface's hull
-  // a grid of surface points seen along the direction, made when first needed: start values for the points whose
-  // neighbour does not help (the first one, and those after a gap)
+  const misses = Q => { const cb = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of Q) { const a = dot(q, e1), b = dot(q, e2); cb[0] = Math.min(cb[0], a); cb[1] = Math.min(cb[1], b); cb[2] = Math.max(cb[2], a); cb[3] = Math.max(cb[3], b); }
+    return cb[0] > box[2] + tb_ || cb[2] < box[0] - tb_ || cb[1] > box[3] + tb_ || cb[3] < box[1] - tb_; }; // hull of the points Q outside the surface's
   let grid = null; const mkGrid = () => { const GU = clamp(2 * nu, 12, 48), GV = clamp(2 * nv, 12, 48); grid = new Float64Array((GU + 1) * (GV + 1) * 4);
     for (let i = 0, g = 0; i <= GU; i++) for (let j = 0; j <= GV; j++, g += 4) { const u = u0 + (u1 - u0) * i / GU, v = v0 + (v1 - v0) * j / GV, S = srfPt(o, u, v);
       grid[g] = u; grid[g + 1] = v; grid[g + 2] = dot(S, e1); grid[g + 3] = dot(S, e2); } };
@@ -2611,7 +2621,13 @@ function projectCrvOnSrf(c, o, dir) {
     if (r.res > tolHit) { if (!grid) mkGrid(); const a = dot(P, e1), b = dot(P, e2); let bd = Infinity, bk = 0;
       for (let k = 0; k < grid.length; k += 4) { const d = (grid[k + 2] - a) ** 2 + (grid[k + 3] - b) ** 2; if (d < bd) { bd = d; bk = k; } }
       const g = newton(P, grid[bk], grid[bk + 1]); if (g.res < r.res) r = g; }
-    r.on = r.res < tolHit && (!L.length || trimKeep(L, r.u, r.v)); return r; };
+    r.on = r.res < tolHit; return r; };
+  return {hit, misses, size, dom: [u0, u1, v0, v1]};
+}
+function projectCrvOnSrf(c, o, dir) {
+  const pj = srfProjector(o, dir), size = pj.size, L = loopsOf(o);
+  if (pj.misses(c.cv)) return []; // the curve's hull misses the surface's hull
+  const hit = (P, from) => { const r = pj.hit(P, from); r.on = r.on && (!L.length || trimKeep(L, r.u, r.v)); return r; };
   const [t0, t1] = dom(c.k, c.p, c.cv.length), K = [...new Set(c.k)].filter(k => k > t0 && k < t1);
   const N = clamp(16 * (K.length + 1) + 48, 96, 900), T_ = i => t0 + (t1 - t0) * i / N, R = [];
   for (let i = 0; i <= N; i++) { R.push(hit(crvPt(c, T_(i)), R[i - 1])); R[i].t = T_(i); }
@@ -2977,7 +2993,7 @@ function untrimFit(o) {
     // follow (a circle grazing a row: the rows' ends turn infinitely fast there) keeps its exact trim instead.
     const box = new T.Box3(); eachCV(o, q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))), tol = Math.min(1e-4, 5e-5 * box.getSize(new T.Vector3()).length());
     const n0 = alongU ? o.cv[0].length : o.cv.length, p0 = alongU ? o.pv : o.pu, tries = [[n0, p0]], m0 = Math.max(n0, 4);
-    for (const k of [0, 2, 4, 8, 12]) tries.push([m0 + k, Math.max(p0, 3)]);
+    for (const k of [0, 2, 4]) tries.push([m0 + k, Math.max(p0, 3)]);
     let r = null, dev = 0;
     for (const [n, pd] of tries) { const nu = alongU ? o.cv.length : n, nv = alongU ? n : o.cv[0].length;
       r = fitGrid(F, nu, nv, alongU ? o.pu : Math.min(pd, nu - 1), alongU ? Math.min(pd, nv - 1) : o.pv); const S = {...o, ...r};
@@ -2993,6 +3009,94 @@ function untrimFit(o) {
     dropLinks(o, changed); Object.assign(o, r); o.trims = []; selCV.clear();
     return {fit: true, dev}; }
   return null; }
+/* A kept part that rows cannot describe (a circle biting a corner: five sides, rows that cross the cut twice) is
+   still refitted when its outline has four sides, or five or six where two sides meet almost straight or at a kink:
+   those are merged into one side of the new surface, the kink kept by a triple knot. The (u, v) inside comes from a
+   Coons patch of the outline; few control points (4 per direction, 3 more per kink), at most 4 more per direction while
+   the new edge strays over 0.2 mm from the cut. Otherwise the exact trim is kept. */
+function outlineOf(o) {
+  if (!o.trims || o.trims.length !== 1) return null;
+  const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), t = o.trims[0], P = t.uv.slice();
+  if (P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-12) P.pop();
+  const kept = q => t.keep === 'in' ? inPoly(q, t.uv) : !inPoly(q, t.uv), inR = q => q[0] > u0 && q[0] < u1 && q[1] > v0 && q[1] < v1;
+  const R = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], per = 2 * (u1 - u0 + v1 - v0);
+  const pos = q => { const eu = 1e-9 * (u1 - u0 + v1 - v0); // place of a point of the rectangle's border along it (counter-clockwise from (u0, v0))
+    if (Math.abs(q[1] - v0) < eu) return q[0] - u0; if (Math.abs(q[0] - u1) < eu) return u1 - u0 + q[1] - v0;
+    if (Math.abs(q[1] - v1) < eu) return u1 - u0 + v1 - v0 + u1 - q[0]; return 2 * (u1 - u0) + v1 - v0 + v1 - q[1]; };
+  // where the cut crosses the border: [index along the cut + fraction, point]
+  const X = [];
+  for (let i = 0; i < P.length; i++) { const A = P[i], B = P[(i + 1) % P.length];
+    for (let e = 0; e < 4; e++) { const C = R[e], D = R[(e + 1) % 4], d1 = [B[0] - A[0], B[1] - A[1]], d2 = [D[0] - C[0], D[1] - C[1]], den = d1[0] * d2[1] - d1[1] * d2[0];
+      if (Math.abs(den) < 1e-30) continue; const s = ((C[0] - A[0]) * d2[1] - (C[1] - A[1]) * d2[0]) / den, w = ((C[0] - A[0]) * d1[1] - (C[1] - A[1]) * d1[0]) / den;
+      if (s >= 0 && s < 1 && w >= 0 && w <= 1) X.push({k: i + s, q: [A[0] + d1[0] * s, A[1] + d1[1] * s]}); } }
+  if (X.length < 2 || X.length > 8) return null; X.sort((a, b) => a.k - b.k); X.forEach((x, i) => { x.id = i; x.p = pos(x.q); });
+  const pieces = []; // each piece: polyline of (u, v), from node a to node b
+  for (let i = 0; i < X.length; i++) { const a = X[i], b = X[(i + 1) % X.length], L = [a.q]; let k = Math.floor(a.k) + 1; const end = b.k > a.k ? b.k : b.k + P.length;
+    for (; k < end; k++) L.push(P[k % P.length]); L.push(b.q); const m = L[Math.floor(L.length / 2)], mid = L.length > 2 ? m : [(a.q[0] + b.q[0]) / 2, (a.q[1] + b.q[1]) / 2];
+    if (inR(mid)) pieces.push({a: a.id, b: b.id, L, cut: true}); }
+  const B = [...X.map(x => ({p: x.p, id: x.id, q: x.q})), ...R.map((q, i) => ({p: pos(q), id: 'c' + i, q}))].sort((a, b) => a.p - b.p);
+  for (let i = 0; i < B.length; i++) { const a = B[i], b = B[(i + 1) % B.length], m = pos === null ? 0 : (a.p + (b.p > a.p ? b.p : b.p + per)) / 2 % per;
+    const mq = (() => { let x = m; for (let e = 0; e < 4; e++) { const C = R[e], D = R[(e + 1) % 4], l = Math.hypot(D[0] - C[0], D[1] - C[1]); if (x <= l) return [C[0] + (D[0] - C[0]) * x / l, C[1] + (D[1] - C[1]) * x / l]; x -= l; } return R[0]; })();
+    if (kept(mq) && Math.hypot(a.q[0] - b.q[0], a.q[1] - b.q[1]) > 1e-12) pieces.push({a: a.id, b: b.id, L: [a.q, b.q]}); }
+  // walk the outline: every node joins two pieces
+  const adj = new Map(); for (const pc of pieces) for (const n of [pc.a, pc.b]) { if (!adj.has(n)) adj.set(n, []); adj.get(n).push(pc); }
+  if ([...adj.values()].some(l => l.length !== 2)) return null;
+  const sides = []; let cur = pieces[0], from = cur.a;
+  for (let g = 0; g < pieces.length; g++) { const fw = cur.a === from; sides.push({L: fw ? cur.L : cur.L.slice().reverse(), cut: !!cur.cut}); const to = fw ? cur.b : cur.a;
+    cur = adj.get(to).find(x => x !== cur); from = to; if (cur === pieces[0]) break; }
+  if (sides.length !== pieces.length) return null; // several separate parts
+  return sides; }
+// Point at fraction f of a side, by length on the surface (Catmull-Rom between its (u, v) points: smooth along a cut)
+function sideFn(o, L) { const S = L.map(q => srfPt(o, q[0], q[1])), c = [0]; for (let i = 1; i < S.length; i++) c.push(c[i - 1] + dist(S[i], S[i - 1])); const T = c[c.length - 1] || 1;
+  const f = x => { x = clamp(x, 0, 1) * T; let i = 0; while (i < L.length - 2 && c[i + 1] < x) i++; const h = c[i + 1] - c[i] || 1, s = (x - c[i]) / h;
+    if (L.length < 4) return [L[i][0] + (L[i + 1][0] - L[i][0]) * s, L[i][1] + (L[i + 1][1] - L[i][1]) * s];
+    const p0 = L[Math.max(0, i - 1)], p1 = L[i], p2 = L[i + 1], p3 = L[Math.min(L.length - 1, i + 2)], s2 = s * s, s3 = s2 * s;
+    return [0, 1].map(d => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * s + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * s2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * s3)); };
+  return {f, len: T, S}; }
+function coonsFit(o) {
+  const out = outlineOf(o); if (!out || out.length < 4 || out.length > 6) return null;
+  // ways to get four sides: merge at junctions, the cut's own first (the surface's corners stay corners), straightest first
+  const dirAt = (L, end) => { const a = end ? L[L.length - 2] : L[0], b = end ? L[L.length - 1] : L[1]; return norm(sub(srfPt(o, ...b), srfPt(o, ...a))); };
+  const merge = (S, i) => { const A = S[i], j = (i + 1) % S.length, B = S[j], la = sideFn(o, A.L).len, lb = sideFn(o, B.L).len, f = la / (la + lb);
+    const M = {L: [...A.L, ...B.L.slice(1)], cut: A.cut || B.cut, kinks: [...A.kinks.map(k => k * f), f, ...B.kinks.map(k => f + k * (1 - f))]};
+    const R = S.slice(); R.splice(i, 1, M); R.splice(i < j ? j : 0, 1); if (i >= j) R.unshift(R.pop()); return R; };
+  const options = S => { if (S.length === 4) return [S];
+    const J = S.map((A, i) => { const B = S[(i + 1) % S.length]; return {i, cut: A.cut || B.cut, t: Math.acos(clamp(dot(dirAt(A.L, true), dirAt(B.L, false)), -1, 1))}; })
+      .sort((x, y) => (y.cut - x.cut) || x.t - y.t);
+    return J.flatMap(j => options(merge(S, j.i))); };
+  for (const S of options(out.map(s => ({...s, kinks: []})))) { const r = coonsTry(o, S); if (r) return r; }
+  return null; }
+function coonsTry(o, sides) {
+  const F0 = sideFn(o, sides[0].L), F1 = sideFn(o, sides[1].L), F2 = sideFn(o, sides[2].L), F3 = sideFn(o, sides[3].L);
+  const c00 = sides[0].L[0], c10 = sides[1].L[0], c11 = sides[2].L[0], c01 = sides[3].L[0];
+  const C = (x, y) => { const b = F0.f(x), r = F1.f(y), t = F2.f(1 - x), l = F3.f(1 - y);
+    return [0, 1].map(d => (1 - y) * b[d] + y * t[d] + (1 - x) * l[d] + x * r[d] - ((1 - x) * (1 - y) * c00[d] + x * (1 - y) * c10[d] + x * y * c11[d] + (1 - x) * y * c01[d])); };
+  // the Coons map must not fold: same orientation everywhere
+  let sg = 0; for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) { const x = (i + 0.5) / 16, y = (j + 0.5) / 16, h = 1e-4, a = C(x, y), bu = C(x + h, y), bv = C(x, y + h);
+    const J = (bu[0] - a[0]) * (bv[1] - a[1]) - (bu[1] - a[1]) * (bv[0] - a[0]), s = Math.sign(J); if (!sg) sg = s; else if (s && s !== sg) return null; }
+  const [u0, u1] = dom(o.ku, o.pu, o.cv.length), [v0, v1] = dom(o.kv, o.pv, o.cv[0].length), F = (x, y) => { const q = C(x, y); return srfPt(o, clamp(q[0], u0, u1), clamp(q[1], v0, v1)); };
+  const kx = [...new Set([...sides[0].kinks, ...sides[2].kinks.map(k => 1 - k)])].sort(), ky = [...new Set([...sides[1].kinks, ...sides[3].kinks.map(k => 1 - k)])].sort();
+  // a clamped cubic knot vector of n points with a triple knot at each kink, the other knots evenly shared out
+  const knots = (n, ks) => { let free = n - 4 - 3 * ks.length, U = [0, 0, 0, 0]; const cuts = [0, ...ks, 1];
+    for (let s_ = 0; s_ < cuts.length - 1; s_++) { const a = cuts[s_], b = cuts[s_ + 1], m = Math.round(free * (b - a) / (1 - (s_ ? cuts[s_] : 0)) ) ; const mm = s_ === cuts.length - 2 ? free : Math.min(free, m);
+      for (let i = 1; i <= mm; i++) U.push(a + (b - a) * i / (mm + 1)); free -= mm; if (s_ < cuts.length - 2) U.push(b, b, b); }
+    return [...U, 1, 1, 1, 1]; };
+  const box = new T.Box3(); eachCV(o, q => box.expandByPoint(new T.Vector3(q[0], q[1], q[2]))); const tol = Math.min(2e-4, 1e-4 * box.getSize(new T.Vector3()).length());
+  let nx = 4 + 3 * kx.length, ny = 4 + 3 * ky.length, best = null; // at most 4 more points per direction: a light surface
+  for (let it = 0; it < 8; it++) {
+    const Ux = knots(nx, kx), Uy = knots(ny, ky), Mx = Math.max(40, 4 * nx), My = Math.max(40, 4 * ny), tx = [...Array(Mx + 1)].map((_, i) => i / Mx), ty = [...Array(My + 1)].map((_, j) => j / My);
+    const G = tx.map(x => ty.map(y => F(x, y))), rows = G.map(R => lsq(R, ty, ny, 3, Uy)), cv = [];
+    const cols = [...Array(ny)].map((_, j) => lsq(rows.map(r => r.cv[j].slice(0, 3)), tx, nx, 3, Ux));
+    for (let i = 0; i < nx; i++) { cv.push([]); for (let j = 0; j < ny; j++) cv[i].push(cols[j].cv[i]); }
+    const r = {pu: 3, pv: 3, ku: Ux, kv: Uy, cv}, S = {...o, ...r}; let ex = 0;
+    for (let i = 0; i <= 32; i++) for (let j = 0; j <= 32; j++) { const x = i / 32, y = j / 32, d = dist(srfPt(S, x, y), F(x, y)); ex = Math.max(ex, d); }
+    const dev = ex; best = {r, dev};
+    if (dev <= tol) break;
+    if (it % 2) nx++; else ny++; }
+  if (!best || best.dev > tol) return null;
+  if (sg < 0) { best.r.cv = best.r.cv.slice().reverse(); best.r.ku = best.r.ku.slice().reverse().map(k => 1 - k); } // same side up as before
+  dropLinks(o, [0, 1, 2, 3]); Object.assign(o, best.r); o.trims = []; selCV.clear();
+  return {fit: true, dev: best.dev}; }
 // Exact restriction of control-point rows to the knot interval [a, b]
 function subDomain(rows, p, U, a, b) { const eq = (x, y) => Math.abs(x - y) < 1e-12;
   const ins = x => { let m = U.filter(k => eq(k, x)).length; for (; m < p; m++) { let NU; rows = rows.map(P => { const r = insertKnot(P, p, U, x); NU = r.U; return r.P; }); U = NU; } };
@@ -3010,7 +3114,7 @@ function shrinkBox(o) {
   if (a > u0) changed.push(0); if (b < u1) changed.push(1); if (c > v0) changed.push(2); if (d < v1) changed.push(3);
   dropLinks(o, changed); o.cv = rv.rows; o.ku = ru.U; o.kv = rv.U; selCV.clear(); return {fit: false}; }
 // After a cut: refit the kept four-sided patch, or else shrink to the box around it
-function shrinkTrimmed(o) { if (!o.trims || !o.trims.length) return null; return untrimFit(o) || shrinkBox(o); }
+function shrinkTrimmed(o) { if (!o.trims || !o.trims.length) return null; return untrimFit(o) || coonsFit(o) || shrinkBox(o); }
 const shrinkMsg = R => { const f = R.filter(r => r && r.fit), b = R.filter(r => r && !r.fit);
   return [f.length && `${f.length} partie(s) reconstruite(s) sans découpe, points de contrôle sur la partie restante (écart max ${fx(Math.max(...f.map(r => r.dev)) * 1000, 2)} mm)`,
     b.length && `${b.length} surface(s) réduite(s) autour de la partie restante (découpe gardée)`].filter(Boolean).join(' ; '); };
