@@ -10,8 +10,10 @@ await pg.keyboard.press('Numpad1');await W(400);d=await dir('persp');ok(d[1]<-0.
 await pg.keyboard.press('Numpad3');await W(400);d=await dir('persp');ok(d[0]>0.99,'Numpad3: from the right '+d);
 await pg.keyboard.press('Numpad9');await W(400);d=await dir('persp');ok(d[0]<-0.99,'Numpad9: the other side '+d);
 await pg.keyboard.press('Control+Numpad7');await W(400);d=await dir('persp');ok(d[2]<-0.99,'Ctrl+Numpad7: from below '+d);
-await pg.keyboard.press('Numpad5');await W(200);ok(await ev(()=>!__t.panes.persp.cam.isPerspectiveCamera),'Numpad5: parallel');
-await pg.keyboard.press('Numpad5');await W(200);ok(await ev(()=>__t.panes.persp.cam.isPerspectiveCamera),'Numpad5 again: perspective');
+ok(await ev(()=>!__t.panes.persp.cam.isPerspectiveCamera),'face view in Perspective: parallel projection');
+await pg.keyboard.press('Numpad5');await W(200);ok(await ev(()=>__t.panes.persp.cam.isPerspectiveCamera),'Numpad5: perspective');
+await pg.keyboard.press('Numpad5');await W(200);ok(await ev(()=>!__t.panes.persp.cam.isPerspectiveCamera),'Numpad5 again: parallel');
+await pg.keyboard.press('Numpad5');await W(200);
 // cube click in the Top view: becomes Front with its construction plane
 await pg.keyboard.press('Numpad3');await W(400);
 const face=await ev(()=>{const g=__t.panes.top.el.querySelector('.vcube g[data-v]');return g&&g.dataset.v;});console.log('top cube face',face);

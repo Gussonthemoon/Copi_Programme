@@ -3983,32 +3983,40 @@ const VIEWS = {
 const OPP = {top: 'bottom', bottom: 'top', front: 'back', back: 'front', right: 'left', left: 'right'};
 const isPersp = p => p.id === 'persp';
 // Perspective: the camera turns smoothly (250 ms) around its target to look along d
-function flyTo(p, d) { const t = p.ctl.target.clone(), r = p.cam.position.distanceTo(t), a = p.cam.position.clone().sub(t).normalize(), b = new T.Vector3(...d).normalize();
+function flyTo(p, d, done) { const t = p.ctl.target.clone(), r = p.cam.position.distanceTo(t), a = p.cam.position.clone().sub(t).normalize(), b = new T.Vector3(...d).normalize();
   const q = new T.Quaternion().setFromUnitVectors(a, b), t0 = performance.now(), id = p.fly = {};
   const step = () => { if (p.fly !== id) return; const s = Math.min(1, (performance.now() - t0) / 250), e = s * s * (3 - 2 * s), v = a.clone().applyQuaternion(new T.Quaternion().slerp(q, e));
-    p.cam.position.copy(t).addScaledVector(v, r); p.cam.lookAt(t); p.ctl.update(); req(); if (s < 1) requestAnimationFrame(step); };
+    p.cam.position.copy(t).addScaledVector(v, r); p.cam.lookAt(t); p.ctl.update(); req(); if (s < 1) requestAnimationFrame(step); else if (done) done(); };
   step(); }
 function setPaneView(p, k) { const V = VIEWS[k]; if (!V) return; const t = p.ctl.target;
-  if (isPersp(p)) flyTo(p, k === 'top' ? [0, -1e-3, 1] : k === 'bottom' ? [0, -1e-3, -1] : V.d); // a hair off the pole: the orbit keeps Z up
+  // Perspective view: fly there, then switch to a parallel projection (axonometric face view); orbiting away brings the perspective back.
+  // A parallel projection chosen with 5 stays as it is.
+  if (isPersp(p)) { const d = k === 'top' ? [0, -1e-3, 1] : k === 'bottom' ? [0, -1e-3, -1] : V.d, auto = p.cam.isPerspectiveCamera || p.autoOrtho; // a hair off the pole: the orbit keeps Z up
+    flyTo(p, d, () => { if (!auto) return; p.autoOrtho = false; if (p.cam.isPerspectiveCamera) toggleProj(p, true);
+      p.autoDir = p.cam.position.clone().sub(p.ctl.target).normalize(); p.autoOrtho = true; }); }
   else { p.cam.up.set(...V.up); p.cam.position.copy(t).add(new T.Vector3(...V.d).multiplyScalar(50)); p.cam.lookAt(t); p.cam.updateMatrixWorld(); p.ctl.update();
     Object.assign(p, {n: V.d.slice(), e1: V.e1.slice(), e2: V.e2.slice(), grid: V.grid, name: V.name}); applyDM(p); }
-  p.vk = k; req(); hint(`${isPersp(p) ? 'Perspective' : 'Vue'} : ${V.f} (${V.name}).`); }
+  p.vk = k; req(); hint(isPersp(p) ? `${V.f} (${V.name}) en projection parallèle : tournez la vue pour revenir en perspective.` : `Vue : ${V.f} (${V.name}).`); }
 function flipView(p) { if (p.vk) return setPaneView(p, OPP[p.vk]);
   const off = p.cam.position.clone().sub(p.ctl.target).normalize(); flyTo(p, [-off.x, -off.y, off.z]); hint('Perspective : vue de l’autre côté.'); }
 // 5: perspective <-> parallel projection, same framing
-function toggleProj(p) { const t = p.ctl.target, old = p.cam, b = p.el.getBoundingClientRect(), a = b.width / Math.max(1, b.height), fov = 32; let cam;
+function toggleProj(p, quiet) { if (!quiet) p.autoOrtho = false; const t = p.ctl.target, old = p.cam, b = p.el.getBoundingClientRect(), a = b.width / Math.max(1, b.height), fov = 32; let cam;
   if (old.isPerspectiveCamera) { const h = old.position.distanceTo(t) * Math.tan(fov * Math.PI / 360); cam = new T.OrthographicCamera(-3.2 * a, 3.2 * a, 3.2, -3.2, -1000, 1000); cam.zoom = 3.2 / h; cam.position.copy(old.position); }
   else { const h = 3.2 / old.zoom, dir = old.position.clone().sub(t).normalize(); cam = new T.PerspectiveCamera(fov, a, 0.01, 400); cam.position.copy(t).addScaledVector(dir, h / Math.tan(fov * Math.PI / 360)); }
   cam.up.copy(old.up); cam.layers.mask = old.layers.mask; cam.lookAt(t); cam.updateProjectionMatrix(); p.cam = cam; p.ctl.object = cam; p.ctl.update();
   if (isPersp(p)) { p.name = cam.isPerspectiveCamera ? 'Perspective' : 'Parallèle'; applyDM(p); }
-  resize(); req(); hint(cam.isPerspectiveCamera ? `${p.name} : projection en perspective.` : `${p.name} : projection parallèle (5 pour revenir).`); }
+  resize(); req(); if (!quiet) hint(cam.isPerspectiveCamera ? `${p.name} : projection en perspective.` : `${p.name} : projection parallèle (5 pour revenir).`); }
 // The cube, drawn in SVG from the camera's orientation (only when it has turned)
 const SVGNS = 'http://www.w3.org/2000/svg', CUBE_F = [['top', [0, 0, 1]], ['bottom', [0, 0, -1]], ['front', [0, -1, 0]], ['back', [0, 1, 0]], ['right', [1, 0, 0]], ['left', [-1, 0, 0]]];
 for (const p of Object.values(panes)) {
   const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('class', 'vcube'); svg.setAttribute('viewBox', '-60 -60 120 120'); svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', `Cube de vues ${p.name}`);
   p.el.appendChild(svg); p.cube = svg;
   svg.addEventListener('pointerdown', e => { const f = e.target.closest('[data-v]'); if (!f) return; e.stopPropagation(); e.preventDefault(); setActive(p); setPaneView(p, f.dataset.v); });
-  p.ctl.addEventListener('start', () => { if (isPersp(p)) { p.vk = null; p.fly = null; } }); }
+  p.ctl.addEventListener('start', () => { if (isPersp(p)) { p.vk = null; p.fly = null; } });
+  // leaving an automatic face view by orbiting (not by panning or zooming): back to the perspective
+  p.ctl.addEventListener('change', () => { if (!p.autoOrtho || p.fly || !p.cam.isOrthographicCamera) return;
+    if (p.cam.position.clone().sub(p.ctl.target).normalize().dot(p.autoDir) > Math.cos(.5 * Math.PI / 180)) return;
+    p.autoOrtho = false; toggleProj(p, true); hint('Perspective.'); }); }
 function drawCube(p) { const m = p.cam.matrixWorldInverse, key = p.cam.quaternion.toArray().map(x => x.toFixed(4)).join() + p.name; if (p.cubeKey === key) return; p.cubeKey = key;
   const C = w => { const v = new T.Vector3(...w).transformDirection(m); return [v.x, -v.y, v.z]; }, S = 30;
   const faces = CUBE_F.map(([k, n]) => { const u = Math.abs(n[2]) > .5 ? [1, 0, 0] : [0, 0, 1], w = cross(n, u), cn = C(n);
