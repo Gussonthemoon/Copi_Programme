@@ -1812,7 +1812,7 @@ function loop() {
     // the shadow pass of a Rendered view leaves a white clear colour and no scissor: restore both for every view
     renderer.setScissorTest(true); renderer.setClearColor(0, 0);
     renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
-    gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam); drawCube(p);
+    gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam); if (p.cube) drawCube(p);
   }
 }
 
@@ -2036,6 +2036,9 @@ function refresh(o, force) {
     if (E.length) segs(E, lm(sel ? SELC : 0x0b0d0f), L_DARK);
     segs(all, lm(wc, {depthTest: false, transparent: true, opacity: 0.75}), L_XRAY).renderOrder = 6; // X-ray: wires seen through
     if (sel) segs(all, lm(SELC), L_REND);
+  } else if (o.dim) { // dimension, text or leader: lines, arrows and texts in its plane
+    const D = dimObjects(o, sel ? SELC : lk ? '#6b7078' : readable(col)); D.out.forEach(x => { put(x, 0).renderOrder = 4; });
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(D.pick.flat(), 3)); put(new T.LineSegments(geo, pickLineMat), L_PICK);
   } else {
     const [a, b] = dom(o.k, o.p, o.cv.length), N = o.p === 1 ? o.cv.length - 1 : Math.max(60, o.cv.length * 16), P = [];
     for (let i = 0; i <= N; i++) P.push(...crvPt(o, a + (b - a) * i / N));
@@ -2693,7 +2696,7 @@ const PROJ_DIRS = [['cplane', 'Plan de construction de la vue (comme Rhino)'], [
 
 /* =================== COMMAND LINE (Rhino command names) =================== */
 const prefs = {curveDeg: 3, circleR: 0.5, planeN: 4, planeDeg: 3, sphR: 0.5, cylR: 0.4, cylH: 1, loftMode: 'through', loftDeg: 3, revAng: 360, extDist: 0.5,
-  insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', linkT: 1, scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3, projDir: 'cplane', projHist: 'on'};
+  insDir: 'u', insAt: '', refDir: 'uv', refN: '2', g1: 'G1', linkG: 'G2', linkT: 1, scriptDelay: 350, lastScript: '', stepSchema: '214', stepUp: 'Z', expFmt: 'step214', rbU: 6, rbV: 6, rbPU: 3, rbPV: 3, dimH: .05, dimTxt: '', projDir: 'cplane', projHist: 'on'};
 const opts = $('#opts');
 // Floating options panel shown over the viewports (dialog-style commands)
 function card(title, desc, fields, apply, label = 'OK') {
@@ -2809,6 +2812,7 @@ function submitText(txt, hl) {
   if (draw) { const last = draw.pts[draw.pts.length - 1], q = parsePt(txt, last) || (num !== null && last && hoverDir ? add(last, mul(hoverDir, num)) : null);
     if (q) pickPane = active; return q ? addDrawPt(q) : hint('Point attendu : x,y,z, x,y (plan de construction) ou @dx,dy,dz.', 'err'); }
   if (pending) { const p = pending;
+    if (p.kind === 'text') return answer(txt);
     if (p.opts) { const o = p.opts.find(x => x.toLowerCase().startsWith(txt.toLowerCase())); if (o) return answer(o); }
     if (p.kind === 'number') { if (num !== null) return answer(num); const other = findCmd(txt); return other ? runCmd(other.name) : hint('Nombre attendu.', 'err'); }
     if (p.kind === 'edgepick') { const q = parsePt(txt); if (!q) return hint('Cliquez près d’un bord, ou tapez un point x,y,z proche du bord.', 'err');
@@ -2876,32 +2880,32 @@ defCmd('Cylinder', ['Cylindre'], 'Cylindre (centre, rayon, hauteur)', async () =
   const b = add(c, mul(cp.e1, r)); add1(mkSurf(revolve({p: 1, k: [0, 0, 1, 1], cv: [[...b, 1], [...add(b, mul(cp.n, h)), 1]]}, c, cp.n), 'Cylindre'), 'Cylindre créé.'); });
 defCmd('CarBase', ['BaseVoiture', 'Voiture'], 'Ajoute la base de voiture d’exemple', () => { const L = carTemplate(); addMany(L, 'Base voiture ajoutée.'); selObjs = [L[0].id]; objs.forEach(refresh); ui(); frame(); });
 defCmd('Loft', ['Lissage'], 'Surface passant par des courbes de section', async () => {
-  const cs = await selectObjs(isCrv, 'les courbes de section dans l’ordre', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes de section dans l’ordre', 2); if (!cs) return;
   card('Loft', `${cs.length} courbes. Les directions sont alignées automatiquement.`, [['loftMode', 'Style', 'sel', [['through', 'Normal (passe par les courbes)'], ['loose', 'Lâche (courbes = points de contrôle)']]], ['loftDeg', 'Degré transversal', 'number']], () => {
     closeCard(); const h = {through: prefs.loftMode === 'through', deg: clamp(Math.round(prefs.loftDeg), 1, 5)}, o = mkSurf(HIST.loft(cs, h), 'Loft');
     add1(o, 'Loft créé (historique : il suit ses courbes).'); setHist(o, 'loft', cs, h); }); });
 defCmd('NetworkSrf', ['Réseau', 'Reseau'], 'Surface à partir d’un réseau de courbes croisées (Gordon)', async () => {
-  const cs = await selectObjs(isCrv, 'les courbes du réseau (2 directions)', 4); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes du réseau (2 directions)', 4); if (!cs) return;
   hint('Calcul de la surface de réseau…'); await new Promise(r => setTimeout(r, 20));
   const r = networkSrf(cs); if (r.err) return hint('NetworkSrf : ' + r.err + '.', 'err');
   const o = mkSurf(r.srf, 'Surface de réseau'); add1(o, `Surface de réseau créée (${r.nu} × ${r.nv} courbes, écart max aux courbes ${fx(r.dev * 1000, 2)} mm).`); setHist(o, 'network', cs); });
 defCmd('EdgeSrf', ['Bords', 'SurfaceBords'], 'Surface à partir de 2 ou 4 courbes de bord', async () => {
-  const cs = await selectObjs(isCrv, '2 ou 4 courbes de bord', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, '2 ou 4 courbes de bord', 2); if (!cs) return;
   if (cs.length === 2) { const o = mkSurf(HIST.edge2(cs), 'Surface de bords'); add1(o, 'Surface réglée entre 2 bords créée.'); return setHist(o, 'edge2', cs); }
   if (!need(cs.length === 4, cs.length === 3 ? 'EdgeSrf à 3 bords non pris en charge : ajoutez un 4e bord ou utilisez NetworkSrf.' : 'EdgeSrf : sélectionnez 2 ou 4 courbes.')) return;
   const {srf, gap} = coons(cs), o = mkSurf(srf, 'Surface de bords'); add1(o, gap > 1e-3 ? `Surface créée, mais le contour a un écart de ${fx(gap)} m : accrochez les extrémités.` : 'Surface de bords créée.'); setHist(o, 'edge4', cs); });
 defCmd('Revolve', ['Révolution', 'Revolution'], 'Révolution d’une courbe autour d’un axe', async () => {
-  const cs = await selectObjs(isCrv, 'les courbes à révolutionner'); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'les courbes à révolutionner'); if (!cs) return;
   const a = await getPoint('Début de l’axe de révolution'); if (!a) return;
   const b = await getPoint('Fin de l’axe de révolution', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe de longueur nulle.')) return;
   const ang = await getNumber('Angle de révolution (°)', {def: prefs.revAng}); if (ang === null) return; prefs.revAng = clamp(Math.abs(ang), 1, 360);
   const h = {a, d: sub(b, a), ang: prefs.revAng}, L = cs.map(c => mkSurf(HIST.revolve([c], h), 'Révolution')); addMany(L, 'Révolution créée.'); L.forEach((o, i) => setHist(o, 'revolve', [cs[i]], h)); });
 defCmd('ExtrudeCrv', ['Extrusion', 'Extrude'], 'Extrusion de courbes perpendiculairement au plan de la vue', async () => {
-  const cs = await selectObjs(isCrv, 'les courbes à extruder'); if (!cs) return; const cp = active, base = crvAt(cs[0], 0);
+  const cs = await selectObjs(isGeoCrv, 'les courbes à extruder'); if (!cs) return; const cp = active, base = crvAt(cs[0], 0);
   const d = await getNumber(`Distance d’extrusion (selon la normale de ${cp.name})`, {def: prefs.extDist, from: base, pointOk: true, measure: q => dot(sub(q, base), cp.n) || dist(q, base)}); if (d === null) return;
   if (!need(Math.abs(d) > 1e-9, 'Distance nulle.')) return; prefs.extDist = d; const h = {v: mul(cp.n, d)}, L = cs.map(c => mkSurf(HIST.extrude([c], h), 'Extrusion')); addMany(L, 'Extrusion créée.'); L.forEach((o, i) => setHist(o, 'extrude', [cs[i]], h)); });
 defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, puis profil)', async () => {
-  const cs = await selectObjs(isCrv, 'le rail puis le profil', 2); if (!cs) return;
+  const cs = await selectObjs(isGeoCrv, 'le rail puis le profil', 2); if (!cs) return;
   const o = mkSurf(HIST.sweep1([cs[0], cs[1]]), 'Balayage'); add1(o, cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); setHist(o, 'sweep1', [cs[0], cs[1]]); });
 const LINK_G = [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)'], ['G3', 'Fluide (G3)']];
 defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G3, rondeur réglable) entre deux bords : il est maintenu quand l’une des surfaces change', async () => {
@@ -2946,7 +2950,7 @@ defCmd('DupEdge', ['ExtraireBord', 'Bordure', 'DupliquerBord', 'ExtraireBordure'
 defCmd('Project', ['Projeter', 'ProjectCrv', 'ProjeterCourbe'], 'Projette des courbes sur une ou plusieurs surfaces ; avec l’historique, la projection suit en direct la courbe et les surfaces', async () => {
   const pre = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); let cs, ss;
   if (pre.some(isCrv) && pre.some(isSrf)) { cs = pre.filter(isCrv); ss = pre.filter(isSrf); } // curves and surfaces preselected together
-  else { cs = await selectObjs(isCrv, 'les courbes à projeter'); if (!cs) return;
+  else { cs = await selectObjs(isGeoCrv, 'les courbes à projeter'); if (!cs) return;
     selObjs = []; selCV.clear(); objs.forEach(refresh); ui();
     ss = await selectObjs(o => isSrf(o) && !cs.includes(o), 'les surfaces sur lesquelles projeter'); if (!ss) return; }
   const pane = active;
@@ -2971,7 +2975,7 @@ defCmd('MatchSrf', ['Match'], 'Raccord ponctuel (G0/G1/G2) du bord le plus proch
     closeCard(); refresh(F); record(`Raccord ${prefs.g1} appliqué${notes.length ? ' · ' + notes.join(', ') : ''}.`); }); });
 defCmd('Continuity', ['Continuité', 'Raccords', 'ShowEdges'], 'Couleurs des bords partagés : vert G2, jaune G1, rouge cassure, magenta écart', () => toggleCont(), {norepeat: true});
 defCmd('CurvatureGraph', ['Peigne', 'PeigneCourbure'], 'Peigne de courbure sur les courbes (lignes tendues, sans bosse)', async () => {
-  const L = await selectObjs(isCrv, 'les courbes'); if (!L) return; L.forEach(o => { combOn.add(o.id); refresh(o); });
+  const L = await selectObjs(isGeoCrv, 'les courbes'); if (!L) return; L.forEach(o => { combOn.add(o.id); refresh(o); });
   hint(L.some(o => o.p < 2) ? 'Peigne : une polyligne n’a pas de courbure.' : 'Peigne de courbure : des dents qui varient doucement, sans creux ni retournement, font une ligne tendue.'); });
 defCmd('CurvatureGraphOff', ['PeigneOff'], 'Masque les peignes de courbure', () => { const L = [...combOn]; combOn.clear(); L.forEach(id => { const o = byId(id); if (o) refresh(o); }); hint('Peignes masqués.'); }, {norepeat: true});
 defCmd('BlendSrf', ['Congé', 'Blend'], 'Surface de raccord G1 entre les bords les plus proches de 2 surfaces', async () => {
@@ -3139,7 +3143,7 @@ defCmd('ShrinkTrimmedSrf', ['Réduire', 'RéduireDécoupe', 'ShrinkTrimmedSurfac
   const R = L.map(o => { const r = shrinkTrimmed(o); refresh(o); return r; }); if (!R.some(Boolean)) return hint('Rien à réduire : la partie restante couvre déjà presque toute la surface.', 'err');
   refreshAll(); record(shrinkMsg(R) + '.'); });
 defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes (cliquez la partie à supprimer)', async () => {
-  const cut = await selectObjs(isCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
+  const cut = await selectObjs(isGeoCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
   for (;;) {
     const h = await ask('srfpick', 'Cliquez la partie de surface à supprimer (Entrée pour terminer)', {optional: true}); if (!h || h === 'enter') break;
     const o = h.o, dir = h.pane.n; let done = 0; // Rhino: cutting curves go onto the surface along the construction plane normal, in Perspective too
@@ -3450,6 +3454,135 @@ function selLayer(id) { const l = layerById(id); if (!l) return;
   hint(`${selObjs.length} objet(s) du calque ${l.name} sélectionné(s)${layerShown(l) && !layerLocked(l) ? '' : ' (calque masqué ou verrouillé)'}.`, selObjs.length ? 'ok' : 'err'); }
 defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un calque', () => { prefs.slLayer = lySel ?? curLayer;
   card('SelLayer', 'Sélectionne les objets visibles et non verrouillés de ce calque.', [['slLayer', 'Calque', 'sel', layerOpts()]], () => { closeCard(); selLayer(+prefs.slLayer); }, 'Sélectionner'); }, {norepeat: true});
+
+/* =================== COTES, TEXTES ET MESURES (Dim, DimAligned, DimAngle, DimRadius, DimDiameter, Text, Leader…) =================== */
+// A dimension is a degree-1 curve whose control points define it (so Move, Rotate, Scale, the gumball, layers, undo and
+// the control points all work on it), with o.dim = {k: kind, h: text height (m), t: text override}. Points by kind:
+// lin [p1, p2, line, p1+normal, p1+measured axis] · ali [p1, p2, line, p1+normal] · ang [vertex, ray 1, ray 2, arc, vertex+normal]
+// rad/dia [centre, point on the circle, text, centre+normal] · txt [corner, +normal, +x] · lead [tip, text, text+normal, text+x]
+const isGeoCrv = o => isCrv(o) && !o.dim;
+const fmtLen = v => String(+(v * 1000).toFixed(1)); // millimetres, as on a drawing
+const fmtDeg = a => String(+a.toFixed(1)) + '°';
+const polyKnots = n => [0, ...Array.from({length: n}, (_, i) => i / (n - 1)), 1];
+const DIM_NAME = {lin: 'Cote', ali: 'Cote alignée', ang: 'Cote d’angle', rad: 'Cote de rayon', dia: 'Cote de diamètre', txt: 'Texte', lead: 'Repère'};
+function mkDim(k, P, extra = {}) { const o = mkCurve({p: 1, k: polyKnots(P.length), cv: P.map(q => [q[0], q[1], q[2], 1])}, DIM_NAME[k]); o.dim = {k, h: +prefs.dimH || .05, ...extra}; return o; }
+const inPlane = (v, n) => sub(v, mul(n, dot(v, n)));
+// the plane's reading direction: its own X (Top: +X, Front: +X, Right: +Y…), so that texts read from left to right or bottom to top
+function readDir(x, n) { const r = Math.abs(n[2]) > .7 ? [Math.sign(n[2]), 0, 0] : norm(cross([0, 0, 1], n)), u = cross(n, r), a = dot(x, r);
+  return Math.abs(a) > 1e-6 ? (a < 0 ? mul(x, -1) : x) : dot(x, u) < 0 ? mul(x, -1) : x; }
+const txtCtx = document.createElement('canvas').getContext('2d'), TXT_PX = 64, TXT_FONT = `${TXT_PX}px "Segoe UI", Arial, sans-serif`;
+const txtW = (s, h) => { txtCtx.font = TXT_FONT; return txtCtx.measureText(s).width / TXT_PX * h; };
+// Lines (pairs of points), arrow triangles and texts {s, c: centre, x, y, h} of a dimension, in model space
+function dimGeom(o) {
+  const d = o.dim, P = o.cv.map(q => q.slice(0, 3)), h = d.h || .05, S = [], Tr = [], X = [];
+  const seg = (a, b) => S.push(a, b), arrow = (tip, dir, n) => { const w = cross(n, dir), b = sub(tip, mul(dir, h * .9)); Tr.push(tip, add(b, mul(w, h * .27)), sub(b, mul(w, h * .27))); };
+  const text = (s, c, x, n) => { X.push({s, c, x, y: cross(n, x), h, w: txtW(s, h)}); };
+  const k = d.k;
+  if (k === 'lin' || k === 'ali') { const n = norm(sub(P[3], P[0])), pl = q => sub(q, mul(n, dot(sub(q, P[0]), n))), [p1, p2, p3] = P.slice(0, 3).map(pl);
+    const u = k === 'lin' ? norm(inPlane(sub(P[4], P[0]), n)) : norm(sub(p2, p1)); if (!isFinite(u[0])) return {S, Tr, X};
+    const v = cross(n, u), A = add(p1, mul(v, dot(sub(p3, p1), v))), B = add(p2, mul(v, dot(sub(p3, p2), v))), gap = h * .35, ext = h * .6;
+    for (const [p, q] of [[p1, A], [p2, B]]) { const L = dist(p, q); if (L > gap) { const e = norm(sub(q, p)); seg(add(p, mul(e, gap)), add(q, mul(e, ext))); } }
+    seg(A, B); const AB = norm(sub(B, A)); if (dist(A, B) > 1e-9) { arrow(A, mul(AB, -1), n); arrow(B, AB, n); }
+    const xr = readDir(u, n), s = d.t || fmtLen(Math.abs(dot(sub(p2, p1), u))); text(s, add(mul(add(A, B), .5), mul(cross(n, xr), h * .85)), xr, n); }
+  else if (k === 'ang') { const [c, a, b, p3] = P, n = norm(sub(P[4], c)), ua = norm(inPlane(sub(a, c), n)), ub = norm(inPlane(sub(b, c), n)), wa = cross(n, ua);
+    const ang = q => { const v = inPlane(sub(q, c), n); return Math.atan2(dot(v, wa), dot(v, ua)); };
+    let th = Math.atan2(dot(ub, wa), dot(ub, ua)), t3 = ang(p3); const r = Math.max(len(inPlane(sub(p3, c), n)), h);
+    const inside = (t, span) => span >= 0 ? (t >= 0 && t <= span) : (t <= 0 && t >= span);
+    if (!inside(t3, th)) th = th - Math.sign(th || 1) * 2 * Math.PI; // the location is on the other side: the reflex angle
+    const at = t => add(c, add(mul(ua, r * Math.cos(t)), mul(wa, r * Math.sin(t)))), tan = t => add(mul(ua, -Math.sin(t)), mul(wa, Math.cos(t))), N = Math.max(8, Math.ceil(Math.abs(th) / .08));
+    for (let i = 0; i < N; i++) seg(at(th * i / N), at(th * (i + 1) / N));
+    for (const [u, L] of [[ua, len(inPlane(sub(a, c), n))], [ub, len(inPlane(sub(b, c), n))]]) if (r > L + h * .35) seg(add(c, mul(u, L + h * .35)), add(c, mul(u, r + h * .6)));
+    const sg = Math.sign(th || 1); arrow(at(0), mul(tan(0), -sg), n); arrow(at(th), mul(tan(th), sg), n);
+    const tm = th / 2, xr = readDir(tan(tm), n), s = d.t || fmtDeg(Math.abs(th) * 180 / Math.PI), up = cross(n, xr), out = sub(at(tm), c);
+    text(s, add(at(tm), mul(up, Math.sign(dot(up, out) || 1) * h * .85)), xr, n); }
+  else if (k === 'rad' || k === 'dia') { const [c, q, p3] = P, n = norm(sub(P[3], c)), r = len(inPlane(sub(q, c), n)); let dir = norm(inPlane(sub(p3, c), n)); if (!isFinite(dir[0])) dir = norm(inPlane(sub(q, c), n));
+    const E = add(c, mul(dir, r)), far = len(inPlane(sub(p3, c), n)) > r; seg(add(c, mul(dir, -h * .3)), add(c, mul(dir, h * .3))); const w = cross(n, dir); seg(add(c, mul(w, -h * .3)), add(c, mul(w, h * .3))); // centre mark
+    if (k === 'rad') { if (far) { seg(E, p3); arrow(E, mul(dir, -1), n); } else { seg(c, E); arrow(E, dir, n); } }
+    else { const E2 = add(c, mul(dir, -r)); seg(E2, far ? p3 : E); arrow(E, dir, n); arrow(E2, mul(dir, -1), n); }
+    const s = d.t || (k === 'rad' ? 'R' : 'Ø') + fmtLen(k === 'rad' ? r : 2 * r), xr = readDir(dir, n), tw = txtW(s, h), end = far ? p3 : E, sd = Math.sign(dot(dir, xr)) || 1;
+    seg(end, add(end, mul(xr, sd * h * .6))); text(s, add(add(end, mul(xr, sd * (h * .8 + tw / 2))), mul(cross(n, xr), h * .1)), xr, n); }
+  else if (k === 'txt') { const n = norm(sub(P[1], P[0])), x = norm(inPlane(sub(P[2], P[0]), n)), s = d.t || 'Texte', tw = txtW(s, h);
+    text(s, add(P[0], add(mul(x, tw / 2), mul(cross(n, x), h / 2))), x, n); }
+  else if (k === 'lead') { const [tip, p2] = P, n = norm(sub(P[2], p2)), x = norm(inPlane(sub(P[3], p2), n)), s = d.t || 'Note', tw = txtW(s, h);
+    seg(tip, p2); if (dist(tip, p2) > 1e-9) arrow(tip, norm(sub(tip, p2)), n); const sd = Math.sign(dot(sub(p2, tip), x)) || 1, L = add(p2, mul(x, sd * h * .8)); seg(p2, L);
+    text(s, add(L, mul(x, sd * (h * .3 + tw / 2))), x, n); }
+  return {S, Tr, X}; }
+const txtTex = new Map();
+function textMesh(s, col) { const key = s + '|' + col; let tx = txtTex.get(key);
+  if (!tx) { const cv_ = document.createElement('canvas'), cx = cv_.getContext('2d'); cx.font = TXT_FONT; const w = Math.ceil(cx.measureText(s).width) + 8; cv_.width = w; cv_.height = Math.ceil(TXT_PX * 1.3);
+    const c2 = cv_.getContext('2d'); c2.font = TXT_FONT; c2.textBaseline = 'middle'; c2.fillStyle = col; c2.fillText(s, 4, cv_.height / 2 + 2); tx = new T.CanvasTexture(cv_); tx.encoding = T.sRGBEncoding; tx.userData = {w: cv_.width, h: cv_.height}; txtTex.set(key, tx); }
+  return tx; }
+// The 3D objects of a dimension: lines, filled arrows and texts lying in its plane; pick lines for the mouse
+function dimObjects(o, col) { const {S, Tr, X} = dimGeom(o), c = '#' + new T.Color(col).getHexString(), out = [], pick = [];
+  if (S.length) { out.push(fatSegs(S.reduce((a, q, i) => (i % 2 ? a[a.length - 1].push(...q) : a.push([...q]), a), []), c)); pick.push(...S); }
+  if (Tr.length) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(Tr.flat(), 3)); out.push(new T.Mesh(g, new T.MeshBasicMaterial({color: c, side: T.DoubleSide}))); }
+  for (const t of X) { const tx = textMesh(t.s, c), H = t.h * 1.3, W = H * tx.userData.w / tx.userData.h, n = cross(t.x, t.y);
+    const m = new T.Mesh(new T.PlaneGeometry(W, H), new T.MeshBasicMaterial({map: tx, transparent: true, side: T.DoubleSide, depthWrite: false}));
+    m.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...t.x), new T.Vector3(...t.y), new T.Vector3(...n))); m.position.set(...t.c); out.push(m);
+    const cr = (a, b) => add(t.c, add(mul(t.x, a * W / 2), mul(t.y, b * H / 2))); pick.push(cr(-1, -1), cr(1, 1), cr(-1, 1), cr(1, -1), cr(-1, -1), cr(1, -1), cr(-1, 1), cr(1, 1)); }
+  return {out, pick}; }
+const dimPrev = new T.Group(); helpers.add(dimPrev);
+function showDimPrev(o) { dimPrev.children.slice().forEach(x => { dimPrev.remove(x); dispose(x); }); if (o) dimObjects(o, 0xffd27a).out.forEach(x => { x.renderOrder = 30; dimPrev.add(x); }); req(); return []; }
+// the construction plane of the view the points are picked in
+const cplane = () => { const p = pickPane || active; return {n: p.n.slice(), e1: p.e1.slice(), e2: p.e2.slice()}; };
+async function dimCmd(k) {
+  const cp = cplane(), n = cp.n, two = async (m1, m2) => { const a = await getPoint(m1); if (!a) return null; const b = await getPoint(m2, {from: a}); return b && [a, b]; };
+  const loc = (mk, msg) => getPoint(msg, {preview: q => showDimPrev(mk(q))}).finally(() => showDimPrev(null));
+  let o = null;
+  if (k === 'lin' || k === 'ali') { const ab = await two('Premier point de la cote', 'Second point de la cote'); if (!ab) return; const [a, b] = ab;
+    const mk = q => { if (k === 'ali') return mkDim('ali', [a, b, q, add(a, n)]);
+      const w = sub(q, mul(add(a, b), .5)), ax = Math.abs(dot(w, cp.e2)) >= Math.abs(dot(w, cp.e1)) ? cp.e1 : cp.e2; // dragged up or down: horizontal, sideways: vertical
+      return mkDim('lin', [a, b, q, add(a, n), add(a, ax)]); };
+    const q = await loc(mk, 'Emplacement de la ligne de cote'); if (!q) return; o = mk(q); }
+  else if (k === 'ang') { const c = await getPoint('Sommet de l’angle'); if (!c) return; const a = await getPoint('Point sur la première ligne', {from: c}); if (!a) return;
+    const b = await getPoint('Point sur la seconde ligne', {from: c}); if (!b) return; const mk = q => mkDim('ang', [c, a, b, q, add(c, n)]);
+    const q = await loc(mk, 'Emplacement de l’arc de cote'); if (!q) return; o = mk(q); }
+  else if (k === 'rad' || k === 'dia') { const L = await selectObjs(isGeoCrv, 'un cercle ou un arc'); if (!L) return; const C = L[0], f = circleOf(C);
+    if (!f) return hint('Cette courbe n’est pas un cercle ou un arc.', 'err'); const mk = q => mkDim(k, [f.c, add(f.c, mul(f.u, f.r)), q, add(f.c, f.n)]);
+    const q = await loc(mk, 'Emplacement du texte'); if (!q) return; o = mk(q); }
+  else if (k === 'txt' || k === 'lead') { const a = await getPoint(k === 'txt' ? 'Position du texte' : 'Pointe de la flèche'); if (!a) return;
+    let b = a; if (k === 'lead') { b = await getPoint('Position du texte', {from: a}); if (!b) return; }
+    const t = await ask('text', 'Texte', {def: k === 'txt' ? prefs.dimTxt || 'Texte' : prefs.dimTxt || 'Note'}); if (t === null) return; prefs.dimTxt = t;
+    o = k === 'txt' ? mkDim('txt', [a, add(a, n), add(a, cp.e1)], {t}) : mkDim('lead', [a, b, add(b, n), add(b, cp.e1)], {t}); }
+  if (o) add1(o, `${DIM_NAME[k]} ajoutée${o.dim.t ? '' : ' : ' + dimValue(o)}.`); }
+const dimValue = o => dimGeom(o).X[0]?.s ?? '';
+// a circle through three points of the curve, if the curve lies on it (circle or arc)
+function circleOf(C) { const A = crvAt(C, 0), B = crvAt(C, .37), Cc = crvAt(C, .71), ab = sub(B, A), ac = sub(Cc, A), n = norm(cross(ab, ac)); if (!isFinite(n[0])) return null;
+  const c = add(A, mul(add(mul(cross(n, ab), dot(ac, ac)), mul(cross(ac, n), dot(ab, ab))), 1 / (2 * dot(cross(ab, ac), n) * len(cross(ab, ac)) / len(cross(ab, ac))))), r = dist(c, A);
+  for (let i = 0; i <= 24; i++) if (Math.abs(dist(crvAt(C, i / 24), c) - r) > Math.max(1e-5, r * 1e-3)) return null;
+  return {c, r, n, u: norm(sub(A, c))}; }
+defCmd('Dim', ['Cote', 'CoteLinéaire', 'Coter'], 'Cote linéaire horizontale ou verticale dans le plan de construction (selon où vous placez la ligne)', () => dimCmd('lin'));
+defCmd('DimAligned', ['CoteAlignée', 'CoteAlignee'], 'Cote alignée sur les deux points', () => dimCmd('ali'));
+defCmd('DimAngle', ['CoteAngle', 'CoteAngulaire'], 'Cote d’angle : sommet, un point sur chaque ligne, puis l’arc', () => dimCmd('ang'));
+defCmd('DimRadius', ['CoteRayon'], 'Cote de rayon d’un cercle ou d’un arc', () => dimCmd('rad'));
+defCmd('DimDiameter', ['CoteDiamètre', 'CoteDiametre'], 'Cote de diamètre d’un cercle ou d’un arc', () => dimCmd('dia'));
+defCmd('Text', ['Texte', 'TextObject'], 'Texte posé dans le plan de construction', () => dimCmd('txt'));
+defCmd('Leader', ['Repère', 'Repere', 'Flèche', 'Annotation'], 'Repère : flèche et texte', () => dimCmd('lead'));
+defCmd('DimStyle', ['StyleCote', 'StyleDeCote', 'TailleTexte'], 'Hauteur du texte des cotes (nouvelles cotes et cotes sélectionnées)', () => {
+  card('DimStyle', 'Hauteur du texte et des flèches, en mètres (0,05 = 5 cm, pour une voiture vue en entier).', [['dimH', 'Hauteur du texte (m)', 'number']], () => {
+    const L = selObjs.map(byId).filter(o => o && o.dim); L.forEach(o => { o.dim.h = +prefs.dimH || .05; refresh(o, true); }); closeCard();
+    if (L.length) record(`Hauteur de texte ${fmtNum(prefs.dimH)} m pour ${L.length} cote(s).`); else hint(`Nouvelles cotes : texte de ${fmtNum(prefs.dimH)} m.`, 'ok'); }, 'Appliquer'); }, {norepeat: true});
+// Measures: the answer in the status line (and in the command history), nothing is added to the model
+const say = m => hint(m, 'ok');
+defCmd('Distance', ['Mesurer', 'MesureDistance'], 'Distance entre deux points (et ses écarts en X, Y, Z)', async () => { const a = await getPoint('Premier point'); if (!a) return;
+  const b = await getPoint('Second point', {from: a}); if (!b) return; const d = sub(b, a);
+  say(`Distance ${fmtLen(len(d))} mm · ΔX ${fmtLen(d[0])} · ΔY ${fmtLen(d[1])} · ΔZ ${fmtLen(d[2])} mm`); });
+defCmd('Angle', ['MesureAngle'], 'Angle entre deux lignes : sommet, puis un point sur chaque ligne', async () => { const c = await getPoint('Sommet'); if (!c) return;
+  const a = await getPoint('Point sur la première ligne', {from: c}); if (!a) return; const b = await getPoint('Point sur la seconde ligne', {from: c, preview: q => [a, c, q]}); if (!b) return;
+  const x = norm(sub(a, c)), y = norm(sub(b, c)), t = Math.acos(clamp(dot(x, y), -1, 1)) * 180 / Math.PI; say(`Angle ${fmtDeg(t)} (supplément ${fmtDeg(180 - t)})`); });
+const crvLength = (o, N = 512) => { let L = 0, q0 = crvAt(o, 0); for (let i = 1; i <= N; i++) { const q = crvAt(o, i / N); L += dist(q0, q); q0 = q; } return L; };
+defCmd('Length', ['Longueur'], 'Longueur des courbes sélectionnées', async () => { const L = await selectObjs(isGeoCrv, 'les courbes à mesurer'); if (!L) return;
+  const v = L.map(o => crvLength(o)); say(L.length === 1 ? `Longueur ${fmtLen(v[0])} mm` : `Longueur totale ${fmtLen(v.reduce((a, b) => a + b, 0))} mm (${L.length} courbes)`); });
+defCmd('Radius', ['Rayon', 'MesureRayon', 'RayonCourbure'], 'Rayon d’un cercle, d’un arc, ou rayon de courbure d’une courbe au point cliqué', async () => {
+  const L = await selectObjs(isGeoCrv, 'une courbe'); if (!L) return; const C = L[0], f = circleOf(C); if (f) return say(`Rayon ${fmtLen(f.r)} mm · diamètre ${fmtLen(2 * f.r)} mm`);
+  const q = await getPoint('Point sur la courbe'); if (!q) return; let bt = 0, bd = Infinity; for (let i = 0; i <= 400; i++) { const d = dist(crvAt(C, i / 400), q); if (d < bd) { bd = d; bt = i / 400; } }
+  const e = 1e-3, t = clamp(bt, e, 1 - e), p0 = crvAt(C, t - e), p1 = crvAt(C, t), p2 = crvAt(C, t + e), d1 = mul(sub(p2, p0), 1 / (2 * e)), d2 = mul(add(sub(p2, mul(p1, 2)), p0), 1 / (e * e));
+  const k = len(cross(d1, d2)) / Math.pow(len(d1), 3); say(k < 1e-9 ? 'Courbure nulle ici (ligne droite).' : `Rayon de courbure ${fmtLen(1 / k)} mm au point le plus proche`); });
+defCmd('Area', ['Aire', 'Surface2', 'MesureAire'], 'Aire des surfaces sélectionnées (parties gardées des surfaces découpées)', async () => { const L = await selectObjs(isSrf, 'les surfaces à mesurer'); if (!L) return;
+  let A = 0; for (const o of L) { const {t} = surfData(o, false), P = t.pos, I = t.idx; for (let i = 0; i < I.length; i += 3) { const a = [P[3 * I[i]], P[3 * I[i] + 1], P[3 * I[i] + 2]], b = [P[3 * I[i + 1]], P[3 * I[i + 1] + 1], P[3 * I[i + 1] + 2]], c = [P[3 * I[i + 2]], P[3 * I[i + 2] + 1], P[3 * I[i + 2] + 2]]; A += len(cross(sub(b, a), sub(c, a))) / 2; } }
+  say(`Aire ${+(A).toFixed(4)} m² (${+(A * 1e4).toFixed(1)} cm²)${L.length > 1 ? ` · ${L.length} surfaces` : ''}`); });
+defCmd('EvaluatePt', ['Coordonnées', 'Coordonnees', 'Point', 'InfoPoint'], 'Coordonnées d’un point', async () => { const q = await getPoint('Point à mesurer'); if (!q) return;
+  say(`X ${fmtLen(q[0])} · Y ${fmtLen(q[1])} · Z ${fmtLen(q[2])} mm`); });
 
 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
@@ -3870,7 +4003,7 @@ addEventListener('keydown', e => {
     if (code === 'Numpad5') { e.preventDefault(); return toggleProj(active); } }
   if (inCmd) {
     const acOpen = acEl.classList.contains('show');
-    if (k === 'Enter' || k === ' ') { e.preventDefault(); return doEnter(); }
+    if (k === 'Enter' || (k === ' ' && pending?.kind !== 'text')) { e.preventDefault(); return doEnter(); } // a text being typed keeps its spaces
     if (k === 'Tab' && acOpen) { e.preventDefault(); const c = acList[acIdx]; cmdIn.value = ''; closeAC(); return runCmd(c.name); }
     if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); if (acOpen) return moveAC(k === 'ArrowDown' ? 1 : -1);
       if (cmdHist.length) { histI = clamp(histI + (k === 'ArrowUp' ? -1 : 1), 0, cmdHist.length); cmdIn.value = cmdHist[histI] || ''; } return; }
@@ -4009,6 +4142,7 @@ function toggleProj(p, quiet) { if (!quiet) p.autoOrtho = false; const t = p.ctl
 // The cube, drawn in SVG from the camera's orientation (only when it has turned)
 const SVGNS = 'http://www.w3.org/2000/svg', CUBE_F = [['top', [0, 0, 1]], ['bottom', [0, 0, -1]], ['front', [0, -1, 0]], ['back', [0, 1, 0]], ['right', [1, 0, 0]], ['left', [-1, 0, 0]]];
 for (const p of Object.values(panes)) {
+  if (!isPersp(p)) continue; // the cube is in the Perspective view only (the keypad works in every view)
   const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('class', 'vcube'); svg.setAttribute('viewBox', '-60 -60 120 120'); svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', `Cube de vues ${p.name}`);
   p.el.appendChild(svg); p.cube = svg;
   svg.addEventListener('pointerdown', e => { const f = e.target.closest('[data-v]'); if (!f) return; e.stopPropagation(); e.preventDefault(); setActive(p); setPaneView(p, f.dataset.v); });
@@ -4171,7 +4305,7 @@ $('#bpbox').addEventListener('change', e => { const t = e.target;
 
 /* =================== EXPORT =================== */
 function expandSym() { const out = [];
-  for (const o of objs) { if (!shown(o)) continue; out.push(o);
+  for (const o of objs) { if (!shown(o) || o.dim) continue; out.push(o); // annotations are not geometry
     if (o.sym) { const c = symHalf(o); c.name += ' sym'; out.push(c); } }
   return out; }
 function toIGES() {
@@ -4590,6 +4724,20 @@ const IC = (() => {
     cylinder: `<path d="M5 6v12a7 2.6 0 0 0 14 0V6" ${SRF}/><ellipse cx="12" cy="6" rx="7" ry="2.6" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/>`,
     carbase: '<path d="M2 15.5c0-2 1-3 3-3.4l3.6-3.4c1-.9 2.2-1.2 3.6-1.2h2.6c1.4 0 2.6.6 3.4 1.6l2.2 2.9c1.2.2 1.6 1 1.6 2.2v1.3z" fill="#b8302c" stroke="#ffb0a6" stroke-width=".9" stroke-linejoin="round"/><path d="M9.3 11.6l2.4-2.5h4l1.9 2.5z" fill="#9ed3ff" opacity=".8"/><circle cx="7" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/><circle cx="17.5" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/>',
     project: `<path d="M2 20.5c4-3.2 15-3.2 20 0l-2.6-6.6c-4.4-2.2-10.4-2.2-14.8 0z" ${SRF}/><path d="M5.8 16.6c3.4-1.7 9-1.7 12.4 0" fill="none" stroke="#ffd27a" stroke-width="1.7" stroke-linecap="round"/><path d="M5.8 3.6c3.4-1.7 9-1.7 12.4 0" ${L}/><path d="M7.5 5v7.6m9-7.6v7.6" fill="none" stroke="#fff" stroke-width="1.1" stroke-dasharray="1.6 1.3"/><path d="M5.6 11l1.9 2.2 1.9-2.2m5.2 0l1.9 2.2 1.9-2.2" fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`,
+    dim: `<path d="M4 9v11M20 9v11M4 14h16" ${L}/><path d="M4 14l3-1.6v3.2zM20 14l-3-1.6v3.2z" fill="currentColor"/><path d="M8 4h8" ${L} stroke="#ffd27a"/>`,
+    dimaligned: `<path d="M3 15l7-11M14 21l7-11M5.5 18.5l11-14.5" ${L}/><path d="M5.5 18.5l.5-3.4 2.4 1.8zM16.5 4l-.5 3.4-2.4-1.8z" fill="currentColor"/>`,
+    dimangle: `<path d="M4 20h16M4 20L15 5" ${L}/><path d="M13 20a9 9 0 0 0-2.6-6.6" ${L} stroke="#ffd27a"/><text x="15.5" y="15" font-size="6" fill="currentColor" font-family="sans-serif">°</text>`,
+    dimradius: `<circle cx="10" cy="13" r="7.5" ${L}/><path d="M10 13l5.3-5.3L20 3" ${L} stroke="#ffd27a"/><text x="2" y="7" font-size="7" font-weight="bold" fill="currentColor" font-family="sans-serif">R</text>`,
+    dimdiameter: `<circle cx="12" cy="12" r="8" ${L}/><path d="M6.3 17.7L17.7 6.3" ${L} stroke="#ffd27a"/><text x="1" y="7" font-size="7" font-weight="bold" fill="currentColor" font-family="sans-serif">Ø</text>`,
+    text: `<text x="2.5" y="17" font-size="11" font-weight="bold" fill="currentColor" font-family="sans-serif">TXT</text>`,
+    leader: `<path d="M4 20L13 9h8" ${L}/><path d="M4 20l1-4 2.5 2z" fill="currentColor"/><text x="11" y="7.5" font-size="6.5" fill="#ffd27a" font-family="sans-serif">abc</text>`,
+    dimstyle: `<text x="3" y="14" font-size="10" font-weight="bold" fill="currentColor" font-family="sans-serif">A</text><path d="M14 6v12M12 8l2-2 2 2M12 16l2 2 2-2" ${L} stroke="#ffd27a"/>`,
+    distance: `<path d="M4 18L20 6" ${L} stroke-dasharray="2 2"/>${pts([[4, 18], [20, 6]])}<text x="2" y="9" font-size="6.5" fill="#ffd27a" font-family="sans-serif">mm</text>`,
+    angle: `<path d="M4 19h15M4 19l9-12" ${L}/><path d="M10 19a6 6 0 0 0-2.2-4.7" fill="none" stroke="#ffd27a" stroke-width="1.5"/>${pts([[4, 19]])}`,
+    length: `<path d="M3 17c4-9 9 3 18-8" ${L} stroke="#ffd27a"/><path d="M3 21h18M3 19.5v3M21 19.5v3" ${L}/>`,
+    radius: `<path d="M3 20a17 17 0 0 1 17-17" ${L} stroke="#ffd27a"/><path d="M20 20L8 8" ${L}/>${pts([[20, 20]])}`,
+    area: `<path d="M4 18L7 6l13 2-3 11z" fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1"/><text x="7.5" y="15.5" font-size="7" fill="#fff" font-family="sans-serif">m²</text>`,
+    evaluatept: `<path d="M12 3v18M3 12h18" ${L} stroke-opacity=".5"/>${pts([[12, 12]])}<text x="13.5" y="9" font-size="6" fill="#ffd27a" font-family="sans-serif">xyz</text>`,
     dupedge: `<path d="M3 19C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 19C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="2.4" stroke-linecap="round"/><path d="M9 21C12 14 12 10 10 6" fill="none" stroke="#ffd27a" stroke-width="1.4" stroke-dasharray="2 1.6"/>`,
     breakhistory: `<path d="M3 18C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 18C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="1.5"/><path d="M14 8l6 6m0-6l-6 6" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>`,
     loft: `<path d="M4 19C6 14 6 9 4 5L20 3c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M4 19C6 14 6 9 4 5M12 20c1.8-5 1.8-11 0-16.5M20 21c1.6-7 1.6-13 0-18" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
@@ -4662,7 +4810,7 @@ IC.curvatureanalysis = IC.curvature;
 IC.setdisplaymode = IC.display;
 IC.pointson = IC.points;
 IC['!esc'] = IC.select;
-const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
+const TLBL = {Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
   DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
@@ -4678,6 +4826,8 @@ const SIDEBAR = [
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
   {t: 'Courbes depuis des objets', m: 'Project', r: 'DupEdge', f: ['Project', 'DupEdge', 'BreakHistory']},
+  {t: 'Cotes', m: 'Dim', r: 'DimAligned', f: ['Dim', 'DimAligned', 'DimAngle', 'DimRadius', 'DimDiameter', 'Text', 'Leader', 'DimStyle']},
+  {t: 'Mesures', m: 'Distance', r: 'Length', f: ['Distance', 'Angle', 'Length', 'Radius', 'Area', 'EvaluatePt']},
   {m: 'Circle'}, {m: 'Plane'},
   0,
   {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
