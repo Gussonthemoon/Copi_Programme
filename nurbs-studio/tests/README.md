@@ -14,7 +14,8 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t70 : cube de vues et pavé numérique ; t71 : échelle du gumball ; t72 : DupEdge ; t73 : Ctrl+gumball et arcs de rotation ;
   t74 : rotation au gumball, pivot, axes qui suivent la pièce et rapporteur ;
   t75 : vue Perspective, projection parallèle automatique en vue de face et retour en perspective en tournant ;
-  t76 : cotes, textes, repères et mesures).
+  t76 : cotes, textes, repères et mesures ;
+  t77 : Make2D, mise en plan avec lignes cachées et export PDF/AI/SVG, vérifié avec pdfinfo et pdftotext).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).
