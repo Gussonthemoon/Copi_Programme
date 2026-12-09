@@ -30,6 +30,9 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t86 : revue au stylet (remarques avec leur vue, texte, gomme, Make2D, sauvegarde ; zone entourée qui répond ;
   mesure : cote et rayon ; gestes entourer, V, pont, flèche, zigzag, gribouillis ; mini tutos, guide, barre latérale)).
   Les traits sont de vrais événements `pointer` de type `pen` avec pression (`penlib.js`).
+  t87 : barre du haut (menus Fichier et Vue à la souris et au clavier, fichiers récents gardés en copie,
+  Enregistrer sous, Quitter ; onglets façon Rhino avec tous leurs outils, repli, barre de gauche masquable ;
+  points roses des icônes de points de contrôle).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
   générés par `python3 genbig.py 25 big25.step` (25 Mo, copies de `out214.step`).

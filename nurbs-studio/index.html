@@ -18,7 +18,9 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
-#app{display:grid;grid-template:44px 36px minmax(0,1fr) 28px/80px minmax(0,1fr) 272px;height:100vh;height:100dvh}
+#app{display:grid;grid-template:44px auto 36px minmax(0,1fr) 28px/80px minmax(0,1fr) 272px;height:100vh;height:100dvh}
+#app>header{grid-row:1}#ribbon{grid-row:2}#cmdbar{grid-row:3}#left,#vp,#right{grid-row:4}#app>footer{grid-row:5}
+#app.noleft{grid-template-columns:0 minmax(0,1fr) 272px}#app.noleft #left{visibility:hidden;padding:0;border:0;overflow:hidden}
 #cmdbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 10px;background:#181b1f;border-bottom:1px solid var(--line);position:relative;z-index:6}
 #cmdprompt{white-space:nowrap;font-size:12.5px;max-width:62%;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
 #cmdprompt .def{color:var(--acc)}#cmdprompt .opts{color:var(--mut)}
@@ -182,8 +184,8 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 .row .b.sm{padding:3px 7px;font-size:11.5px;min-height:26px}
 @media(max-width:900px){
  body{overflow:auto}
- #app{grid-template:44px 36px 62vh auto auto 28px/minmax(0,1fr);height:auto}
- #vp{grid-row:3}#left{grid-row:4;border:0;border-top:1px solid var(--line)}#right{grid-row:5;border:0;border-top:1px solid var(--line)}
+ #app,#app.noleft{grid-template:44px auto 36px 62vh auto auto 28px/minmax(0,1fr);height:auto}
+ #vp{grid-row:4}#left{grid-row:5;border:0;border-top:1px solid var(--line)}#right{grid-row:6;border:0;border-top:1px solid var(--line)}#app>footer{grid-row:7}
  #cmdprompt{max-width:45%}
  .sbar{grid-template-columns:repeat(auto-fill,32px);justify-content:start}.sbar .sep{display:none}
 }
@@ -195,6 +197,16 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 #tuto .mut,#opts .mut{color:var(--mut)}svg.penov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
 #penTip{position:fixed;z-index:30;pointer-events:none;background:#111c;color:#fff;font-size:11px;padding:3px 7px;border-radius:5px;white-space:nowrap}
 #opts .gest{display:flex;flex-direction:column;gap:6px;margin-top:6px}#opts .gest>div{display:flex;gap:8px;align-items:center;font-size:12px}#opts .row.nt{display:grid;grid-template-columns:16px 1fr auto auto;gap:4px;align-items:center}#opts .row.nt input{width:100%}
+#tabs{display:flex;gap:1px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:none;align-self:stretch;align-items:stretch}
+#tabs .tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:0 10px;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+#tabs .tab:hover{color:var(--ink);background:var(--pan2)}#tabs .tab.on{color:var(--ink);border-bottom-color:var(--acc)}#tabs .tab:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2);border-color:var(--acc)}header .ib{padding:4px;min-width:32px;display:grid;place-items:center}header .ib svg{width:20px;height:20px}
+#ribbon{grid-column:1/-1;display:flex;align-items:center;gap:2px;padding:3px 10px;background:#181b1f;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin;min-width:0}
+#ribbon.fold{padding:0;border:0;height:0;overflow:hidden}#ribbon .tb{width:34px;height:34px;flex:none}#ribbon .sep{width:1px;height:24px;background:var(--line);margin:0 5px;flex:none}
+#menu{position:fixed;z-index:40;min-width:250px;max-height:calc(100vh - 60px);overflow-y:auto;background:var(--pan);border:1px solid #3a4148;border-radius:8px;padding:4px;box-shadow:0 10px 28px #000a}
+#menu[hidden]{display:none}#menu .mi{display:flex;justify-content:space-between;gap:18px;width:100%;background:none;border:0;color:var(--ink);padding:6px 10px;border-radius:5px;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+#menu .mi:hover,#menu .mi:focus{background:var(--acc2);outline:none}#menu .mi.dis{color:var(--mut);cursor:default}#menu .mi.sub{padding-left:22px}#menu .mi span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#menu kbd{color:var(--mut);font:11px/1.6 ui-monospace,Menlo,Consolas,monospace}#menu .msep{height:1px;background:var(--line);margin:4px 6px}#menu .mhead{font-size:11px;color:var(--mut);padding:5px 10px 2px}#menu .ck{display:inline-block;width:1.15em}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -202,26 +214,17 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 <div id="app">
 <header>
   <h1>Atelier <b>NURBS</b></h1>
-  <button class="b" data-run="New">Nouveau</button>
-  <button class="b" data-run="Open">Ouvrir…</button>
-  <button class="b" data-run="Save">Enregistrer</button>
-  <button class="b" data-run="Import">Importer…</button>
-  <button class="b" data-run="Export">Exporter…</button>
+  <button type="button" class="b mb" data-menu="file" aria-haspopup="menu" aria-expanded="false">Fichier</button>
+  <button type="button" class="b mb" data-menu="view" aria-haspopup="menu" aria-expanded="false">Vue</button>
   <span class="sep"></span>
-  <button class="b" data-run="Undo">Annuler</button>
-  <button class="b" data-run="Redo">Rétablir</button>
+  <button type="button" class="b ib" data-run="Undo" aria-label="Annuler" title="Annuler (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
+  <button type="button" class="b ib" data-run="Redo" aria-label="Rétablir" title="Rétablir (Ctrl+Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H10a6 6 0 0 0 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -3)"/></svg></button>
   <span class="sep"></span>
-  <div class="seg" id="viewseg">
-    <button class="b on" data-view="quad" title="4View">4 vues</button>
-    <button class="b" data-view="top" title="Ctrl+F1">Top</button>
-    <button class="b" data-view="front" title="Ctrl+F2">Front</button>
-    <button class="b" data-view="right" title="Ctrl+F3">Right</button>
-    <button class="b" data-view="persp" title="Ctrl+F4">Persp.</button>
-  </div>
-  <span class="sep"></span>
-  <button class="b" data-run="ZoomExtents">Cadrer</button>
-  <button class="b" data-run="Help" title="F1 — souris, clavier, commandes">?</button>
+  <nav id="tabs" role="tablist" aria-label="Onglets d’outils"></nav>
+  <button type="button" class="b" data-run="Help" title="F1 — souris, clavier, commandes">?</button>
 </header>
+<div id="ribbon" role="toolbar" aria-label="Outils"></div>
+<div id="menu" role="menu" aria-label="Menu" hidden></div>
 <div id="cmdbar">
   <label for="cmdin" id="cmdprompt">Commande</label>
   <div id="cmdwrap"><input id="cmdin" type="text" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="ac"><div id="ac" role="listbox"></div></div>
@@ -6187,7 +6190,10 @@ function showHelp() {
 }
 $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const mode2 = fileMode; fileMode = 'open';
   hint(`Lecture de ${f.name}…`);
-  f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(async t => {
+  f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(t => { recentAdd(f.name, t); return loadSceneText(f.name, t, mode2); }); });
+// A scene (.json) or a STEP file read as text: opened (replaces the scene) or imported (added to it)
+async function loadSceneText(name, t, mode2) {
+  { const f = {name};
     if (/\.(step|stp)$/i.test(f.name) || /^\s*ISO-10303-21/.test(t)) { try {
       const r = await fromSTEP(t, prefs.stepUp === 'Z', (i, n) => hint(`Lecture de ${f.name} : face ${i} sur ${n}…`));
       if (!r.objs.length) return hint('Aucune géométrie prise en charge dans ce fichier.' + (Object.keys(r.skipped).length ? ' Types ignorés : ' + Object.keys(r.skipped).join(', ') : ''), 'err');
@@ -6211,7 +6217,7 @@ $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.ta
       if (mode2 === 'open') { objs = d.objs; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; adoptLayers(objs); selObjs = []; pointsOn.clear(); drawNotes(); }
       else { const map = mergeLayers(Array.isArray(d.layers) ? d.layers : []), L = cloneObjs(d.objs); L.forEach(o => o.layer = map.get(o.layer) ?? curLayer); adoptLayers(L); objs.push(...L); selObjs = L.map(o => o.id); }
       selCV.clear(); refreshAll(); record(mode2 === 'open' ? 'Scène ouverte.' : 'Scène importée.'); frame(); }
-    catch (err) { hint('Fichier non reconnu : attendu un .json enregistré par Atelier NURBS ou un .step.', 'err'); } }); });
+    catch (err) { hint('Fichier non reconnu : attendu un .json enregistré par Atelier NURBS ou un .step.', 'err'); } } }
 
 /* =================== WIRING =================== */
 document.addEventListener('click', e => {
@@ -6226,6 +6232,7 @@ const IC = (() => {
   const SRF = 'fill="#3d7cc4" stroke="#9cc8f2" stroke-width="1.1" stroke-linejoin="round"';
   const pt = (x, y) => `<rect x="${x - 1.6}" y="${y - 1.6}" width="3.2" height="3.2" fill="#fff" stroke="#15181b" stroke-width=".7"/>`;
   const pts = a => a.map(([x, y]) => pt(x, y)).join('');
+  const cvp = a => a.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.9" fill="#ff4fa3" stroke="#15181b" stroke-width=".6"/>`).join(''); // pink dots: control points (white squares: points the curve passes through)
   const EYE = '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/>';
   const ARR = '<path d="M14 13l7 3-3 1.2L16.8 21z" fill="#fff" stroke="#15181b" stroke-width=".8" stroke-linejoin="round"/>';
   const SWAP = '<path d="M15 2.5h5v5M20 2.5l-4.5 4.5M9 21.5H4v-5M4 21.5l4.5-4.5" fill="none" stroke="#7fd6ff" stroke-width="1.6" stroke-linecap="round"/>';
@@ -6240,12 +6247,12 @@ const IC = (() => {
     selnone: arrow(-2, 2, .8) + '<path d="M13 4l7 7M20 4l-7 7" stroke="#e5484d" stroke-width="2" stroke-linecap="round"/>',
     selcrv: arrow(-2, 2, .8) + `<path d="M12 11c2-7 6-7 9-5" ${L} stroke="#ffd27a"/>`,
     selsrf: arrow(-2, 2, .8) + `<path d="M12 4h9l-1 7h-9z" ${SRF}/>`,
-    selpt: arrow(-2, 2, .8) + pts([[14, 5], [19, 5], [14, 10], [19, 10]]),
-    points: `<path d="M3 17C7 5 15 21 21 7" ${L}/><path d="M3 17L7 6l7 13 7-12" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/>` + pts([[3, 17], [7, 6], [14, 19], [21, 7]]),
-    pointsoff: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + pts([[3, 17], [7, 6], [14, 19], [21, 7]]) + no,
+    selpt: arrow(-2, 2, .8) + cvp([[14, 5], [19, 5], [14, 10], [19, 10]]),
+    points: `<path d="M3 17C7 5 15 21 21 7" ${L}/><path d="M3 17L7 6l7 13 7-12" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/>` + cvp([[3, 17], [7, 6], [14, 19], [21, 7]]),
+    pointsoff: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + cvp([[3, 17], [7, 6], [14, 19], [21, 7]]) + no,
     line: `<path d="M4 19L20 5" ${L}/>` + pts([[4, 19], [20, 5]]),
     polyline: `<path d="M3 19l5-12 5 9 4-11 4 7" ${L}/>` + pts([[3, 19], [8, 7], [13, 16], [17, 5], [21, 12]]),
-    curve: `<path d="M3 18L8 4l8 17 5-14" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/><path d="M3 18C6 8 9 6 12 12s6 5 9-5" ${L}/>` + pts([[3, 18], [8, 4], [16, 21], [21, 7]]),
+    curve: `<path d="M3 18L8 4l8 17 5-14" fill="none" stroke="#9aa6b2" stroke-width=".9" stroke-dasharray="2 1.5"/><path d="M3 18C6 8 9 6 12 12s6 5 9-5" ${L}/>` + cvp([[3, 18], [8, 4], [16, 21], [21, 7]]),
     interpcrv: `<path d="M3 17C5 7 9 6 12 12s6 6 9-4" ${L}/>` + pts([[3, 17], [7.5, 8.5], [12, 12], [16.5, 15.5], [21, 8]]),
     circle: `<circle cx="12" cy="12" r="8" ${L}/>` + pt(12, 12),
     plane: `<path d="M3 17l5-10h13l-5 10z" ${SRF}/>` + pts([[3, 17], [21, 7]]),
@@ -6297,7 +6304,7 @@ const IC = (() => {
     undo: '<path d="M8 6L3.5 10.5 8 15" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 10.5h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     redo: '<path d="M16 6l4.5 4.5L16 15" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 10.5H10a6 6 0 0 0 0 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     dir: `<path d="M3 17C7 7 13 7 19 9" ${L}/><path d="M15.5 5.5L20 9l-4.5 3" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
-    rebuild: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + pts([[3, 17], [6, 10.6], [9, 10.5], [12, 13], [15, 14.6], [18, 12], [21, 7]]),
+    rebuild: `<path d="M3 17C7 5 15 21 21 7" ${L}/>` + cvp([[3, 17], [6, 10.6], [9, 10.5], [12, 13], [15, 14.6], [18, 12], [21, 7]]),
     insertknot: `<path d="M3 18l3-12h15l-3 12z" ${SRF}/><path d="M13.5 6l-3 12" stroke="#ffd27a" stroke-width="1.8"/>` + pts([[13.5, 6], [12, 12], [10.5, 18]]),
     swapuv: `<path d="M5 19V5m-2.5 2.5L5 5l2.5 2.5" fill="none" stroke="#ff8f6b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 19h14m-2.5-2.5L19 19l-2.5 2.5" fill="none" stroke="#7fd6ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 14c1-3 3-4 5-4m-1.6-1.5L15 10l-1.4 1.6" fill="none" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>`,
     move: '<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5" fill="none" stroke="#ffd27a" stroke-width="1.6" stroke-linecap="round"/>',
@@ -6345,12 +6352,12 @@ const IC = (() => {
     fitcrv: `<path d="M3 17C7 6 15 20 21 7" ${L} stroke="#ffd27a"/>` + pts([[3, 16], [6, 10], [9, 9], [12, 13], [15, 15], [18, 11], [21, 8]]),
     changedegree: `<path d="M3 18C8 3 15 21 21 6" ${L}/><text x="13" y="9" font-size="8" font-weight="bold" fill="#ffd27a" font-family="sans-serif">3</text>`,
     fair: `<path d="M3 16C7 6 12 6 14 11c1 2 2 1 2.5-.5S18 7 21 7" ${L}/><path d="M3 18C7 9 15 9 21 9" ${L} stroke="#7fd6ff"/>`,
-    setpt: `<path d="M3 17L9 5l6 12 6-12" fill="none" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M2 12h20" stroke="#ffd27a" stroke-width="1.3"/>` + pts([[3, 12], [9, 12], [15, 12], [21, 12]]),
+    setpt: `<path d="M3 17L9 5l6 12 6-12" fill="none" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M2 12h20" stroke="#ffd27a" stroke-width="1.3"/>` + cvp([[3, 12], [9, 12], [15, 12], [21, 12]]),
     closecrv: `<path d="M8 19C3 16 3 7 9 5s11 1 11 7-6 8-9 7" ${L}/><path d="M8 19l3 0" stroke="#ffd27a" stroke-width="2" stroke-linecap="round"/>`,
     makeperiodic: `<ellipse cx="12" cy="12" rx="9" ry="7" ${L} stroke="#7fd6ff"/>` + pts([[3, 12], [12, 5], [21, 12], [12, 19]]),
-    insertcontrolpoint: `<path d="M3 18L9 5l12 13" fill="none" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M3 18C6 9 13 7 21 18" ${L}/>` + pts([[3, 18], [9, 5], [21, 18]]) + '<path d="M15 3v6M12 6h6" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round"/>',
+    insertcontrolpoint: `<path d="M3 18L9 5l12 13" fill="none" stroke="#9aa6b2" stroke-width="1" stroke-dasharray="2 1.5"/><path d="M3 18C6 9 13 7 21 18" ${L}/>` + cvp([[3, 18], [9, 5], [21, 18]]) + '<path d="M15 3v6M12 6h6" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round"/>',
     insertkink: `<path d="M3 18C6 9 9 8 12 9l5-6" ${L}/><path d="M12 9l9 10" ${L}/>${pt(12, 9)}<path d="M9.5 13.5l2.5-4.5 3 3.5" fill="none" stroke="#ffd27a" stroke-width="1.4"/>`,
-    removecontrolpoint: `<path d="M3 18C6 9 13 7 21 18" ${L}/>` + pts([[3, 18], [21, 18]]) + '<path d="M9 4l6 6M15 4l-6 6" stroke="#e5484d" stroke-width="1.8" stroke-linecap="round"/>',
+    removecontrolpoint: `<path d="M3 18C6 9 13 7 21 18" ${L}/>` + cvp([[3, 18], [21, 18]]) + '<path d="M9 4l6 6M15 4l-6 6" stroke="#e5484d" stroke-width="1.8" stroke-linecap="round"/>',
     removeknot: `<path d="M3 17C7 6 15 20 21 7" ${L}/><path d="M12 9v6" stroke="#ffd27a" stroke-width="1.8"/><path d="M8 3h8" stroke="#e5484d" stroke-width="2" stroke-linecap="round"/>`,
     tweencurves: `<path d="M3 20C8 14 14 18 21 10" ${L}/><path d="M3 4C8 2 14 8 21 4" ${L}/><path d="M3 9.5C8 6.5 14 11.5 21 6.5M3 15C8 10.5 14 15 21 8.3" fill="none" stroke="#ffd27a" stroke-width="1.1" stroke-dasharray="2 1.3"/>`,
     // Courbes depuis des objets
@@ -6420,9 +6427,19 @@ IC.tapeline = '<circle cx="7" cy="16" r="4.5" fill="none" stroke="currentColor" 
 IC.frenchcurve = '<path d="M3 19c7 0 12-4 15-13l3 1c-3 10-9 15-18 15z" fill="rgba(127,214,255,.25)" stroke="#7fd6ff" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 19c7 0 12-4 15-13" fill="none" stroke="#ff9d3c" stroke-width="2" stroke-linecap="round"/>';
 IC.markup = '<path d="M3 19h18" stroke="#c9ced6" stroke-width="1.5"/><ellipse cx="11" cy="13" rx="6" ry="4" fill="none" stroke="#ff4a3d" stroke-width="1.8"/><rect x="14" y="3" width="8" height="6" rx="1.5" fill="#ff4a3d"/><path d="M16 9l-1 2" stroke="#ff4a3d" stroke-width="1.5"/>';
 IC.gestures = '<path d="M3 8c0-4 7-5 7 0s-7 4-7 0z" fill="none" stroke="#b98cff" stroke-width="1.6"/><path d="M13 9l3 5 5-11" fill="none" stroke="#b98cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 20l3-4 3 4 3-4 3 4" fill="none" stroke="#b98cff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.new = '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 11v6M9 14h6" stroke="#3cc8b4" stroke-width="1.8" stroke-linecap="round"/>';
+IC.open = '<path d="M3 7V5h6l2 2h8v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 19l3-9h16l-3 9z" fill="#2f5f96" stroke="#9cc8f2" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 7v12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.save = '<path d="M4 4h13l3 3v13H4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 4v5h7V4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="7" y="13" width="10" height="7" rx="1" fill="#3cc8b4" opacity=".85"/>';
+IC.saveas = '<path d="M4 4h13l3 3v6M4 4v16h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 4v5h7V4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 21l1-3 5-5 2 2-5 5z" fill="#ffd27a" stroke="#ffd27a" stroke-width="1" stroke-linejoin="round"/>';
+IC.import = '<path d="M4 14v6h16v-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 3v11M8 10l4 4 4-4" fill="none" stroke="#3cc8b4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.export = '<path d="M4 14v6h16v-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 15V4M8 8l4-4 4 4" fill="none" stroke="#ffd27a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.cut = '<circle cx="7" cy="17" r="3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="17" r="3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 15L18 3M15 15L6 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.copytoclipboard = '<rect x="8" y="8" width="12" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 8V4H4v13h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+IC.paste = '<path d="M8 5H5v16h14V5h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="8" y="3" width="8" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" stroke="#3cc8b4" stroke-width="1.6" stroke-linecap="round"/>';
+IC.quit = '<path d="M10 4H4v16h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 8l4 4-4 4M18 12H9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
 IC.penguide = '<path d="M14.5 3.5l6 6L9 21H3v-6z" fill="#2a2e33" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.5 5.5l6 6" stroke="currentColor" stroke-width="1.3"/><circle cx="18" cy="18" r="4.5" fill="#3cc8b4"/><path d="M18 16v.1M18 17.5V20.5" stroke="#111" stroke-width="1.6" stroke-linecap="round"/>';
 IC.notesshow = '<ellipse cx="11" cy="13" rx="7" ry="5" fill="none" stroke="#ff4a3d" stroke-width="1.8"/><path d="M8 13h6" stroke="#ff4a3d" stroke-width="1.5"/>';
-const TLBL = {ElasticLine: 'Trait élastique', CharacterLine: 'Ligne de caractère', PushPull: 'Pousser / creuser', SketchSection: 'Dessiner la coupe voulue', SketchHighlight: 'Redessiner le reflet', Sketch: 'Trait juste', TapeLine: 'Ruban adhésif', FrenchCurve: 'Pistolet', Markup: 'Remarques', Gestures: 'Gestes', PenGuide: 'Guide du stylet', NotesShow: 'Afficher / masquer les remarques',
+const TLBL = {New: 'Nouveau', Open: 'Ouvrir', Save: 'Enregistrer', SaveAs: 'Enregistrer sous', Import: 'Importer', Export: 'Exporter', Cut: 'Couper', CopyToClipboard: 'Copier', Paste: 'Coller', Quit: 'Quitter', ElasticLine: 'Trait élastique', CharacterLine: 'Ligne de caractère', PushPull: 'Pousser / creuser', SketchSection: 'Dessiner la coupe voulue', SketchHighlight: 'Redessiner le reflet', Sketch: 'Trait juste', TapeLine: 'Ruban adhésif', FrenchCurve: 'Pistolet', Markup: 'Remarques', Gestures: 'Gestes', PenGuide: 'Guide du stylet', NotesShow: 'Afficher / masquer les remarques',
   ChamferCrv: 'Chanfrein entre deux courbes', Extend: 'Prolonger une courbe', Offset: 'Courbe parallèle (décaler)', Convert: 'Convertir en polyligne', CrvSeam: 'Déplacer la couture d’une courbe fermée', Smooth: 'Lisser des points de contrôle', FitCrv: 'Ajuster une courbe (moins de points)', ChangeDegree: 'Changer le degré', Fair: 'Carénage : courbure régulière', SetPt: 'Aligner des points sur X, Y ou Z', CloseCrv: 'Fermer une courbe', MakePeriodic: 'Courbe fermée sans couture', InsertControlPoint: 'Ajouter un point de contrôle', InsertKink: 'Insérer un angle vif', RemoveControlPoint: 'Retirer un point de contrôle', RemoveKnot: 'Retirer un nœud', TweenCurves: 'Courbes intermédiaires', Intersect: 'Intersection d’objets', Contour: 'Contours (coupes parallèles)', Section: 'Coupe le long d’une ligne', Silhouette: 'Silhouette vue de la vue', Pull: 'Plaquer une courbe sur une surface', InterpCrvOnSrf: 'Courbe tracée sur une surface', DupBorder: 'Copier le contour', ExtractIsocurve: 'Extraire une isocourbe', ExtractWireframe: 'Extraire le filaire', ShortPath: 'Plus court chemin sur une surface', CreateUVCrv: 'Contour à plat (espace UV)', SrfPt: 'Surface par 3 ou 4 points', PlanarSrf: 'Surface plane depuis des courbes fermées', Patch: 'Surface libre sur des courbes (Patch)', SrfPtGrid: 'Surface par grille de points', Drape: 'Drapé sur les objets', Heightfield: 'Relief depuis une image', Plane: 'Plan rectangulaire', Plane3Pt: 'Plan par 3 points', PlaneVertical: 'Plan vertical', PlaneThroughPt: 'Plan moyen par des points', CutPlane: 'Plan de coupe', Sweep2: 'Balayage sur 2 rails', RailRevolve: 'Révolution sur un rail', ExtrudeCrvAlongCrv: 'Extrusion le long d’une courbe', ExtrudeCrvToPoint: 'Extrusion vers un point', ExtrudeCrvTapered: 'Extrusion en dépouille', Ribbon: 'Ruban', Box: 'Boîte', Cone: 'Cône', TruncatedCone: 'Tronc de cône', Paraboloid: 'Paraboloïde', Torus: 'Tore', Tube: 'Tube creux', Pipe: 'Tuyau le long d’une courbe', ExtrudeSrf: 'Extruder une surface en solide', FilletSrf: 'Congé entre deux surfaces', VariableFilletSrf: 'Congé variable', ChamferSrf: 'Chanfrein entre deux surfaces', VariableChamferSrf: 'Chanfrein variable', ExtendSrf: 'Prolonger une surface', OffsetSrf: 'Surface parallèle (décaler)', MergeSrf: 'Fusionner deux surfaces', FitSrf: 'Alléger une surface (Class A)', UnrollSrf: 'Déplier à plat', ShowEdges: 'Montrer les bords libres', Fillet: 'Congé entre deux courbes', MatchCrv: 'Raccorder une courbe (G0, G1, G2)', BlendCrv: 'Courbe de raccord réglable', Make2D: 'Mise en plan (blueprint, PDF, AI)', Dim: 'Cote linéaire', DimAligned: 'Cote alignée', DimAngle: 'Cote d’angle', DimRadius: 'Cote de rayon', DimDiameter: 'Cote de diamètre', Text: 'Texte', Leader: 'Repère (flèche + texte)', DimStyle: 'Hauteur du texte des cotes', Distance: 'Mesurer une distance', Angle: 'Mesurer un angle', Length: 'Longueur de courbes', Radius: 'Rayon / rayon de courbure', Area: 'Aire de surfaces', EvaluatePt: 'Coordonnées d’un point', '!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
@@ -6478,6 +6495,86 @@ const tdesc = c => c === '!esc' ? 'Termine la commande en cours (Échap)' : cmds
 const runTool = c => { if (c === '!esc') { escape(); return; } runCmd(c); };
 const sbar = $('#sbar'), fly = $('#fly');
 let flyFrom = null;
+/* =================== BARRE DU HAUT : menus Fichier et Vue, onglets d'outils =================== */
+// Rhino-style tabs: each tab shows all its tools in one row under the tabs; a click on the open tab folds the row away
+const TABS = [
+  {t: 'Standard', f: ['New', 'Open', 'Save', 'Import', 'Export', 0, 'Undo', 'Redo', 0, 'Cut', 'CopyToClipboard', 'Paste', 'Delete', 0, 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 0, 'Join', 'Explode', 'Trim', 'Split', 0, 'Hide', 'Show', 'Lock', 'Unlock', 0, 'Layer', 'Properties', 0, 'ZoomExtents', 'ZoomSelected', 'Help']},
+  {t: 'Sélection', f: ['SelAll', 'SelNone', 'SelLast', 'SelCrv', 'SelSrf', 'SelPt', 'SelLayer', 0, 'PointsOn', 'PointsOff', 'Group', 'Ungroup']},
+  {t: 'Affichage', f: ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 0, 'Zebra', 'ZebraOff', 'CurvatureAnalysis', 'CurvatureAnalysisOff', 'CurvatureGraph', 'CurvatureGraphOff', 'Continuity', 'ShowEdges', 0, '4View', 'MaxViewport', 'NextViewport', 'ZoomExtents', 'ZoomSelected']},
+  {t: 'Visibilité', f: ['Hide', 'Show', 'ShowSelected', 'HideUnselected', 'HideSwap', 0, 'Lock', 'Unlock', 'UnlockSelected', 'LockUnselected', 'LockSwap', 0, 'Layer', 'ChangeLayer']},
+  {t: 'Transformer', f: ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'SetPt', 'Symmetry', 'Gumball', 0, 'Join', 'Explode', 'Trim', 'Untrim', 'Split', 'ShrinkTrimmedSrf']},
+  {t: 'Courbes', f: ['Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 0, 'Fillet', 'ChamferCrv', 'BlendCrv', 'MatchCrv', 'Extend', 'Offset', 'TweenCurves', 0, 'Fair', 'Smooth', 'FitCrv', 'Convert', 'ChangeDegree', 'CloseCrv', 'MakePeriodic', 'CrvSeam', 'InsertControlPoint', 'RemoveControlPoint', 'InsertKink', 'RemoveKnot']},
+  {t: 'Courbes depuis objets', f: ['Project', 'Pull', 'DupEdge', 'DupBorder', 'Intersect', 'Section', 'Contour', 'Silhouette', 'ExtractIsocurve', 'ExtractWireframe', 'InterpCrvOnSrf', 'ShortPath', 'CreateUVCrv']},
+  {t: 'Surfaces', f: ['Loft', 'EdgeSrf', 'NetworkSrf', 'Patch', 'SrfPt', 'PlanarSrf', 'SrfPtGrid', 'Drape', 'Heightfield', 0, 'Plane', 'Plane3Pt', 'PlaneVertical', 'PlaneThroughPt', 'CutPlane', 0, 'Sweep1', 'Sweep2', 'Revolve', 'RailRevolve', 'ExtrudeCrv', 'ExtrudeCrvTapered', 'ExtrudeCrvAlongCrv', 'ExtrudeCrvToPoint', 'Ribbon']},
+  {t: 'Outils de surfaces', f: ['FilletSrf', 'VariableFilletSrf', 'ChamferSrf', 'VariableChamferSrf', 'ExtendSrf', 'OffsetSrf', 'MergeSrf', 'FitSrf', 'UnrollSrf', 0, 'Raccorder', 'Unlink', 'MatchSrf', 'BlendSrf', 'Continuity', 0, 'Rebuild', 'Refine', 'InsertKnot', 'SwapUV', 'Dir', 0, 'Trim', 'Untrim', 'ShrinkTrimmedSrf', 'Split', 'ShowEdges']},
+  {t: 'Solides', f: ['Box', 'Sphere', 'Cylinder', 'Cone', 'TruncatedCone', 'Paraboloid', 'Torus', 'Tube', 'Pipe', 'ExtrudeSrf', 0, 'CarBase']},
+  {t: 'Cotes', f: ['Dim', 'DimAligned', 'DimAngle', 'DimRadius', 'DimDiameter', 'Text', 'Leader', 'DimStyle', 0, 'Distance', 'Angle', 'Length', 'Radius', 'Area', 'EvaluatePt', 0, 'Make2D']},
+  {t: 'Stylet', f: ['Sketch', 'TapeLine', 'FrenchCurve', 0, 'ElasticLine', 'CharacterLine', 'PushPull', 'SketchSection', 'SketchHighlight', 0, 'Markup', 'Gestures', 'NotesShow', 0, 'PenGuide']},
+];
+const ribbonSt = (() => { try { return {tab: 0, open: true, left: true, ...JSON.parse(localStorage.getItem('atelier-ribbon') || '{}')}; } catch (e) { return {tab: 0, open: true, left: true}; } })();
+const saveRibbon = () => { try { localStorage.setItem('atelier-ribbon', JSON.stringify(ribbonSt)); } catch (e) {} };
+function drawRibbon() { const T = TABS[ribbonSt.tab] || TABS[0];
+  $('#tabs').innerHTML = TABS.map((t, i) => `<button type="button" role="tab" class="tab${i === ribbonSt.tab ? ' on' : ''}" data-tab="${i}" aria-selected="${i === ribbonSt.tab}" aria-controls="ribbon" tabindex="${i === ribbonSt.tab ? 0 : -1}"${i === ribbonSt.tab ? ` title="${ribbonSt.open ? 'Cliquez pour replier les outils' : 'Cliquez pour déplier les outils'}"` : ''}>${esc(t.t)}</button>`).join('');
+  const rb = $('#ribbon'); rb.classList.toggle('fold', !ribbonSt.open); rb.inert = !ribbonSt.open; rb.setAttribute('aria-label', 'Outils : ' + T.t);
+  rb.innerHTML = T.f.filter(c => !c || cmds[c.toLowerCase()]).map(c => !c ? '<span class="sep" role="separator"></span>' :
+    `<button type="button" class="tb" data-tool="${c}" aria-label="${esc(tlbl(c))}" title="${esc(tlbl(c) + ' (' + (cmds[c.toLowerCase()]?.name || c) + ')\n' + tdesc(c))}">${icon(c)}</button>`).join('');
+  $('#app').classList.toggle('noleft', !ribbonSt.left); }
+function pickTab(i, focus) { if (i === ribbonSt.tab) ribbonSt.open = !ribbonSt.open; else { ribbonSt.tab = i; ribbonSt.open = true; } saveRibbon(); drawRibbon(); resize(); if (focus) $(`#tabs [data-tab="${ribbonSt.tab}"]`)?.focus(); }
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) pickTab(+b.dataset.tab); });
+$('#tabs').addEventListener('keydown', e => { const i = ribbonSt.tab, n = TABS.length; const k = {ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1}[e.key];
+  if (k !== undefined) { e.preventDefault(); e.stopPropagation(); ribbonSt.tab = k; ribbonSt.open = true; saveRibbon(); drawRibbon(); resize(); $(`#tabs [data-tab="${k}"]`).focus(); } });
+$('#ribbon').addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (!b) return; b.blur(); runTool(b.dataset.tool); });
+
+// Drop-down menus (Fichier, Vue): one popup, filled when it opens; arrows, Enter and Échap work as in a desktop menu
+const MENUS = {
+  file: () => [['Nouveau', 'New', 'Ctrl+N'], ['Ouvrir…', 'Open', 'Ctrl+O'], ['Ouvrir récemment', '>recent'], 0, ['Enregistrer', 'Save', 'Ctrl+S'], ['Enregistrer sous…', 'SaveAs'], 0,
+    ['Importer…', 'Import'], ['Exporter…', 'Export'], ['Plan 2D (Make2D, PDF / SVG)…', 'Make2D'], 0, ['Lire un fichier de commandes…', 'ReadCommandFile'], 0, ['Quitter', 'Quit']],
+  view: (v = maxed() || 'quad') => [['4 vues', '!view:quad', '', v === 'quad'], ['Dessus (Top)', '!view:top', 'Ctrl+F1', v === 'top'], ['Face (Front)', '!view:front', 'Ctrl+F2', v === 'front'],
+    ['Droite (Right)', '!view:right', 'Ctrl+F3', v === 'right'], ['Perspective', '!view:persp', 'Ctrl+F4', v === 'persp'], 0, ['Cadrer tout', 'ZoomExtents'], ['Cadrer la sélection', 'ZoomSelected'],
+    ['Agrandir / réduire la vue active', 'MaxViewport'], ['Vue suivante', 'NextViewport', 'Ctrl+Tab'], 0, ...Object.values(DM).map(d => [`Mode ${d.n}`, d.rh, `Ctrl+Alt+${d.key}`, active?.dm && DM[active.dm] === d]), 0,
+    ['Zébrures', analysis === 'zebra' ? 'ZebraOff' : 'Zebra', '', analysis === 'zebra'], ['Remarques du stylet', 'NotesShow', '', notesShown()], 0,
+    ['Rangée d’outils sous les onglets', '!ribbon', '', ribbonSt.open], ['Barre d’outils de gauche', '!left', '', ribbonSt.left]]};
+let menuOpen = null;
+const mnu = $('#menu');
+function closeMenu(back) { if (!menuOpen) return; const b = $(`[data-menu="${menuOpen}"]`); menuOpen = null; mnu.hidden = true; b?.setAttribute('aria-expanded', 'false'); if (back) b?.focus(); }
+async function openMenu(id, focus) { if (menuOpen === id) return closeMenu(); closeMenu(); menuOpen = id; const b = $(`[data-menu="${id}"]`), r = b.getBoundingClientRect(); b.setAttribute('aria-expanded', 'true');
+  const items = MENUS[id](), rec = items.some(x => x && x[1] === '>recent') ? await recentList() : [];
+  mnu.innerHTML = items.map(x => { if (!x) return '<div class="msep" role="separator"></div>';
+    if (x[1] === '>recent') return `<div class="mhead">${x[0]}</div>` + (rec.length ? rec.map(f => `<button type="button" role="menuitem" class="mi sub" data-recent="${esc(f.name)}" title="Copie gardée par l’atelier le ${new Date(f.t).toLocaleString('fr-FR')}"><span>${esc(f.name)}</span><kbd>${(f.size / 1048576).toFixed(f.size < 1048576 ? 2 : 1)} Mo</kbd></button>`).join('') : '<div class="mi dis sub">Aucun fichier récent</div>');
+    return `<button type="button" role="${x[3] === undefined ? 'menuitem' : 'menuitemcheckbox'}" class="mi" data-mi="${x[1]}"${x[3] !== undefined ? ` aria-checked="${!!x[3]}"` : ''}><span>${x[3] ? '✓ ' : x[3] === false ? '<i class="ck"></i>' : ''}${esc(x[0])}</span>${x[2] ? `<kbd>${x[2]}</kbd>` : ''}</button>`; }).join('');
+  if (menuOpen !== id) return; mnu.hidden = false; mnu.style.left = Math.max(4, Math.min(r.left, innerWidth - mnu.offsetWidth - 4)) + 'px'; mnu.style.top = r.bottom + 2 + 'px'; if (focus) mnu.querySelector('button')?.focus(); }
+mnu.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; closeMenu(); const a = b.dataset.mi;
+  if (b.dataset.recent) return openRecent(b.dataset.recent);
+  if (a.startsWith('!view:')) return setView(a.slice(6)); if (a === '!ribbon') { ribbonSt.open = !ribbonSt.open; saveRibbon(); drawRibbon(); return resize(); }
+  if (a === '!left') { ribbonSt.left = !ribbonSt.left; saveRibbon(); drawRibbon(); return resize(); } runCmd(a); });
+mnu.addEventListener('keydown', e => { const B = [...mnu.querySelectorAll('button')], i = B.indexOf(document.activeElement); e.stopPropagation();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); B[(i + (e.key === 'ArrowDown' ? 1 : B.length - 1)) % B.length]?.focus(); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); } else if (e.key === 'Tab') closeMenu();
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const ids = Object.keys(MENUS), j = (ids.indexOf(menuOpen) + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; closeMenu(); openMenu(ids[j], true); } });
+let menuHover = 0; // a menu opened by sliding onto its title stays open when that title is then clicked
+for (const b of $$('[data-menu]')) { b.addEventListener('click', () => { if (menuOpen === b.dataset.menu && performance.now() - menuHover < 600) return; openMenu(b.dataset.menu); }); b.addEventListener('keydown', e => { if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openMenu(b.dataset.menu, true); } });
+  b.addEventListener('pointerenter', () => { if (menuOpen && menuOpen !== b.dataset.menu) { menuHover = performance.now(); openMenu(b.dataset.menu); } }); }
+addEventListener('keydown', e => { if (menuOpen && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); } }, true);
+addEventListener('pointerdown', e => { if (menuOpen && !mnu.contains(e.target) && !e.target.closest('[data-menu]')) closeMenu(); }, true);
+
+// Recent files: the browser cannot reopen a file by its path, so the atelier keeps a copy of the last 8 files opened (IndexedDB, on this computer only)
+const RECENT_N = 8, RECENT_MAX = 200 * 1048576;
+const recentDB = () => new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error('IndexedDB indisponible')); const r = indexedDB.open('atelier-nurbs-recent', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('meta', {keyPath: 'name'}); r.result.createObjectStore('data', {keyPath: 'name'}); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idbDo = (db, stores, mode, f) => new Promise((res, rej) => { const tx = db.transaction(stores, mode); let out; tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error); out = f(tx); });
+const idbReq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function recentList() { try { const db = await recentDB(), tx = db.transaction('meta'), L = await idbReq(tx.objectStore('meta').getAll()); db.close(); return L.sort((a, b) => b.t - a.t); } catch (e) { return []; } }
+async function recentAdd(name, text) { if (text.length > RECENT_MAX) return; try { const db = await recentDB(), L = (await recentList()).filter(f => f.name !== name), drop = L.slice(RECENT_N - 1);
+    await idbDo(db, ['meta', 'data'], 'readwrite', tx => { tx.objectStore('meta').put({name, t: Date.now(), size: text.length}); tx.objectStore('data').put({name, text}); for (const f of drop) { tx.objectStore('meta').delete(f.name); tx.objectStore('data').delete(f.name); } }); db.close(); } catch (e) {} }
+async function openRecent(name) { try { const db = await recentDB(), d = await idbReq(db.transaction('data').objectStore('data').get(name)); db.close(); if (!d) return hint(`« ${name} » n’est plus dans les fichiers récents.`, 'err');
+    hint(`Lecture de ${name}…`); await recentAdd(name, d.text); await loadSceneText(name, d.text, 'open'); } catch (e) { hint('Fichiers récents indisponibles : ' + e.message, 'err'); } }
+defCmd('SaveAs', ['EnregistrerSous'], 'Enregistre la scène en JSON sous le nom de votre choix', async () => {
+  const n = await ask('text', 'Nom du fichier (sans extension)', {def: prefs.saveName || 'scene-nurbs'}); if (!n || typeof n !== 'string') return; prefs.saveName = n.replace(/\.json$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'scene-nurbs';
+  const t = JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer, notes}); saveFile(prefs.saveName + '.json', t, 'application/json'); recentAdd(prefs.saveName + '.json', t); }, {norepeat: true});
+defCmd('Quit', ['Quitter', 'Exit', 'Fermer'], 'Quitte l’atelier : la scène est sauvegardée automatiquement et revient à la prochaine ouverture', () => { persist(); window.close();
+  setTimeout(() => hint('La scène est sauvegardée. Le navigateur n’autorise la fermeture que par vous : fermez l’onglet (Ctrl+W).', 'ok'), 150); }, {norepeat: true});
+drawRibbon();
+
 sbar.innerHTML = SIDEBAR.map((s, i) => !s ? '<span class="sep" role="separator"></span>' :
   `<button type="button" class="tb${s.f ? ' fly' : ''}" data-sb="${i}" aria-label="${esc(tlbl(s.m))}"${s.f ? ' aria-haspopup="true" aria-expanded="false"' : ''} title="${esc(
     `${tlbl(s.m)}${s.m === '!esc' ? '' : ' (' + (cmds[s.m.toLowerCase()]?.name || s.m) + ')'}\nClic gauche : ${tdesc(s.m)}` + (s.r ? `\nClic droit : ${tlbl(s.r)}` : '') + (s.f ? `\n${s.r ? 'Maintenir' : 'Clic droit, maintenir'} ou ◢ : ${s.t}` : '') + (s.m === '!esc' ? '' : '\nCtrl+clic : ajouter aux favoris (clic molette) ou les en retirer'))}">${icon(s.m)}</button>`).join('');
