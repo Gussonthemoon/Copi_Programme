@@ -3098,17 +3098,11 @@ defCmd('EdgeOfControl', ['ArêteDeContrôle', 'AreteDeControle', 'Dureté', 'Dur
   // put the row at the normalized parameter t in direction d: the nearest row if it is close enough, otherwise an exact new one
   const place = (d, t) => { const U = d === 'u' ? o.ku : o.kv, p = d === 'u' ? o.pu : o.pv, n = d === 'u' ? o.cv.length : o.cv[0].length, [a, b] = dom(U, p, n);
     let g = n01(greville(U, p, n)), k = nearest(g, t); const gap = 0.015;
-    if (Math.abs(g[k] - t) > gap && t > 0.02 && t < 0.98) { insertIn(o, d, rowKnot(U, p, a + (b - a) * t)); S.added++; const n2 = d === 'u' ? o.cv.length : o.cv[0].length; g = n01(greville(d === 'u' ? o.ku : o.kv, p, n2)); k = nearest(g, t); refresh(o); }
+    if (Math.abs(g[k] - t) > gap && t > 0.02 && t < 0.98) { insertIn(o, d, a + (b - a) * t); S.added++; const n2 = d === 'u' ? o.cv.length : o.cv[0].length; g = n01(greville(d === 'u' ? o.ku : o.kv, p, n2)); k = nearest(g, t); refresh(o); }
     S.dir = d; S.i = k; };
   const pick = (uv, prefer) => { const [u, v] = uv, nu = o.cv.length, nv = o.cv[0].length;
     const du = Math.abs(n01(greville(o.ku, o.pu, nu))[nearest(n01(greville(o.ku, o.pu, nu)), u)] - u) * (nu - 1), dv = Math.abs(n01(greville(o.kv, o.pv, nv))[nearest(n01(greville(o.kv, o.pv, nv)), v)] - v) * (nv - 1);
     const d = prefer || (du <= dv ? 'u' : 'v'); place(d, d === 'u' ? u : v); };
-  // the knot to insert so that the new row of points sits exactly at T (its Greville abscissa, the average of p knots, is T)
-  const rowKnot = (U, p, T) => { const [a, b] = [U[p], U[U.length - p - 1]], gv = K => K.slice(1, K.length - p).map((_, i) => K.slice(i + 1, i + p + 1).reduce((s, x) => s + x, 0) / p);
-    let best = T, be = Infinity; for (let s = 1; s < 200; s++) { const us = a + (b - a) * s / 200, K = [...U, us].sort((x, y) => x - y);
-      for (let j = 0; j + p < K.length; j++) { const w = K.slice(j + 1, j + p + 1); if (!w.includes(us)) continue; const ex = p * T - (w.reduce((q, x) => q + x, 0) - us); if (!(ex > a && ex < b)) continue;
-        const e2 = Math.min(...gv([...U, ex].sort((x, y) => x - y)).map(g => Math.abs(g - T))); if (e2 < be - 1e-12 || (Math.abs(e2 - be) < 1e-12 && Math.abs(ex - T) < Math.abs(best - T))) { be = e2; best = ex; } } }
-    return best; };
   const wOf = () => { const R = row(); return R.reduce((s, [a, b]) => s + (o.cv[a][b][3] ?? 1), 0) / R.length; };
   hdl = {view: () => { const P = row().map(([a, b]) => o.cv[a][b].slice(0, 3)); return {pts: P, lines: P.slice(1).map((q, i) => [P[i], q]), labels: [{q: P[0], t: (S.dir === 'u' ? 'U' : 'V') + (S.i + 1)}]}; },
     move(k, p, e) { const R = row(), [a0, b0] = R[k], q0 = o.cv[a0][b0], q = planeHit(p, e, p.n, q0.slice(0, 3)); if (!q) return; const d = [0, 1, 2].map(c => q[c] - q0[c]);
