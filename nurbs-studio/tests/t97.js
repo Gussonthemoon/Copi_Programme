@@ -1,0 +1,22 @@
+const L=require('./lib.js');
+// Raccorder: choose which surface deforms, A, B or both (they meet halfway); letters A and B shown in the view
+(async()=>{const T=await L();const {pg,W,ev,ok,hint,clk,type,objs,fresh}=T;
+const mkP=async(a,b)=>{await type('Plane');await type(a.join(','));await type(b.join(','));const o=await objs();return o[o.length-1].id;};
+const cont=()=>ev(()=>__t.cont());const cvs=id=>ev(id=>JSON.stringify(__t.objs.find(o=>o.id===id).cv),id);
+await fresh();
+const L2=await mkP([-2,-1,0],[0,1,0]);const R1=await mkP([0.1,-1,0],[2,1,0]);
+await type('SelNone');await clk('top',[1,0.3,0]);await type('Rotate');await clk('front',[0.1,0,0]);await type('25');await type('SelNone');
+const c1=await cvs(R1),c2=await cvs(L2);
+const run=async side=>{await type('Raccorder');await clk('top',[0.15,0.3,0.05]);await clk('top',[-0.05,0.3,0]);await W(200);
+  ok(await ev(()=>!!document.querySelector('#o_linkSide')),'the window offers « Se déforme »');
+  ok((await ev(()=>__t.hdlLabels())).join()==='A,B','letters A and B in the view');
+  await pg.selectOption('#o_linkSide',side);await W(300);await pg.click('#oapply');await W(300);};
+await run('B');let c=await cont();console.log(c,await hint());
+ok(await cvs(R1)===c1&&await cvs(L2)!==c2&&c[0].lvl===2,'« B » : A does not move, B deforms, G2');
+ok(await ev(id=>{const o=__t.objs.find(o=>o.id===id);return !!o.links&&o.links[0].ref},L2)===R1,'live link stored on B');
+await type('Undo');await W(200);ok(await cvs(L2)===c2,'Ctrl+Z: B back');
+await run('AB');c=await cont();console.log(c,await hint());
+ok(await cvs(R1)!==c1&&await cvs(L2)!==c2&&c[0].lvl===2,'« A et B » : both deform and meet in G2');
+await type('Undo');await W(200);
+await run('A');c=await cont();ok(await cvs(L2)===c2&&await cvs(R1)!==c1&&c[0].lvl===2,'« A » : B does not move, A deforms, G2');
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();

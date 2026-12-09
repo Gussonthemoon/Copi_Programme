@@ -2419,7 +2419,7 @@ function edgeDeriv(e, P, m) { let Q = P.slice(0, m + 1);
     for (let i = 0; i + 1 < Q.length; i++) { const den = e.u(i + e.p + 1) - e.u(i + d), f = e.p - d + 1 > 0 && den > 1e-14 ? (e.p - d + 1) / den : 0; N.push(hMul(hSub(Q[i + 1], Q[i]), f)); }
     Q = N; }
   return Q[0]; }
-function applyLink(F, R, l, grow, tension) {
+function applyLink(F, R, l, grow, tension, w = 1) { // w < 1: F goes only part of the way (both surfaces meet halfway)
   const notes = []; let rf = edgeRows(F, l.ef); const rr = edgeRows(R, l.er), opp = F.links?.find(x => x !== l && x.ef === (l.ef ^ 1));
   let g = l.g;
   if (grow) { const need = g + 1 + (opp ? opp.g + 2 : g + 1), deg = Math.min(need - 1, Math.max(rf.p, g >= 2 ? 3 : g));
@@ -2439,9 +2439,9 @@ function applyLink(F, R, l, grow, tension) {
   const lam = (sR > 1e-12 && sF > 1e-12 ? clamp(sF / sR, 0.05, 20) : 1) * (tension || 1);
   // Across the edge the follower's inward parameter runs against the reference's, scaled by lam: its m-th derivative is
   // (-lam)^m times the reference's. Row m is the only unknown in the m-th derivative once rows 0..m-1 are set.
-  for (let k = 0; k < n; k++) { const P = [ref[k][0]]; rf.set(0, k, fromH(P[0]));
+  for (let k = 0; k < n; k++) { const c0 = toH(rf.get(0, k)), P = [w < 1 ? hAdd(c0, hMul(hSub(ref[k][0], c0), w)) : ref[k][0]]; rf.set(0, k, fromH(P[0]));
     for (let m = 1; m <= g; m++) { P.push(toH(rf.get(m, k))); const want = hMul(ref[k][m], (-lam) ** m), cur = edgeDeriv(rf, P, m), c = edgeDeriv(rf, P.map((_, i) => i === m ? [1, 1, 1, 1] : [0, 0, 0, 0]), m)[0];
-      if (Math.abs(c) < 1e-12) break; P[m] = hAdd(P[m], hMul(hSub(want, cur), 1 / c)); rf.set(m, k, fromH(P[m])); } }
+      if (Math.abs(c) < 1e-12) break; P[m] = hAdd(P[m], hMul(hSub(want, cur), w / c)); rf.set(m, k, fromH(P[m])); } }
   return notes;
 }
 // Live symmetry: on a surface mirrored about y = 0, an edge lying on the plane leaves it at right angles, so the two halves
@@ -2954,26 +2954,35 @@ defCmd('Sweep1', ['Balayage', 'Sweep'], 'Balayage sur 1 rail (rail d’abord, pu
   const cs = await selectObjs(isGeoCrv, 'le rail puis le profil', 2, EDG); if (!cs) return;
   const o = mkSurf(HIST.sweep1([cs[0], cs[1]]), 'Balayage'); add1(o, cs.length > 2 ? 'Balayage créé avec le premier profil (un seul profil pris en charge).' : 'Balayage créé.'); setHist(o, 'sweep1', [cs[0], cs[1]]); });
 const LINK_G = [['G0', 'Position (G0)'], ['G1', 'Tangence (G1)'], ['G2', 'Courbure (G2)'], ['G3', 'Fluide (G3)']];
-defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G3, rondeur réglable) entre deux bords : il est maintenu quand l’une des surfaces change', async () => {
+defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure (G0 à G3, rondeur réglable) entre deux bords A et B : A, B ou les deux se déforment ; il est maintenu quand une surface change', async () => {
   let a, b;
   try {
-    a = await ask('edgepick', 'Cliquez près du bord à raccorder (cette surface s’adaptera)'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]);
-    b = await ask('edgepick', 'Cliquez près du bord de référence (sur une autre surface, qui ne bouge pas)', {not: a.o, keep: a}); if (!b) return;
+    a = await ask('edgepick', 'Bord A : cliquez près du bord de la première surface'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]);
+    b = await ask('edgepick', 'Bord B : cliquez près du bord de l’autre surface', {not: a.o, keep: a}); if (!b) return;
   } finally { markEdges([]); }
-  const F = a.o, R = b.o, base = JSON.stringify(F), l0 = {ref: R.id, er: b.e, ef: a.e, rev: isRev(F, a.e, R, b.e)};
+  const A = a.o, B = b.o, baseA = JSON.stringify(A), baseB = JSON.stringify(B), rev = isRev(A, a.e, B, b.e);
+  if (!['A', 'B', 'AB'].includes(prefs.linkSide)) prefs.linkSide = 'A';
   let notes = [];
-  const reset = () => { const B = JSON.parse(base); for (const k of Object.keys(F)) if (!(k in B)) delete F[k]; Object.assign(F, B); };
-  const msg = () => `Raccord ${prefs.linkG} vivant${prefs.linkG !== 'G0' && Math.abs(prefs.linkT - 1) > 1e-3 ? `, rondeur ×${(+prefs.linkT).toFixed(2)}` : ''} : « ${F.name} » (${EDGE_N[a.e]}) suit « ${R.name} » (${EDGE_N[b.e]})${notes.length ? ' · ' + notes.join(', ') : ''}. Déplacez les points : il reste ${prefs.linkG}.`;
-  const go = () => { // preview, rebuilt from the surface as it was before so the settings never pile up
-    if (!objs.includes(F) || !objs.includes(R)) return;
-    reset(); const l = {...l0, g: +prefs.linkG[1]}; F.links = (F.links || []).filter(x => x.ef !== a.e).concat([l]);
-    notes = applyLink(F, R, l, true, l.g ? prefs.linkT : 1); refresh(F); histSettle(F); }; // the live link is kept on top of the history
+  const put = (o, base) => { const S = JSON.parse(base); for (const k of Object.keys(o)) if (!(k in S)) delete o[k]; Object.assign(o, S); };
+  const reset = () => { put(A, baseA); put(B, baseB); };
+  const who = () => ({A: `« ${A.name} » (A) suit « ${B.name} » (B)`, B: `« ${B.name} » (B) suit « ${A.name} » (A)`, AB: `« ${A.name} » (A) et « ${B.name} » (B) se rejoignent à mi-chemin`})[prefs.linkSide];
+  const msg = () => `Raccord ${prefs.linkG} vivant${prefs.linkG !== 'G0' && Math.abs(prefs.linkT - 1) > 1e-3 ? `, rondeur ×${(+prefs.linkT).toFixed(2)}` : ''} : ${who()}${notes.length ? ' · ' + notes.join(', ') : ''}. Déplacez les points : il reste ${prefs.linkG}.`;
+  hdl = {view: () => ({pts: [], lines: [], labels: [{q: edgePt(A, a.e, .5).slice(0, 3), t: 'A'}, {q: edgePt(B, b.e, .5).slice(0, 3), t: 'B'}]}), move() {}, up() {}};
+  const go = () => { // preview, rebuilt from the surfaces as they were before so the settings never pile up
+    if (!objs.includes(A) || !objs.includes(B)) return;
+    reset(); const g = +prefs.linkG[1], t = g ? prefs.linkT : 1, side = prefs.linkSide;
+    const lA = {ref: B.id, ef: a.e, er: b.e, rev, g}, lB = {ref: A.id, ef: b.e, er: a.e, rev, g};
+    const own = (o, e, l) => { o.links = (o.links || []).filter(x => x.ef !== e).concat(l ? [l] : []); if (!o.links.length) delete o.links; };
+    if (side === 'A') { own(A, a.e, lA); notes = applyLink(A, B, lA, true, t); }
+    else if (side === 'B') { own(B, b.e, lB); notes = applyLink(B, A, lB, true, t); }
+    else { own(A, a.e, null); applyLink(A, B, lA, true, t, 0.5); own(B, b.e, lB); notes = applyLink(B, A, lB, true, t); } // A half way, then B onto it: exact
+    refresh(A); refresh(B); histSettle(A); histSettle(B); drawHandles(); }; // the live link is kept on top of the history
   go();
-  card('Raccorder', `« ${esc(F.name)} » suit « ${esc(R.name)} ». Aperçu en direct. G0 : les bords se touchent ; G1 : même pente ; G2 : reflets sans cassure ; G3 : la courbure elle-même varie sans à-coup. Rondeur 1 garde la tension actuelle de la surface ; plus haut, le raccord est plus plein et rond près du bord ; plus bas, plus tendu.`,
-    [['linkG', 'Continuité', 'sel', LINK_G, go], ['linkT', 'Rondeur', 'range', [0.3, 3, 0.05], go]],
+  card('Raccorder', `Bords <b>A</b> et <b>B</b> (lettres dans la vue). Aperçu en direct. G0 : les bords se touchent ; G1 : même pente ; G2 : reflets sans cassure ; G3 : la courbure elle-même varie sans à-coup. Rondeur 1 garde la tension actuelle de la surface ; plus haut, le raccord est plus plein et rond près du bord ; plus bas, plus tendu.`,
+    [['linkSide', 'Se déforme', 'sel', [['A', 'A (B ne bouge pas)'], ['B', 'B (A ne bouge pas)'], ['AB', 'A et B (à mi-chemin)']], go], ['linkG', 'Continuité', 'sel', LINK_G, go], ['linkT', 'Rondeur', 'range', [0.3, 3, 0.05], go]],
     () => { if (pending && pending.kind === 'opt' && curCmd === 'Raccorder') answer(prefs.linkG); else closeCard(); }, 'Valider');
-  const gs = await getOpt('Continuité (ou réglez la fenêtre), Entrée pour valider', LINK_G.map(x => x[0]), prefs.linkG);
-  closeCard(); if (!gs) { if (objs.includes(F)) { reset(); refresh(F); } return hint('Raccord annulé : la surface est remise comme avant.'); }
+  let gs; try { gs = await getOpt('Continuité (ou réglez la fenêtre), Entrée pour valider', LINK_G.map(x => x[0]), prefs.linkG); } finally { hdl = null; drawHandles(); }
+  closeCard(); if (!gs) { if (objs.includes(A) && objs.includes(B)) { reset(); refresh(A); refresh(B); } return hint('Raccord annulé : les surfaces sont remises comme avant.'); }
   if (gs !== prefs.linkG) { prefs.linkG = gs; go(); }
   record(msg()); });
 defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes, la courbe projetée ne suit plus sa courbe ni sa surface', async () => {
