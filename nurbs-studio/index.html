@@ -142,6 +142,8 @@ footer .tg{padding:1px 8px;min-height:22px;font-size:11.5px}
 .it.lk span{color:var(--mut)}
 #props.flash{outline:2px solid var(--acc);outline-offset:2px;border-radius:6px}
 .note{font-size:11px;color:var(--mut);margin-top:6px}
+.vcube{position:absolute;right:4px;top:4px;width:118px;height:118px;overflow:visible;pointer-events:none;user-select:none}
+.vcube g{pointer-events:auto;cursor:pointer}.vcube text{fill:#eef1f4;font-family:inherit;pointer-events:none}.vcube g:hover polygon{fill:#2f8f83}
 .pane span em{font-style:normal;font-weight:500;color:#9aa3ad}
 .pane span:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 #vmenu{position:absolute;z-index:7;min-width:230px;background:var(--pan);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px #000b;padding:4px;display:flex;flex-direction:column}
@@ -1810,7 +1812,7 @@ function loop() {
     // the shadow pass of a Rendered view leaves a white clear colour and no scissor: restore both for every view
     renderer.setScissorTest(true); renderer.setClearColor(0, 0);
     renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
-    gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam);
+    gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam); drawCube(p);
   }
 }
 
@@ -2719,7 +2721,7 @@ function cloneObjs(L) { const g = new Map();
   return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; delete c.hist; delete c.proj; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
   return [...new Set([...ids, ...objs.filter(o => g.has(o.group) && shown(o) && !locked(o)).map(o => o.id)])]; };
-const viewDir = p => { if (!p.cam.isPerspectiveCamera) return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
+const viewDir = p => { if (!p.cam.isPerspectiveCamera && p.id !== 'persp') return p.n; const d = new T.Vector3(); p.cam.getWorldDirection(d); return [d.x, d.y, d.z]; };
 
 let curCmd = null, cmdTok = 0, pending = null, lastCmd = null, dirLock = null, orthoOn = false, osnapOn = true, pickPane = null, hoverDir = null;
 const cmdIn = $('#cmdin'), promptEl = $('#cmdprompt'), acEl = $('#ac');
@@ -2927,6 +2929,20 @@ defCmd('Raccorder', ['Connect', 'Raccord', 'Lier'], 'Raccord vivant sans cassure
 defCmd('BreakHistory', ['RompreHistorique', 'HistoryOff'], 'Arrête l’historique : la surface ne suit plus ses courbes, la courbe projetée ne suit plus sa courbe ni sa surface', async () => {
   const L = await selectObjs(o => (isSrf(o) && !!o.hist) || !!o.proj, 'les surfaces ou courbes projetées dont arrêter l’historique'); if (!L) return;
   L.forEach(o => { delete o.hist; delete o.proj; }); ui(); record(`Historique arrêté sur ${L.length} objet(s).`); });
+// DupEdge (Rhino): the natural edges of surfaces as exact curves (the edge's row of control points and its knots)
+function edgeCurve(s, e) { const R = edgeRows(s, e); return {p: R.ap, k: R.aU.slice(), cv: [...Array(R.na)].map((_, k) => R.get(0, k).slice())}; }
+defCmd('DupEdge', ['ExtraireBord', 'Bordure', 'DupliquerBord', 'ExtraireBordure'], 'Extrait des bords de surfaces en courbes exactes (Maj+clic : plusieurs bords à la suite)', async () => {
+  let L = [];
+  try {
+    for (;;) { const r = await ask('edgepick', L.length ? `${L.length} bord(s) · Maj+clic : un de plus (ou en moins), clic : le dernier, Entrée : extraire` : 'Cliquez un bord de surface (Maj+clic : plusieurs bords à la suite, puis Entrée)', {optional: true, keep: L});
+      if (r === null) return; if (r === 'enter') break; r.c = '#ffd27a';
+      const i = L.findIndex(x => x.o === r.o && x.e === r.e);
+      if (r.shift) { if (i >= 0) L.splice(i, 1); else L.push(r); markEdges(L); continue; } // Shift adds (or takes back) and goes on
+      if (i < 0) L.push(r); break; }                                                   // a plain click: this one, and done
+  } finally { markEdges([]); }
+  if (!need(L.length, 'Aucun bord choisi.')) return;
+  const made = L.map(r => { const c = mkCurve(edgeCurve(r.o, r.e), `Bord ${EDGE_N[r.e]} de ${r.o.name}`); if (r.o.sym) c.sym = true; return c; }), tr = L.filter(r => r.o.trims && r.o.trims.length).length;
+  addMany(made, `${made.length} bord(s) extrait(s) en courbe(s) exacte(s).` + (tr ? ` ${tr} sur des surfaces découpées : bord de la surface entière, pas de la découpe.` : '')); });
 defCmd('Project', ['Projeter', 'ProjectCrv', 'ProjeterCourbe'], 'Projette des courbes sur une ou plusieurs surfaces ; avec l’historique, la projection suit en direct la courbe et les surfaces', async () => {
   const pre = selObjs.map(byId).filter(o => o && shown(o) && !locked(o)); let cs, ss;
   if (pre.some(isCrv) && pre.some(isSrf)) { cs = pre.filter(isCrv); ss = pre.filter(isSrf); } // curves and surfaces preselected together
@@ -3410,7 +3426,7 @@ defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte
 defCmd('Properties', ['Propriétés'], 'Propriétés de l’objet sélectionné (F3)', () => { const el = $('#props'); el.scrollIntoView({block: 'nearest'}); ($('#pName') || el).focus?.(); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 700); }, {norepeat: true});
 defCmd('Ortho', [], 'Mode ortho on/off (F8, ou Maj maintenu)', () => toggleOrtho(), {norepeat: true});
 defCmd('Snap', ['GridSnap', 'Grille'], 'Aimantation à la grille on/off (F9)', () => toggleSnap(), {norepeat: true});
-defCmd('Gumball', ['Gizmo', 'Manipulateur'], 'Gumball on/off : flèches X/Y/Z pour déplacer la sélection', () => toggleGumball(), {norepeat: true});
+defCmd('Gumball', ['Gizmo', 'Manipulateur'], 'Gumball on/off : flèches X/Y/Z pour déplacer, arcs pour tourner, cubes pour l’échelle (Ctrl : déplacer le gumball seul)', () => toggleGumball(), {norepeat: true});
 defCmd('Osnap', ['Accrochage'], 'Accrochage aux objets on/off', () => toggleOsnap(), {norepeat: true});
 defCmd('ZoomExtents', ['Zoom', 'ZE', 'Cadrer'], 'Cadre tous les objets dans toutes les vues', () => frame(), {norepeat: true});
 defCmd('ZoomSelected', ['ZS'], 'Cadre la sélection dans toutes les vues', () => frame(true), {norepeat: true});
@@ -3439,6 +3455,10 @@ defCmd('SelLayer', ['SélCalque', 'SelCalque'], 'Sélectionne les objets d’un 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
 // Arrows move along X/Y/Z, squares in a plane, the ball in the view plane; a click on an arrow types an exact distance.
+// The arcs rotate about X/Y/Z through the centre (a click types an angle).
+// The boxes on the arrows scale along their axis from the centre (Shift: uniformly in 3D); letters name the axes.
+// Ctrl + drag a handle moves the gumball alone (the centre of the next moves and scales).
+const GZ_RR = .58, GZ_A0 = 12, GZ_A1 = 78; // rotation arcs: radius and angular span (degrees) in the plane of the two other axes
 const GZ_AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], GZ_COL = [0xe5484d, 0x3fbf6f, 0x4c8dff], GZ_HOT = 0xffd27a, GZ_PX = 78;
 const gz = new T.Group(); gz.visible = false; gz.renderOrder = 40; helpers.add(gz);
 const gzMat = c => new T.MeshBasicMaterial({color: c, depthTest: false, depthWrite: false, transparent: true});
@@ -3448,10 +3468,20 @@ GZ_AX.forEach((a, k) => {
   const shaft = new T.Mesh(new T.CylinderGeometry(.014, .014, .8, 8), m); shaft.position.copy(v.clone().multiplyScalar(.5)); shaft.quaternion.copy(q);
   const head = new T.Mesh(new T.ConeGeometry(.055, .2, 16), m); head.position.copy(v.clone().multiplyScalar(.98)); head.quaternion.copy(q);
   g.add(shaft, head); gzParts.push({type: 'axis', k, obj: g, mat: m, base: GZ_COL[k]});
+  const sm = gzMat(GZ_COL[k]), box = new T.Mesh(new T.BoxGeometry(.075, .075, .075), sm); box.position.copy(v.clone().multiplyScalar(.66)); box.quaternion.copy(q);
+  gzParts.push({type: 'scale', k, obj: box, mat: sm, base: GZ_COL[k]}); gz.add(box);
+  const cv_ = document.createElement('canvas'); cv_.width = cv_.height = 64; const cx = cv_.getContext('2d'); cx.font = 'bold 46px sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.lineWidth = 7; cx.strokeStyle = '#000a'; cx.strokeText('XYZ'[k], 32, 34); cx.fillStyle = '#' + GZ_COL[k].toString(16).padStart(6, '0'); cx.fillText('XYZ'[k], 32, 34);
+  const lab = new T.Sprite(new T.SpriteMaterial({map: new T.CanvasTexture(cv_), depthTest: false, depthWrite: false, transparent: true})); lab.scale.set(.2, .2, 1); lab.position.copy(v.clone().multiplyScalar(1.24));
+  gzParts.push({type: 'label', k, obj: lab, mat: {color: new T.Color()}, base: 0xffffff}); gz.add(lab);
   const u = GZ_AX[(k + 1) % 3], w = GZ_AX[(k + 2) % 3], pm = gzMat(GZ_COL[k]); pm.opacity = .55; pm.side = T.DoubleSide;
   const sq = new T.Mesh(new T.PlaneGeometry(.16, .16), pm); sq.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), v);
   sq.position.set(...add(mul(u, .38), mul(w, .38))); gzParts.push({type: 'plane', k, obj: sq, mat: pm, base: GZ_COL[k]});
-  gz.add(g, sq); });
+  gz.add(g, sq);
+  // rotation arc about this axis: a quarter circle between the two other axes (u to w), as in Rhino
+  const rm = gzMat(GZ_COL[k]), arc = new T.Mesh(new T.TorusGeometry(GZ_RR, .012, 6, 28, (GZ_A1 - GZ_A0) * Math.PI / 180), rm);
+  arc.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...u), new T.Vector3(...w), v)); arc.rotateZ(GZ_A0 * Math.PI / 180);
+  gzParts.push({type: 'rot', k, obj: arc, mat: rm, base: GZ_COL[k]}); gz.add(arc); });
 { const m = gzMat(0xf2f4f6), ball = new T.Mesh(new T.SphereGeometry(.06, 16, 12), m); gz.add(ball); gzParts.push({type: 'free', obj: ball, mat: m, base: 0xf2f4f6}); }
 gz.traverse(x => { x.renderOrder = 40; });
 let gzC = null, gzHot = null; const gzScale = {}, gzBox = new WeakMap();
@@ -3468,31 +3498,41 @@ function gzCenter() {
       if (c) gzBox.set(c, B); }
     if (isFinite(B[0][0])) { put(B[0]); put(B[1]); } });
   return isFinite(lo[0]) ? mul(add(lo, hi), .5) : null; }
-function gzUpdate() { gzC = view.gumball && !draw && !pending && !curCmd && !band ? gzCenter() : null; gz.visible = !!gzC; if (gzC) gz.position.set(...gzC); }
+// Ctrl+drag on a handle moves the gumball alone: its offset holds while the selection stays the same
+const gzOff = {v: [0, 0, 0], key: ''};
+function gzUpdate() { gzC = view.gumball && !draw && !pending && !curCmd && !band ? gzCenter() : null;
+  const key = selCV.size ? [...selCV].join() : selObjs.join(); if (key !== gzOff.key) { gzOff.key = key; gzOff.v = [0, 0, 0]; }
+  if (gzC) gzC = add(gzC, gzOff.v); gz.visible = !!gzC; if (gzC) gz.position.set(...gzC); }
 // world units per pixel at the gizmo, per view, so that it keeps a constant size on screen
 function gzWpp(p, h) { return p.cam.isPerspectiveCamera ? p.cam.position.distanceTo(gz.position) * 2 * Math.tan(p.cam.fov * Math.PI / 360) / h : (p.cam.top - p.cam.bottom) / p.cam.zoom / h; }
 function gzPane(p, b) { if (!gzC) return; const s = gzWpp(p, b.height) * GZ_PX; gz.scale.setScalar(s); gzScale[p.id] = s;
   gzParts.forEach(g => { g.obj.visible = gzVis(p, g); }); }
 // an arrow seen end-on, or a plane seen edge-on, cannot be dragged in that view: hide it there (per view, as each view is drawn)
 function gzVis(p, g) { const d = new T.Vector3(); p.cam.getWorldDirection(d); const c = Math.abs(d.getComponent(g.k ?? 0));
-  return g.type === 'axis' ? c < .97 : g.type === 'plane' ? c > .2 : true; }
+  return g.type === 'axis' || g.type === 'scale' || g.type === 'label' ? c < .97 : g.type === 'plane' || g.type === 'rot' ? c > .2 : true; }
 // Screen-space picking of the handles
 function gzHit(p, e) {
   if (!gzC || gzScale[p.id] == null) return null; const m = ndc(p, e), s = gzScale[p.id], P = q => proj(p, q, m), c = P(gzC);
   if (c[2] >= 1) return null;
   if (Math.hypot(c[0] - m.px, c[1] - m.py) < 10) return gzParts.find(g => g.type === 'free');
+  for (const g of gzParts) if (g.type === 'scale' && gzVis(p, g)) { const b = P(add(gzC, mul(GZ_AX[g.k], s * .66))); if (Math.hypot(b[0] - m.px, b[1] - m.py) < 8) return g; }
   let best = null, bd = 9;
   for (const g of gzParts) { if (!gzVis(p, g)) continue;
     if (g.type === 'axis') { const a = P(add(gzC, mul(GZ_AX[g.k], s * .15))), z = P(add(gzC, mul(GZ_AX[g.k], s * 1.08))), dx = z[0] - a[0], dy = z[1] - a[1], L2 = dx * dx + dy * dy || 1;
       const t = clamp(((m.px - a[0]) * dx + (m.py - a[1]) * dy) / L2, 0, 1), d = Math.hypot(a[0] + t * dx - m.px, a[1] + t * dy - m.py); if (d < bd) { bd = d; best = g; } }
     else if (g.type === 'plane') { const u = GZ_AX[(g.k + 1) % 3], w = GZ_AX[(g.k + 2) % 3], Q = [[.3, .3], [.46, .3], [.46, .46], [.3, .46]].map(([x, y]) => P(add(gzC, mul(add(mul(u, x), mul(w, y)), s))));
       let sgn = 0, inside = true; for (let i = 0; i < 4; i++) { const A = Q[i], B = Q[(i + 1) % 4], cr = (B[0] - A[0]) * (m.py - A[1]) - (B[1] - A[1]) * (m.px - A[0]); if (cr && sgn && Math.sign(cr) !== sgn) inside = false; if (cr) sgn = Math.sign(cr); }
-      if (inside && !best) best = g; } }
+      if (inside && !best) best = g; }
+    else if (g.type === 'rot') { const u = GZ_AX[(g.k + 1) % 3], w = GZ_AX[(g.k + 2) % 3];
+      for (let i = 0; i <= 12; i++) { const t = (GZ_A0 + (GZ_A1 - GZ_A0) * i / 12) * Math.PI / 180, b = P(add(gzC, mul(add(mul(u, Math.cos(t)), mul(w, Math.sin(t))), s * GZ_RR)));
+        const d = Math.hypot(b[0] - m.px, b[1] - m.py); if (d < bd) { bd = d; best = g; } } } }
   return best; }
-function gzSetHot(g) { if (g === gzHot) return; gzHot = g; gzParts.forEach(x => x.mat.color.setHex(x === g ? GZ_HOT : x.base)); req(); }
+// angle of a point of the arc's plane around the axis k, from u towards w
+const gzAng = (k, q, c) => { const v = sub(q, c); return Math.atan2(dot(v, GZ_AX[(k + 2) % 3]), dot(v, GZ_AX[(k + 1) % 3])); };
+function gzSetHot(g) { if (g === gzHot) return; gzHot = g; gzParts.forEach(x => { if (x.type !== 'label') x.mat.color.setHex(x === g ? GZ_HOT : x.base); }); req(); }
 // The point of the handle's line or plane under the cursor
 function gzPoint(p, e, g, c) {
-  if (g.type === 'plane') return planeHit(p, e, GZ_AX[g.k], c);
+  if (g.type === 'plane' || g.type === 'rot') return planeHit(p, e, GZ_AX[g.k], c);
   const dv = new T.Vector3(); p.cam.getWorldDirection(dv);
   if (g.type === 'free') return planeHit(p, e, [dv.x, dv.y, dv.z], c);
   ray.setFromCamera(ndc(p, e), p.cam); const ro = ray.ray.origin, rd = ray.ray.direction, a = GZ_AX[g.k], w0 = [ro.x - c[0], ro.y - c[1], ro.z - c[2]];
@@ -3503,20 +3543,23 @@ function gzStart(p, e, g) {
   const orig = new Map();
   if (selCV.size) { for (const sk of selCV) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (o) orig.set(sk, getCV(o, i, j).slice()); } }
   else selObjs.map(byId).filter(o => o && shown(o) && !locked(o)).forEach(o => orig.set(o.id, JSON.parse(JSON.stringify(o.cv))));
-  drag = {kind: selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig, moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
+  const rel = e.ctrlKey || e.metaKey; // Ctrl + a handle: relocate the gumball, the objects stay
+  drag = {kind: rel ? 'gzmove' : selCV.size ? 'cv' : 'obj', p, n: [dv.x, dv.y, dv.z], start, orig: rel ? new Map() : orig, off0: gzOff.v.slice(), moved: false, ex: e.clientX, ey: e.clientY, alt: e.altKey, gz: g, gzc: c};
   p.el.setPointerCapture(e.pointerId); return true; }
 // Click on an arrow: type the distance along that axis, as in Rhino
 function gzNumber(g, e) {
-  const box = document.createElement('div'), vr = vp.getBoundingClientRect(), ax = 'XYZ'[g.k];
-  box.id = 'gzin'; box.innerHTML = `<label>Déplacer en ${ax} (m)</label><input type="text" inputmode="decimal" value="0" aria-label="Distance de déplacement en ${ax}">`;
+  const box = document.createElement('div'), vr = vp.getBoundingClientRect(), ax = 'XYZ'[g.k], rot = g.type === 'rot';
+  box.id = 'gzin'; box.innerHTML = rot ? `<label>Rotation autour de ${ax} (°)</label><input type="text" inputmode="decimal" value="0" aria-label="Angle de rotation autour de ${ax}">`
+    : `<label>Déplacer en ${ax} (m)</label><input type="text" inputmode="decimal" value="0" aria-label="Distance de déplacement en ${ax}">`;
   box.style.left = clamp(e.clientX - vr.left + 12, 4, vr.width - 170) + 'px'; box.style.top = clamp(e.clientY - vr.top - 14, 4, vr.height - 60) + 'px'; vp.appendChild(box);
   const inp = box.querySelector('input'), done = () => { if (box.dataset.gone) return; box.dataset.gone = 1; box.remove(); }; // removing it blurs the input: close once
   setTimeout(() => { inp.focus(); inp.select(); inp.addEventListener('blur', done); }); // after the click that opened it has settled
   inp.addEventListener('keydown', ev => { ev.stopPropagation();
     if (ev.key === 'Escape') { ev.preventDefault(); done(); }
     else if (ev.key === 'Enter') { ev.preventDefault(); const v = parseFloat(inp.value.replace(',', '.')); done();
-      if (!isFinite(v)) return hint('Distance non valide.', 'err'); if (!v) return;
-      const t = selCV.size ? {cvs: true} : {objs: selObjs.map(byId).filter(o => o && shown(o) && !locked(o))}, d = mul(GZ_AX[g.k], v);
+      if (!isFinite(v)) return hint(rot ? 'Angle non valide.' : 'Distance non valide.', 'err'); if (!v || !gzC) return;
+      const t = selCV.size ? {cvs: true} : {objs: selObjs.map(byId).filter(o => o && shown(o) && !locked(o))}, d = mul(GZ_AX[g.k], v), c = gzC.slice();
+      if (rot) { applyX(t, rotAbout(c, GZ_AX[g.k], v * Math.PI / 180)); return record(`Rotation de ${fx(v, 1)}° autour de ${ax}.`); }
       applyX(t, q => add(q, d)); record(`Déplacement de ${fx(v)} m en ${ax}.`); } });
 }
 function toggleGumball() { view.gumball = !view.gumball; saveView(); status(); gzSetHot(null); req(); hint(view.gumball ? 'Gumball activé : glissez une flèche pour déplacer en X, Y ou Z.' : 'Gumball désactivé.'); }
@@ -3649,12 +3692,12 @@ for (const p of Object.values(panes)) {
     if (draw) { const s = hoverPick(p, e); if (s) { pickPane = p; addDrawPt(s.q); } return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
       return answer(pending.kind === 'point' ? s.q : (pending.measure || (q => dist(pending.from, q)))(s.q)); }
-    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
+    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r && r.o !== pending.not) { r.shift = e.shiftKey; markEdges([]); answer(r); } else hint(r ? 'Choisissez le bord d’une autre surface.' : 'Cliquez sur une surface, près du bord voulu.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
       const o = objAt(p, e); if (!o) return; const c = cvAt(p, e, o); if (!c) return; pointsOn.add(o.id); const k = key(o.id, c.i, c.j); selCV.has(k) ? selCV.delete(k) : selCV.add(k); refresh(o); ui(); return; }
-    if (!ctrl && !e.shiftKey && !pending) { const g = gzHit(p, e); if (g && gzStart(p, e, g)) return; }
+    if (!e.shiftKey && !pending) { const g = gzHit(p, e); if (g && (!ctrl || g.type !== 'scale') && gzStart(p, e, g)) return; } // Ctrl: the gumball moves alone
     const hit = cvAt(p, e);
     if (hit) {
       const k = key(hit.o.id, hit.i, hit.j);
@@ -3677,7 +3720,7 @@ for (const p of Object.values(panes)) {
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
     if (draw) { const s = hoverPick(p, e); if (s) { draw.hover = s.q; showSnap(s); updDraw(); } return; }
-    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r) r.c = r.o === pending.not ? '#ff4d4d' : '#ffffff'; markEdges([pending.keep, r && r.o !== pending.not ? r : null].filter(Boolean)); return; }
+    if (pending && pending.kind === 'edgepick') { const r = edgeAt(p, e); if (r) r.c = r.o === pending.not ? '#ff4d4d' : '#ffffff'; markEdges([...[].concat(pending.keep || []), r && r.o !== pending.not ? r : null].filter(Boolean)); return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; showSnap(s);
       rubber(pending.preview ? pending.preview(s.q) : pending.from ? [pending.from, s.q] : null); return; }
     if (!drag && !band && !press && e.buttons === 0) { const g = gzHit(p, e); gzSetHot(g); el.style.cursor = g ? 'pointer' : ''; }
@@ -3693,8 +3736,26 @@ for (const p of Object.values(panes)) {
       if (!drag.moved && Math.hypot(e.clientX - drag.ex, e.clientY - drag.ey) < 3) return;
       drag.moved = true;
       const hp = drag.gz ? gzPoint(p, e, drag.gz, drag.gzc) : planeHit(p, e, drag.n, drag.start); if (!hp) return;
+      if (drag.gz?.type === 'rot' && drag.kind !== 'gzmove') { // an arc: rotate about its axis through the gumball centre
+        const c = drag.gzc, a = GZ_AX[drag.gz.k]; let th = gzAng(drag.gz.k, hp, c) - gzAng(drag.gz.k, drag.start, c);
+        th = Math.atan2(Math.sin(th), Math.cos(th)); if (drag.th != null) { while (th - drag.th > Math.PI) th -= 2 * Math.PI; while (th - drag.th < -Math.PI) th += 2 * Math.PI; } // keep turning past 180°
+        let deg = th * 180 / Math.PI; if (snap || e.shiftKey) deg = Math.round(deg / 5) * 5; drag.th = th; drag.deg = deg;
+        const R = rotAbout(c, a, deg * Math.PI / 180), X = q => [...R(q), q[3]];
+        if (drag.kind === 'obj') for (const [id, cv0] of drag.orig) { const o = byId(id); o.cv = isCrv(o) ? cv0.map(X) : cv0.map(r => r.map(X)); refresh(o); }
+        else { const touched = new Set(); for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
+          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(refresh); cvPanel(); }
+        return hint(`Rotation ${fx(deg, 1)}° autour de ${'XYZ'[drag.gz.k]} (Maj : pas de 5°)`); }
+      if (drag.gz?.type === 'scale') { // a scale box: stretch along its axis from the gumball centre; Shift: the same in 3D
+        const c = drag.gzc, a = GZ_AX[drag.gz.k], d0 = dot(sub(drag.start, c), a); if (Math.abs(d0) < 1e-12) return;
+        let f = dot(sub(hp, c), a) / d0; if (snap) f = Math.round(f * 20) / 20; if (Math.abs(f) < 1e-3) f = 1e-3 * Math.sign(f || 1);
+        const uni = e.shiftKey, X = q => [...(uni ? add(c, mul(sub(q, c), f)) : add(q, mul(a, (f - 1) * dot(sub(q, c), a)))), q[3]]; drag.f = f; drag.uni = uni;
+        if (drag.kind === 'obj') for (const [id, cv0] of drag.orig) { const o = byId(id); o.cv = isCrv(o) ? cv0.map(X) : cv0.map(r => r.map(X)); refresh(o); }
+        else { const touched = new Set(); for (const [sk, q0] of drag.orig) { const [id, i, j] = sk.split('|').map(Number), o = byId(id); if (!o) continue;
+          const nq = X(q0); if (o.sym && Math.abs(q0[1]) < 1e-6) nq[1] = 0; if (isCrv(o)) o.cv[i] = nq; else o.cv[i][j] = nq; touched.add(o); } touched.forEach(refresh); cvPanel(); }
+        return hint(`Échelle ×${fx(f, 3)} ${uni ? 'en 3D (Maj)' : 'en ' + 'XYZ'[drag.gz.k] + ' (Maj : uniforme)'}`); }
       let d = drag.gz ? sub(hp, drag.start) : sub(constrain(hp, drag.start, e, false), drag.start);
       if (snap) d = d.map(x => Math.round(x / STEP) * STEP);
+      if (drag.kind === 'gzmove') { gzOff.v = add(drag.off0, d); req(); return hint(`Gumball déplacé seul de ${fx(len(d))} m (Ctrl) : les objets ne bougent pas.`); }
       if (drag.kind === 'cv' && (!drag.gz || drag.gz.type === 'free')) { // Alt held: the grabbed point (or the gumball centre) is magnetised onto another point, curve or surface edge
         const s = e.altKey ? snapPt(p, e, hp, new Set([...drag.orig.keys()].map(k => +k.split('|')[0]))) : null;
         if (s && s.snapped) d = sub(s.q, drag.gz ? drag.gzc : drag.start); showSnap(s && s.snapped ? s : null); }
@@ -3714,11 +3775,12 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
-    if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (!d.moved) { if (d.gz?.type === 'axis') gzNumber(d.gz, e); return; }
+    if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (!d.moved) { if (d.kind !== 'gzmove' && (d.gz?.type === 'axis' || d.gz?.type === 'rot')) gzNumber(d.gz, e); return; }
+      if (d.kind === 'gzmove') return; // nothing changed in the scene
       if (d.kind === 'obj' && (e.altKey || d.alt)) { // Alt: leave the originals, keep moved copies
         const moved = [...d.orig.keys()].map(byId), copies = cloneObjs(moved);
         moved.forEach(o => { o.cv = d.orig.get(o.id); refresh(o); }); objs.push(...copies); selObjs = copies.map(o => o.id); objs.forEach(refresh); record(`${copies.length} objet(s) copié(s).`); }
-      else record(d.kind === 'obj' ? 'Objet(s) déplacé(s).' : 'Points déplacés.');
+      else record(d.gz?.type === 'rot' ? `Rotation de ${fx(d.deg ?? 0, 1)}° autour de ${'XYZ'[d.gz.k]}.` : d.gz?.type === 'scale' ? `Échelle ×${fx(d.f ?? 1, 3)} ${d.uni ? 'en 3D' : 'en ' + 'XYZ'[d.gz.k]}.` : d.kind === 'obj' ? 'Objet(s) déplacé(s).' : 'Points déplacés.');
       return; }
     if (press) { const pr = press; press = null; clearTimeout(pr.t); selectIds([pr.o.id], e); objs.forEach(refresh); ui(); if (collecting()) selCount(); return; }
     if (!band) return; const b = band; band = null; clearTimeout(b.t); $('#band').style.display = 'none'; $('#band').classList.remove('pts'); el.style.cursor = '';
@@ -3765,6 +3827,12 @@ addEventListener('keydown', e => {
     else if (opts.contains(ae) && k === 'Enter' && $('#oapply')) { e.preventDefault(); ae.dispatchEvent(new Event('change', {bubbles: true})); $('#oapply').click(); }
     return; }
   if (tag === 'BUTTON' && (k === 'Enter' || k === ' ')) return;
+  // numeric keypad: views (not while a value is being typed)
+  if (code.startsWith('Numpad') && !e.altKey && !pending && !draw && !(inCmd && cmdIn.value)) {
+    const NP = {Numpad7: 'top', Numpad1: 'front', Numpad3: 'right'};
+    if (NP[code]) { e.preventDefault(); return setPaneView(active, ctrl ? OPP[NP[code]] : NP[code]); }
+    if (code === 'Numpad9') { e.preventDefault(); return flipView(active); }
+    if (code === 'Numpad5') { e.preventDefault(); return toggleProj(active); } }
   if (inCmd) {
     const acOpen = acEl.classList.contains('show');
     if (k === 'Enter' || k === ' ') { e.preventDefault(); return doEnter(); }
@@ -3865,6 +3933,57 @@ function setView(v) { const ps = $('#panes'); ps.classList.toggle('single', v !=
   $$('#viewseg .b').forEach(b => b.classList.toggle('on', b.dataset.view === v)); resize(); }
 const toggleMax = v => setView(maxed() === v ? 'quad' : v);
 function nextViewport() { const order = ['top', 'persp', 'front', 'right'], v = order[(order.indexOf(active.id) + 1) % 4]; if (maxed()) setView(v); else setActive(panes[v]); hint(`Vue active : ${panes[v].name}.`); }
+/* =================== VIEWS: ViewCube and numeric keypad ===================
+   Each view has a cube in its corner, as in 3ds Max: click a face to look from that side; the X/Y/Z axes coming out of
+   it show where the world is. Numeric keypad (Blender): 7 top, 1 front, 3 right, Ctrl+7/1/3 bottom/back/left,
+   9 the opposite side, 5 perspective/parallel. A parallel view (Top, Front, Right) changes its name and its
+   construction plane with its side; Perspective turns its camera around the same target. */
+const VIEWS = {
+  top: {name: 'Top', d: [0, 0, 1], up: [0, 1, 0], e1: [1, 0, 0], e2: [0, 1, 0], grid: 1, f: 'Dessus'},
+  bottom: {name: 'Bottom', d: [0, 0, -1], up: [0, 1, 0], e1: [-1, 0, 0], e2: [0, 1, 0], grid: 1, f: 'Dessous'},
+  front: {name: 'Front', d: [0, -1, 0], up: [0, 0, 1], e1: [1, 0, 0], e2: [0, 0, 1], grid: 2, f: 'Face'},
+  back: {name: 'Back', d: [0, 1, 0], up: [0, 0, 1], e1: [-1, 0, 0], e2: [0, 0, 1], grid: 2, f: 'Arrière'},
+  right: {name: 'Right', d: [1, 0, 0], up: [0, 0, 1], e1: [0, 1, 0], e2: [0, 0, 1], grid: 3, f: 'Droite'},
+  left: {name: 'Left', d: [-1, 0, 0], up: [0, 0, 1], e1: [0, -1, 0], e2: [0, 0, 1], grid: 3, f: 'Gauche'}};
+const OPP = {top: 'bottom', bottom: 'top', front: 'back', back: 'front', right: 'left', left: 'right'};
+const isPersp = p => p.id === 'persp';
+// Perspective: the camera turns smoothly (250 ms) around its target to look along d
+function flyTo(p, d) { const t = p.ctl.target.clone(), r = p.cam.position.distanceTo(t), a = p.cam.position.clone().sub(t).normalize(), b = new T.Vector3(...d).normalize();
+  const q = new T.Quaternion().setFromUnitVectors(a, b), t0 = performance.now(), id = p.fly = {};
+  const step = () => { if (p.fly !== id) return; const s = Math.min(1, (performance.now() - t0) / 250), e = s * s * (3 - 2 * s), v = a.clone().applyQuaternion(new T.Quaternion().slerp(q, e));
+    p.cam.position.copy(t).addScaledVector(v, r); p.cam.lookAt(t); p.ctl.update(); req(); if (s < 1) requestAnimationFrame(step); };
+  step(); }
+function setPaneView(p, k) { const V = VIEWS[k]; if (!V) return; const t = p.ctl.target;
+  if (isPersp(p)) flyTo(p, k === 'top' ? [0, -1e-3, 1] : k === 'bottom' ? [0, -1e-3, -1] : V.d); // a hair off the pole: the orbit keeps Z up
+  else { p.cam.up.set(...V.up); p.cam.position.copy(t).add(new T.Vector3(...V.d).multiplyScalar(50)); p.cam.lookAt(t); p.cam.updateMatrixWorld(); p.ctl.update();
+    Object.assign(p, {n: V.d.slice(), e1: V.e1.slice(), e2: V.e2.slice(), grid: V.grid, name: V.name}); applyDM(p); }
+  p.vk = k; req(); hint(`${isPersp(p) ? 'Perspective' : 'Vue'} : ${V.f} (${V.name}).`); }
+function flipView(p) { if (p.vk) return setPaneView(p, OPP[p.vk]);
+  const off = p.cam.position.clone().sub(p.ctl.target).normalize(); flyTo(p, [-off.x, -off.y, off.z]); hint('Perspective : vue de l’autre côté.'); }
+// 5: perspective <-> parallel projection, same framing
+function toggleProj(p) { const t = p.ctl.target, old = p.cam, b = p.el.getBoundingClientRect(), a = b.width / Math.max(1, b.height), fov = 32; let cam;
+  if (old.isPerspectiveCamera) { const h = old.position.distanceTo(t) * Math.tan(fov * Math.PI / 360); cam = new T.OrthographicCamera(-3.2 * a, 3.2 * a, 3.2, -3.2, -1000, 1000); cam.zoom = 3.2 / h; cam.position.copy(old.position); }
+  else { const h = 3.2 / old.zoom, dir = old.position.clone().sub(t).normalize(); cam = new T.PerspectiveCamera(fov, a, 0.01, 400); cam.position.copy(t).addScaledVector(dir, h / Math.tan(fov * Math.PI / 360)); }
+  cam.up.copy(old.up); cam.layers.mask = old.layers.mask; cam.lookAt(t); cam.updateProjectionMatrix(); p.cam = cam; p.ctl.object = cam; p.ctl.update();
+  if (isPersp(p)) { p.name = cam.isPerspectiveCamera ? 'Perspective' : 'Parallèle'; applyDM(p); }
+  resize(); req(); hint(cam.isPerspectiveCamera ? `${p.name} : projection en perspective.` : `${p.name} : projection parallèle (5 pour revenir).`); }
+// The cube, drawn in SVG from the camera's orientation (only when it has turned)
+const SVGNS = 'http://www.w3.org/2000/svg', CUBE_F = [['top', [0, 0, 1]], ['bottom', [0, 0, -1]], ['front', [0, -1, 0]], ['back', [0, 1, 0]], ['right', [1, 0, 0]], ['left', [-1, 0, 0]]];
+for (const p of Object.values(panes)) {
+  const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('class', 'vcube'); svg.setAttribute('viewBox', '-60 -60 120 120'); svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', `Cube de vues ${p.name}`);
+  p.el.appendChild(svg); p.cube = svg;
+  svg.addEventListener('pointerdown', e => { const f = e.target.closest('[data-v]'); if (!f) return; e.stopPropagation(); e.preventDefault(); setActive(p); setPaneView(p, f.dataset.v); });
+  p.ctl.addEventListener('start', () => { if (isPersp(p)) { p.vk = null; p.fly = null; } }); }
+function drawCube(p) { const m = p.cam.matrixWorldInverse, key = p.cam.quaternion.toArray().map(x => x.toFixed(4)).join() + p.name; if (p.cubeKey === key) return; p.cubeKey = key;
+  const C = w => { const v = new T.Vector3(...w).transformDirection(m); return [v.x, -v.y, v.z]; }, S = 30;
+  const faces = CUBE_F.map(([k, n]) => { const u = Math.abs(n[2]) > .5 ? [1, 0, 0] : [0, 0, 1], w = cross(n, u), cn = C(n);
+    const pts = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) => C(add(n, add(mul(u, a), mul(w, b))))).map(q => `${(q[0] * S).toFixed(1)},${(q[1] * S).toFixed(1)}`).join(' ');
+    return {k, z: cn[2], c: cn, pts}; }).filter(f => f.z > 0.02).sort((a, b) => a.z - b.z);
+  const ax = [[[1, 0, 0], '#e5484d', 'X'], [[0, 1, 0], '#3fbf6f', 'Y'], [[0, 0, 1], '#4c8dff', 'Z']].map(([d, col, l]) => { const q = C(d), e = [q[0] * S * 1.75, q[1] * S * 1.75];
+    return {z: q[2], s: `<line x1="0" y1="0" x2="${e[0].toFixed(1)}" y2="${e[1].toFixed(1)}" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/><text x="${(e[0] * 1.13).toFixed(1)}" y="${(e[1] * 1.13 + 4).toFixed(1)}" fill="${col}" font-size="12" font-weight="700" text-anchor="middle">${l}</text>`}; });
+  p.cube.innerHTML = ax.filter(a => a.z <= 0).map(a => a.s).join('') + faces.map(f => { const sh = Math.round(70 + 60 * f.z);
+    return `<g data-v="${f.k}"><title>${VIEWS[f.k].f} (${VIEWS[f.k].name})</title><polygon points="${f.pts}" fill="rgb(${sh},${sh + 6},${sh + 14})" stroke="#c7ccd3" stroke-width="1"/>${f.z > 0.3 ? `<text x="${(f.c[0] * S).toFixed(1)}" y="${(f.c[1] * S + 3).toFixed(1)}" font-size="${(10 * Math.sqrt(f.z)).toFixed(1)}" text-anchor="middle">${VIEWS[f.k].f.toUpperCase()}</text>` : ''}</g>`; }).join('')
+    + ax.filter(a => a.z > 0).map(a => a.s).join(''); }
 function status() { $('#snapBtn').classList.toggle('on', snap); $('#orthoBtn').classList.toggle('on', orthoOn); $('#osnapBtn').classList.toggle('on', osnapOn); $('#gumBtn').classList.toggle('on', view.gumball); $('#contBtn').classList.toggle('on', view.cont); }
 function toggleSnap() { snap = !snap; status(); hint(snap ? 'Aimantation grille 0,05 m activée.' : 'Aimantation grille désactivée.'); }
 function toggleOrtho() { orthoOn = !orthoOn; status(); hint(orthoOn ? 'Ortho activé (Maj maintenu le suspend).' : 'Ortho désactivé (Maj maintenu l’active).'); }
@@ -4325,13 +4444,13 @@ function showHelp() {
   k.innerHTML = sec('Souris', [['Clic droit-glisser', 'Tourner (Perspective) · panoramique (Top, Front, Right)'], ['Maj+clic droit-glisser', 'Panoramique'], ['Ctrl+clic droit-glisser', 'Zoom'],
     ['Molette', 'Zoom'], ['Clic molette', 'Menu circulaire des favoris (comme Blender) : visez un outil et cliquez, ou tapez son chiffre (8 haut, 2 bas, 4 gauche, 6 droite) · maintenir la molette, viser, relâcher · « Modes d’affichage » ouvre le menu des modes'], ['Favoris : ajouter / retirer', 'Ctrl+clic sur un outil de la barre latérale, ou « ✎ Modifier » dans le menu (✕ retire, + ajoute, clic remplace)'], ['Clic droit simple', 'Termine la courbe ou valide l’étape ; si une valeur manque, quitte la commande en cours. Sans commande : répète la dernière'], ['Clic gauche', 'Sélectionner (un point de contrôle visible est prioritaire)'],
     ['Maj+clic / Ctrl+clic', 'Ajouter à / retirer de la sélection'], ['Ctrl+Maj+clic', 'Sous-objet : le point de contrôle le plus proche'],
-    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
+    ['Glisser de gauche à droite', 'Fenêtre : objets entièrement dedans (trait plein)'], ['Glisser de droite à gauche', 'Sélection croisée : objets touchés (pointillés)'], ['Gumball : flèche X/Y/Z', 'Glisser : déplace la sélection (objets ou points) sur cet axe · clic : taper la distance · Alt : copie'], ['Gumball : carré · boule', 'Carré : déplace dans ce plan · boule : dans le plan de la vue · bouton Gumball ou commande Gumball pour l’activer'], ['Gumball : arc · cube', 'Arc : rotation autour de l’axe (Maj : pas de 5°, clic : taper l’angle) · cube : échelle sur l’axe (Maj : uniforme)'], ['Ctrl + Gumball', 'Ctrl + glisser une flèche, un carré, un arc ou la boule : déplace le gumball seul, sans bouger les objets'], ['Maintenir le clic puis glisser', 'Fenêtre de points (jaune) : sélectionne les points de contrôle de tous les objets visibles, sans PointsOn · Maj : ajouter, Ctrl : retirer'],
     ['Glisser un objet ou un point', 'Déplacer · Alt+glisser : copier'], ['Alt + clic en dessinant', 'Aimant : le point s’accroche aux points proches, sinon se pose exactement sur la courbe ou le bord le plus proche (marque orange)'], ['Alt en glissant un point de contrôle', 'Même aimant : le point vient se poser sur un autre point, une courbe ou un bord de surface'], ['Clic sur le nom d’une vue', 'Menu du mode d’affichage de cette vue (aussi clic droit)'], ['Double-clic sur le nom d’une vue', 'Agrandir / réduire'], ['Barre latérale : clic gauche', 'Lance la commande de l’icône (la flèche termine la commande en cours)'], ['Barre latérale : clic droit', 'Commande secondaire (ex. Masquer → Tout afficher), sinon ouvre le sous-menu'], ['Barre latérale : maintenir ou ◢', 'Ouvre le sous-menu d’outils ; au clavier : flèche droite, Échap pour fermer']])
   + sec('Clavier', [['Entrée, Espace', 'Valider · répéter la dernière commande'], ['Échap', 'Annuler la commande, puis masquer les points de contrôle et désélectionner'], ['F10 / F11', 'Points de contrôle on / off'],
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
     ['Alt+flèches', 'Déplacement fin de 5 mm (Maj : ×10) · Alt+Page préc./suiv. : selon la normale'], ['Flèches', 'Tourner la Perspective, déplacer les vues parallèles'],
-    ['Ctrl+F1 / F2 / F3 / F4', 'Agrandir Top / Front / Right / Perspective'], ['Ctrl+Alt+W / S / R / G / X', 'Vue active en Filaire / Ombré / Rendu / Semi-transparent / Rayons X'], ['Ctrl+Tab', 'Vue suivante'], ['Ctrl+H · Ctrl+Alt+H', 'Masquer · tout afficher'], ['Ctrl+L · Ctrl+Alt+L', 'Verrouiller · tout déverrouiller'], ['Ctrl+G · Ctrl+Maj+G', 'Grouper · dégrouper'],
+    ['Pavé num. 7 / 1 / 3', 'Vue de dessus / de face / de droite dans la vue active (Ctrl : dessous / arrière / gauche) · 9 : l’autre côté · 5 : perspective ⇄ parallèle · cube en haut à droite : cliquez une face'], ['Ctrl+F1 / F2 / F3 / F4', 'Agrandir Top / Front / Right / Perspective'], ['Ctrl+Alt+W / S / R / G / X', 'Vue active en Filaire / Ombré / Rendu / Semi-transparent / Rayons X'], ['Ctrl+Tab', 'Vue suivante'], ['Ctrl+H · Ctrl+Alt+H', 'Masquer · tout afficher'], ['Ctrl+L · Ctrl+Alt+L', 'Verrouiller · tout déverrouiller'], ['Ctrl+G · Ctrl+Maj+G', 'Grouper · dégrouper'],
     ['Saisie de points', 'x,y,z · x,y (plan de la vue) · @dx,dy,dz (relatif) · un nombre = distance dans la direction de la souris']])
   + sec('Modes d’affichage (par vue)', [['Filaire · Wireframe', 'Isoparmes et bords seulement, dans la couleur de l’objet'], ['Ombré · Shaded', 'Surfaces ombrées pour modéliser ; les analyses (zébrures, courbure) s’y affichent'],
     ['Rendu · Rendered', 'Matériaux physiques, studio HDR, reflets, ombres portées au sol'], ['Semi-transparent · Ghosted', 'Surfaces transparentes (opacité réglable), arêtes visibles au travers'], ['Rayons X · XRay', 'Surfaces ombrées, toutes les arêtes visibles au travers'],
@@ -4428,6 +4547,7 @@ const IC = (() => {
     cylinder: `<path d="M5 6v12a7 2.6 0 0 0 14 0V6" ${SRF}/><ellipse cx="12" cy="6" rx="7" ry="2.6" fill="#5a98dc" stroke="#9cc8f2" stroke-width="1.1"/>`,
     carbase: '<path d="M2 15.5c0-2 1-3 3-3.4l3.6-3.4c1-.9 2.2-1.2 3.6-1.2h2.6c1.4 0 2.6.6 3.4 1.6l2.2 2.9c1.2.2 1.6 1 1.6 2.2v1.3z" fill="#b8302c" stroke="#ffb0a6" stroke-width=".9" stroke-linejoin="round"/><path d="M9.3 11.6l2.4-2.5h4l1.9 2.5z" fill="#9ed3ff" opacity=".8"/><circle cx="7" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/><circle cx="17.5" cy="16" r="2.6" fill="#2a2d31" stroke="#cfd6dc" stroke-width="1.1"/>',
     project: `<path d="M2 20.5c4-3.2 15-3.2 20 0l-2.6-6.6c-4.4-2.2-10.4-2.2-14.8 0z" ${SRF}/><path d="M5.8 16.6c3.4-1.7 9-1.7 12.4 0" fill="none" stroke="#ffd27a" stroke-width="1.7" stroke-linecap="round"/><path d="M5.8 3.6c3.4-1.7 9-1.7 12.4 0" ${L}/><path d="M7.5 5v7.6m9-7.6v7.6" fill="none" stroke="#fff" stroke-width="1.1" stroke-dasharray="1.6 1.3"/><path d="M5.6 11l1.9 2.2 1.9-2.2m5.2 0l1.9 2.2 1.9-2.2" fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`,
+    dupedge: `<path d="M3 19C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 19C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="2.4" stroke-linecap="round"/><path d="M9 21C12 14 12 10 10 6" fill="none" stroke="#ffd27a" stroke-width="1.4" stroke-dasharray="2 1.6"/>`,
     breakhistory: `<path d="M3 18C6 12 6 8 4 4l16-1c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M3 18C6 12 6 8 4 4" fill="none" stroke="#ffd27a" stroke-width="1.5"/><path d="M14 8l6 6m0-6l-6 6" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>`,
     loft: `<path d="M4 19C6 14 6 9 4 5L20 3c1.6 5 1.6 11 0 18z" ${SRF}/><path d="M4 19C6 14 6 9 4 5M12 20c1.8-5 1.8-11 0-16.5M20 21c1.6-7 1.6-13 0-18" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
     edgesrf: `<path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" ${SRF}/><path d="M4 18C6 12 5 9 4 6c6 1 10-1 16-2-1 5 0 9 0 14-6-1-10 1-16 0z" fill="none" stroke="#ffd27a" stroke-width="1.5"/>`,
@@ -4502,7 +4622,7 @@ IC['!esc'] = IC.select;
 const TLBL = {'!esc': 'Sélection (fin de commande)', SelAll: 'Tout sélectionner', SelNone: 'Désélectionner', SelCrv: 'Sélectionner les courbes', SelSrf: 'Sélectionner les surfaces', SelPt: 'Sélectionner les points', SelLayer: 'Sélectionner un calque',
   PointsOn: 'Points de contrôle on', PointsOff: 'Points de contrôle off', Line: 'Ligne', Polyline: 'Polyligne', Curve: 'Courbe (points de contrôle)', InterpCrv: 'Courbe interpolée', Circle: 'Cercle', Plane: 'Plan (rectangle)',
   Join: 'Joindre', Explode: 'Exploser', Undo: 'Annuler', Redo: 'Rétablir', PieMenu: 'Menu des favoris', '@display': 'Modes d’affichage', Dir: 'Inverser la direction', Rebuild: 'Reconstruire', InsertKnot: 'Insérer une isoparme', SwapUV: 'Échanger U/V',
-  Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
+  DupEdge: 'Extraire des bords (Maj+clic : plusieurs)', Project: 'Projeter des courbes sur des surfaces (historique : suit en direct)', BreakHistory: 'Arrêter l’historique', Loft: 'Loft', EdgeSrf: 'Surface par bords', NetworkSrf: 'Surface par réseau', Sweep1: 'Balayage 1 rail', Revolve: 'Révolution', ExtrudeCrv: 'Extrusion de courbe',
   Sphere: 'Sphère', Cylinder: 'Cylindre', CarBase: 'Base voiture', Raccorder: 'Raccorder sans cassure (G0 à G3, rondeur, maintenu)', Unlink: 'Délier les raccords', Continuity: 'Couleurs des raccords', CurvatureGraph: 'Peigne de courbure', CurvatureGraphOff: 'Masquer les peignes', MatchSrf: 'Raccord ponctuel G0/G1/G2', BlendSrf: 'Congé de surface G1', Trim: 'Ajuster', Split: 'Diviser', Refine: 'Densifier les points', ShrinkTrimmedSrf: 'Réduire une surface découpée', Untrim: 'Retirer les découpes',
   Move: 'Déplacer', Copy: 'Copier', Rotate: 'Rotation', Scale: 'Échelle', Mirror: 'Miroir', Group: 'Grouper', Ungroup: 'Dégrouper', Delete: 'Supprimer',
   Hide: 'Masquer', Show: 'Tout afficher', Lock: 'Verrouiller', Unlock: 'Tout déverrouiller', ShowSelected: 'Afficher la sélection', HideUnselected: 'Isoler (masquer le reste)', HideSwap: 'Inverser masqués / visibles', UnlockSelected: 'Déverrouiller la sélection', LockUnselected: 'Verrouiller le reste', LockSwap: 'Inverser verrouillés / libres', Zebra: 'Zébrures', ZebraOff: 'Zébrures off', CurvatureAnalysis: 'Analyse de courbure', CurvatureAnalysisOff: 'Courbure off',
@@ -4514,7 +4634,7 @@ const SIDEBAR = [
   {t: 'Points de contrôle', m: 'PointsOn', r: 'PointsOff', f: ['PointsOn', 'PointsOff', 'SelPt', 'InsertKnot', 'Refine']},
   {t: 'Lignes', m: 'Polyline', f: ['Polyline', 'Line']},
   {t: 'Courbes', m: 'Curve', f: ['Curve', 'InterpCrv']},
-  {t: 'Courbes depuis des objets', m: 'Project', r: 'BreakHistory', f: ['Project', 'BreakHistory']},
+  {t: 'Courbes depuis des objets', m: 'Project', r: 'DupEdge', f: ['Project', 'DupEdge', 'BreakHistory']},
   {m: 'Circle'}, {m: 'Plane'},
   0,
   {t: 'Surfaces', m: 'Loft', f: ['Loft', 'EdgeSrf', 'NetworkSrf']},
