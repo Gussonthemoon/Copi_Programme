@@ -3098,7 +3098,9 @@ defCmd('EdgeOfControl', ['ArêteDeContrôle', 'AreteDeControle', 'Dureté', 'Dur
   // put the row at the normalized parameter t in direction d: the nearest row if it is close enough, otherwise an exact new one
   const place = (d, t) => { const U = d === 'u' ? o.ku : o.kv, p = d === 'u' ? o.pu : o.pv, n = d === 'u' ? o.cv.length : o.cv[0].length, [a, b] = dom(U, p, n);
     let g = n01(greville(U, p, n)), k = nearest(g, t); const gap = 0.015;
-    if (Math.abs(g[k] - t) > gap && t > 0.02 && t < 0.98) { insertIn(o, d, a + (b - a) * t); S.added++; const n2 = d === 'u' ? o.cv.length : o.cv[0].length; g = n01(greville(d === 'u' ? o.ku : o.kv, p, n2)); k = nearest(g, t); refresh(o); }
+    const T = a + (b - a) * t, ins = U.filter(x => x > a + 1e-12 && x < b - 1e-12), lo = Math.max(a, ...ins.filter(x => x <= T)), hi = Math.min(b, ...ins.filter(x => x > T));
+    const free = Math.min(T - lo, hi - T) > 0.25 * (hi - lo) && (hi - lo) > 0.02 * (b - a);
+    if (free && Math.abs(g[k] - t) > gap && t > 0.02 && t < 0.98) { insertIn(o, d, a + (b - a) * t); S.added++; const n2 = d === 'u' ? o.cv.length : o.cv[0].length; g = n01(greville(d === 'u' ? o.ku : o.kv, p, n2)); k = nearest(g, t); refresh(o); }
     S.dir = d; S.i = k; };
   const pick = (uv, prefer) => { const [u, v] = uv, nu = o.cv.length, nv = o.cv[0].length;
     const du = Math.abs(n01(greville(o.ku, o.pu, nu))[nearest(n01(greville(o.ku, o.pu, nu)), u)] - u) * (nu - 1), dv = Math.abs(n01(greville(o.kv, o.pv, nv))[nearest(n01(greville(o.kv, o.pv, nv)), v)] - v) * (nv - 1);

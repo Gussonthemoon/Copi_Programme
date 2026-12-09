@@ -25,6 +25,11 @@ await type('EdgeOfControl');[x,y]=await P('top',[2,.5,0]);await pg.mouse.click(x
 await ev(()=>{const r=document.querySelector('#eocW');r.value=Math.log10(2);r.dispatchEvent(new Event('input'));});await W(100);
 await pg.click('#dok');await W(300);console.log(await hint());const s3=await S();ok(s3.cv!==s0.cv,'accepted');
 await pg.keyboard.press('Control+z');await W(300);ok((await S()).cv===s0.cv,'one undo step');
+// clicking again and again at the same place never stacks knots (a knot repeated p times = a break in the surface)
+await type('EdgeOfControl');for(let i=0;i<4;i++){[x,y]=await P('top',[2.5,.5,0]);await pg.mouse.click(x,y);await W(120);}await pg.click('#dok');await W(200);
+const kk=await ev(()=>{const o=__t.objs.find(o=>o.type==='surface');const m=K=>Math.max(0,...K.slice(4,-4).map(x=>K.filter(y=>Math.abs(y-x)<1e-9).length));return [m(o.ku),m(o.kv),o.ku.length+o.kv.length];});console.log(kk);
+ok(kk[0]<=1&&kk[1]<=1&&kk[2]===(s0.ku.length+s0.kv.length)+1,'four clicks at one place: a single simple knot, no break');
+await pg.keyboard.press('Control+z');await W(300);
 // CV panel slider
 await ev(()=>{__t.sel([__t.objs.find(o=>o.type==='surface').id]);});await type('PointsOn');await W(200);
 [x,y]=await P('top',[0,0,0]);await pg.mouse.click(x,y);await W(200);
