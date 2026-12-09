@@ -5122,7 +5122,7 @@ defCmd('PenGuide', ['GuideStylet', 'GuideDuStylet', 'Stylet', 'Tablette'], 'Guid
 // The arcs rotate about X/Y/Z through the centre (Shift: 45° steps, Shift+Ctrl: 10°; a click types an angle).
 // The boxes on the arrows scale along their axis from the centre (Shift: uniformly in 3D); letters name the axes.
 // Ctrl + drag a handle moves the gumball alone (the centre of the next moves and scales).
-const GZ_RR = .58, GZ_A0 = 12, GZ_A1 = 78; // rotation arcs: radius and angular span (degrees) in the plane of the two other axes
+const GZ_RR = .86, GZ_A0 = 14, GZ_A1 = 76; // rotation arcs: radius and angular span (degrees) in the plane of the two other axes, well outside the plane squares (.30–.46) so the handles do not overlap
 const GZ_AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], GZ_COL = [0xe5484d, 0x3fbf6f, 0x4c8dff], GZ_HOT = 0xffd27a, GZ_PX = 78;
 const gz = new T.Group(); gz.visible = false; gz.renderOrder = 40; helpers.add(gz);
 const gzMat = c => new T.MeshBasicMaterial({color: c, depthTest: false, depthWrite: false, transparent: true});
@@ -5212,17 +5212,17 @@ function gzHit(p, e) {
   if (c[2] >= 1) return null;
   if (Math.hypot(c[0] - m.px, c[1] - m.py) < 10) return gzParts.find(g => g.type === 'free');
   for (const g of gzParts) if (g.type === 'scale' && gzVis(p, g)) { const b = P(add(gzC, mul(A[g.k], s * .66))); if (Math.hypot(b[0] - m.px, b[1] - m.py) < 8) return g; }
-  let best = null, bd = 9;
+  let best = null, bd = 9, sq = null; // inside a plane square, the square wins unless an arrow or an arc is right under the cursor
   for (const g of gzParts) { if (!gzVis(p, g)) continue;
     if (g.type === 'axis') { const a = P(add(gzC, mul(A[g.k], s * .15))), z = P(add(gzC, mul(A[g.k], s * 1.08))), dx = z[0] - a[0], dy = z[1] - a[1], L2 = dx * dx + dy * dy || 1;
       const t = clamp(((m.px - a[0]) * dx + (m.py - a[1]) * dy) / L2, 0, 1), d = Math.hypot(a[0] + t * dx - m.px, a[1] + t * dy - m.py); if (d < bd) { bd = d; best = g; } }
     else if (g.type === 'plane') { const u = A[(g.k + 1) % 3], w = A[(g.k + 2) % 3], Q = [[.3, .3], [.46, .3], [.46, .46], [.3, .46]].map(([x, y]) => P(add(gzC, mul(add(mul(u, x), mul(w, y)), s))));
       let sgn = 0, inside = true; for (let i = 0; i < 4; i++) { const A = Q[i], B = Q[(i + 1) % 4], cr = (B[0] - A[0]) * (m.py - A[1]) - (B[1] - A[1]) * (m.px - A[0]); if (cr && sgn && Math.sign(cr) !== sgn) inside = false; if (cr) sgn = Math.sign(cr); }
-      if (inside && !best) best = g; }
+      if (inside && !sq) sq = g; }
     else if (g.type === 'rot') { const u = A[(g.k + 1) % 3], w = A[(g.k + 2) % 3];
       for (let i = 0; i <= 12; i++) { const t = (GZ_A0 + (GZ_A1 - GZ_A0) * i / 12) * Math.PI / 180, b = P(add(gzC, mul(add(mul(u, Math.cos(t)), mul(w, Math.sin(t))), s * GZ_RR)));
         const d = Math.hypot(b[0] - m.px, b[1] - m.py); if (d < bd) { bd = d; best = g; } } } }
-  return best; }
+  return sq && !(best && bd < 3) ? sq : best; }
 // angle of a point of the arc's plane around the axis k, from u towards w
 const gzAng = (A, k, q, c) => { const v = sub(q, c); return Math.atan2(dot(v, A[(k + 2) % 3]), dot(v, A[(k + 1) % 3])); };
 function gzSetHot(g) { if (g === gzHot) return; gzHot = g; gzParts.forEach(x => { if (x.type !== 'label') x.mat.color.setHex(x === g ? GZ_HOT : x.base); }); req(); }

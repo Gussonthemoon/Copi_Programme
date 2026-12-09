@@ -4,10 +4,10 @@ const L=require('./lib.js');
 await type('Polyline');await type('0,0,0');await type('2,0,0');await type('2,1,0');await pg.keyboard.press('Enter');await W(150);const id=(await objs()).pop().id;
 await ev(id=>__t.sel([id]),id);await W(100);
 const ext=()=>ev(id=>{const o=__t.objs.find(o=>o.id===id);return o.cv.map(q=>q.slice(0,3).map(x=>+x.toFixed(4)));},id);
-const G=()=>ev(()=>{const g=__t.gz();return {c:g.c&&g.c.slice(),s:g.s.top,A:g.A,pro:g.pro,proN:g.proN}});
+const G=()=>ev(()=>{const g=__t.gz();return {c:g.c&&g.c.slice(),s:g.s.top,rr:g.rr,A:g.A,pro:g.pro,proN:g.proN}});
 let g=await G();console.log(JSON.stringify(g.c));const c0=g.c;
 // turn 45° about Z with Shift, in Top
-const turn=async(deg,mods=['Shift'],chk)=>{const g=await G(),c=g.c,R=.58*g.s,u=g.A[0],w=g.A[1],a0=45*Math.PI/180;
+const turn=async(deg,mods=['Shift'],chk)=>{const g=await G(),c=g.c,R=g.rr*g.s,u=g.A[0],w=g.A[1],a0=45*Math.PI/180;
   const pt=a=>[c[0]+R*(u[0]*Math.cos(a)+w[0]*Math.sin(a)),c[1]+R*(u[1]*Math.cos(a)+w[1]*Math.sin(a)),c[2]];
   let [x,y]=await P('top',pt(a0));await pg.mouse.move(x,y);for(const m of mods)await pg.keyboard.down(m);await pg.mouse.down();
   for(let i=1;i<=8;i++){const r=await P('top',pt(a0+deg*Math.PI/180*i/8));await pg.mouse.move(r[0],r[1]);}
