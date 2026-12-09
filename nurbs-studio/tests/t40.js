@@ -39,7 +39,7 @@ await step('Split+Untrim',async()=>{await fresh();const s=await mkP([-1,-1,0],[1
  await type('SelNone');await type('Untrim');await clkObj('top',o[0].id,.2);await rclk();o=await objs();ok(o[0].trims===0,'Untrim: '+await hint());});
 await step('Join/Explode',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0]],'Line'),b=await mkC([[1,0,0],[1,1,0]],'Line');await type('SelNone');await type('Join');await clkObj('top',a);await clkObj('top',b);await rclk();
  let o=await objs();ok(o.length===1,'Join 2 lines by clicks: '+await hint());await type('SelNone');await type('Explode');await clkObj('top',o[0].id,.25);await rclk();o=await objs();ok(o.length===2,'Explode: '+await hint());});
-await step('Rebuild',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0]]);await type('Rebuild');await W();await pg.fill('#o_rbU','8');await pg.click('#oapply');await W();const o=await objs();ok(o[0].cvn===8,'Rebuild to 8 pts: '+o[0].cvn+' '+await hint());});
+await step('Rebuild',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0]]);await type('Rebuild');await W();await pg.fill('#rbN','8');await pg.dispatchEvent('#rbN','input');await pg.click('#dok');await W();const o=await objs();ok(o[0].cvn===8,'Rebuild to 8 pts: '+o[0].cvn+' '+await hint());});
 await step('InsertKnot',async()=>{await fresh();const a=await mkC([[0,0,0],[1,0,0],[2,1,0],[3,0,0]]);await type('InsertKnot');await W();await pg.click('#oapply');await W();const o=await objs();ok(o[0].cvn===5,'InsertKnot: '+o[0].cvn);});
 // ---------- transforms (preselected by click) ----------
 const box=id=>ev(id=>{const o=__t.objs.find(x=>x.id===id);return o.cv.flat(2).length?(__t.isCrv(o)?o.cv:o.cv.flat()).map(q=>q.slice(0,3)):null},id);

@@ -3304,8 +3304,44 @@ defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare en éléments indépendants
   if (!nc && !ns && !nm && !nl) return hint('Explode : rien à exploser. Ces objets sont déjà indépendants (courbe sans angle, surface ni jointe ni en symétrie live).', 'err');
   selObjs = out; refreshAll(); ui();
   record([nm && `${nm} moitié(s) miroir devenue(s) indépendante(s)`, nc && `${nc} courbe(s) explosée(s) en ${np} morceaux`, ns && `${ns} surface(s) libérée(s)`, nl && `${nl} raccord(s) vivant(s) retiré(s)`].filter(Boolean).join(' ; ') + ' : chaque élément se déplace seul.'); });
-defCmd('Rebuild', ['Reconstruire'], 'Reconstruit avec un autre nombre de points et degré', async () => {
+// Rebuild a curve (Rhino's Rebuild): n control points, degree p, uniform knots, least squares on the curve, its ends kept with
+// continuity g (0 position … 4 G4): the first and last g + 1 points carry the original's derivatives up to g, so a rebuilt edge
+// still meets its neighbours in tangency, curvature… The parameter of the samples is the original's, so the speeds agree.
+function rebuildCrv(c, n, p, g) { p = clamp(p, 1, 7); g = Math.min(g, p); n = Math.max(n, p + 1, 2 * (g + 1));
+  const [a, b] = dom(c.k, c.p, c.cv.length), m = Math.max(6 * n, 60), t = [], Q = [];
+  for (let i = 0; i < m; i++) { t.push(i / (m - 1)); Q.push(crvPt(c, a + (b - a) * i / (m - 1))); }
+  const U = knotsClamped(n, p), P = Array(n).fill(null), D0 = crvDn(c, 0, g), D1 = crvDn(c, 1, g);
+  const N0 = ders(span(n - 1, p, 0, U), 0, p, g, U), N1 = ders(span(n - 1, p, 1, U), 1, p, g, U);
+  P[0] = Q[0]; P[n - 1] = Q[m - 1];
+  for (let k = 1; k <= g; k++) { let v = D0[k]; for (let i = 0; i < k; i++) v = sub(v, mul(P[i], N0[k][i])); P[k] = mul(v, 1 / N0[k][k]);
+    let w = D1[k]; for (let i = 0; i < k; i++) w = sub(w, mul(P[n - 1 - i], N1[k][p - i])); P[n - 1 - k] = mul(w, 1 / N1[k][p - k]); }
+  const free = P.map((q, j) => q ? -1 : j).filter(j => j >= 0);
+  if (free.length) { const ix = new Map(free.map((j, r) => [j, r])), F = free.length, A = Array.from({length: F}, () => new Array(F).fill(0)), B = Array.from({length: F}, () => [0, 0, 0]);
+    for (let k = 1; k < m - 1; k++) { const row = basisRow(n, p, U, t[k]); let r = Q[k]; row.forEach((x, j) => { if (x && P[j]) r = sub(r, mul(P[j], x)); });
+      for (const j of free) { const x = row[j]; if (!x) continue; const I = ix.get(j); for (const l of free) if (row[l]) A[I][ix.get(l)] += x * row[l]; for (let d = 0; d < 3; d++) B[I][d] += x * r[d]; } }
+    solve(A, B).forEach((q, r) => P[free[r]] = q); }
+  return {p, k: U, cv: P.map(q => [q[0], q[1], q[2], 1])}; }
+const crvDevMax = (c, o, m = 120) => { const [a, b] = dom(o.k, o.p, o.cv.length); let d = 0, t0;
+  for (let i = 0; i <= m; i++) { const q = crvPt(o, a + (b - a) * i / m); t0 = crvClosest(c, q, t0); d = Math.max(d, dist(crvPt(c, t0), q)); } return d; };
+defCmd('Rebuild', ['Reconstruire', 'RebuildCrv'], 'Reconstruit avec un autre nombre de points et degré ; courbes : continuité gardée aux extrémités (G0 à G4), aperçu et écart', async () => {
   const L = await selectObjs(() => true, 'les objets à reconstruire'); if (!L) return; const o = L[0];
+  if (L.every(isGeoCrv)) { // curves: Rhino's Rebuild window, live
+    const S = {n: +(prefs.rbN ?? o.cv.length), p: +(prefs.rbP ?? o.p), g: +(prefs.rbG ?? 0), del: prefs.rbDel !== 'non', comb: prefs.blComb !== 'non'}, make = () => L.map(c => rebuildCrv(c, S.n, S.p, S.g));
+    hdl = {view() { const R = make(); this.R = R; return {crvs: R.map(c => [...Array(161)].map((_, i) => crvAt(c, i / 160))), pts: R.flatMap(c => c.cv.map(q => q.slice(0, 3))), lines: [], comb: S.comb ? R.flatMap(c => combLines(c)) : null}; }, move() {}, up() {}};
+    const info = () => { const R = hdl.R || make(), dv = Math.max(...R.map((c, i) => crvDevMax(c, L[i]))), g = Math.min(S.g, S.p), nn = Math.max(S.n, S.p + 1, 2 * (g + 1));
+      $('#rbInfo').innerHTML = `Nombre de segments : <b>${nn - S.p}</b> · Écart maximum : <b>${fmtLen(dv)} mm</b>` + (nn > S.n ? ` · <span style="color:var(--warn)">${nn} points au moins pour ${G_LBL[g]}</span>` : '') + (S.g > S.p ? ` · <span style="color:var(--warn)">degré ${S.p} : ${G_LBL[g]} au plus</span>` : ''); };
+    const sync = () => { drawHandles(); info(); };
+    const r = await dialog('Reconstruire', `<div class="row"><label for="rbN">Nombre de points <span style="color:var(--mut)">(${o.cv.length})</span></label><input type="number" id="rbN" min="2" max="200" value="${S.n}"></div>
+      <div class="row"><label for="rbP">Degré <span style="color:var(--mut)">(${o.p})</span></label><input type="number" id="rbP" min="1" max="7" value="${S.p}"></div>` + contRadios(['Extrémités'], [S.g]).replace('<legend>Continuité</legend>', '<legend>Continuité gardée aux extrémités</legend>') +
+      `<label class="chk"><input type="checkbox" id="rbDel"${S.del ? ' checked' : ''}> Supprimer l’original</label><label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p id="rbInfo"></p>`, () => {
+      $('#rbN').oninput = e => { const v = Math.round(+e.target.value); if (v >= 2) { S.n = Math.min(v, 200); sync(); } }; $('#rbP').oninput = e => { const v = Math.round(+e.target.value); if (v >= 1 && v <= 7) { S.p = v; sync(); } };
+      opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; sync(); });
+      $('#rbDel').onchange = e => S.del = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
+    if (r !== 'ok') return hint('Reconstruction annulée.');
+    prefs.rbN = S.n; prefs.rbP = S.p; prefs.rbG = S.g; prefs.rbDel = S.del ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
+    const R = make(), dv = Math.max(...R.map((c, i) => crvDevMax(c, L[i]))), msg = `Reconstruit : ${R[0].cv.length} points, degré ${R[0].p}, extrémités en ${G_LBL[Math.min(S.g, S.p)]}, écart max ${fmtLen(dv)} mm.`;
+    if (S.del) { L.forEach((c, i) => { Object.assign(c, {p: R[i].p, k: R[i].k, cv: R[i].cv}); refresh(c, true); }); selCV.clear(); return record(msg); }
+    return addMany(R.map((c, i) => copyLook(mkCurve(c, L[i].name + ' reconstruite'), L[i])), msg); }
   if (isCrv(o)) { prefs.rbU = o.cv.length; prefs.rbPU = o.p; } else { prefs.rbU = o.cv.length; prefs.rbV = o.cv[0].length; prefs.rbPU = o.pu; prefs.rbPV = o.pv; }
   card('Rebuild', 'Ajustement aux moindres carrés, extrémités fixées (forme approchée, poids remis à 1).', [['rbU', 'Points U (ou courbe)', 'number'], ['rbV', 'Points V', 'number'], ['rbPU', 'Degré U', 'number'], ['rbPV', 'Degré V', 'number']], () => {
     for (const o of L) { const nu = clamp(Math.round(prefs.rbU), 2, 60), nv = clamp(Math.round(prefs.rbV), 2, 60);
@@ -3910,7 +3946,7 @@ const lblTex = new Map(), lblSprite = t => { if (!lblTex.has(t)) { const c = doc
   return s; };
 function drawHandles() { for (const c of hdlG.children.slice()) { hdlG.remove(c); c.geometry?.dispose(); if (!(c.material.map && lblTex.has(c.material.map))) c.material.dispose(); }
   if (hdl) { const H = hdl.view(), V = q => new T.Vector3(...q), lay = o => { o.renderOrder = 22; hdlG.add(o); };
-    if (H.crv?.length > 1) lay(new T.Line(new T.BufferGeometry().setFromPoints(H.crv.map(V)), new T.LineBasicMaterial({color: 0xffffff, depthTest: false})));
+    for (const C of H.crvs || [H.crv]) if (C?.length > 1) lay(new T.Line(new T.BufferGeometry().setFromPoints(C.map(V)), new T.LineBasicMaterial({color: 0xffffff, depthTest: false})));
     if (H.lines?.length) { // dotted, like Rhino's tangent lines: dash length follows the handles' own size
       const Ls = H.lines.map(([u, w]) => dist(u, w)).filter(x => x > 1e-12), d = Ls.length ? Ls.reduce((x, y) => x + y) / Ls.length / 9 : 1;
       const o = new T.LineSegments(new T.BufferGeometry().setFromPoints(H.lines.flat().map(V)), new T.LineDashedMaterial({color: 0xd8dee6, dashSize: d * .55, gapSize: d * .45, transparent: true, opacity: .85, depthTest: false}));

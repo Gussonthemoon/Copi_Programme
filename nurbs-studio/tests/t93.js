@@ -1,0 +1,20 @@
+const L=require('./lib.js');
+// Rebuild a curve in Rhino's window: points, degree, ends kept in G0..G4 (checked on the derivatives), preview, deviation, keep the original
+(async()=>{const T=await L();const {pg,W,ev,type,ok}=T;await T.fresh();
+await type('Curve');for(const q of ['0,0,0','1,1.2,0','2,-.4,0','3,1.5,0','4,0,0','5,.8,0','6,0,0'])await type(q);await pg.keyboard.press('Enter');await W(150);
+const orig=await ev(()=>{const o=__t.objs[0];return {n:o.cv.length,D0:__t.crvDn(o,0,3),D1:__t.crvDn(o,1,3)}});
+await type('SelAll');await type('Rebuild');await W(200);
+ok(await ev(()=>!!document.querySelector('#rbN')&&document.querySelectorAll('#opts input[type=radio]').length===5),'the Rebuild window: points, degree, continuity G0..G4');
+const set=async(id,v)=>{await pg.fill(id,String(v));await pg.dispatchEvent(id,'input');await W(100);};
+await set('#rbN',12);await set('#rbP',5);await pg.click('#opts input[name=g0][value="3"]');await W(150);
+const info=await ev(()=>document.querySelector('#rbInfo').textContent);console.log(info);ok(/segments : 7/.test(info)&&/Écart maximum : [\d.,]+ mm/.test(info),'segments and maximum deviation shown');
+ok(await ev(()=>__t.hdlPts().length)===12,'preview: the 12 new control points');
+await pg.click('#dok');await W(200);
+const r=await ev(()=>{const o=__t.objs[0];return {n:o.cv.length,p:o.p,D0:__t.crvDn(o,0,3),D1:__t.crvDn(o,1,3),cnt:__t.objs.length}});
+const e=(A,B)=>Math.max(...[0,1,2,3].map(k=>Math.hypot(...A[k].map((x,i)=>x-B[k][i]))/Math.max(1,Math.hypot(...B[k]))));
+console.log(r.n,r.p,e(r.D0,orig.D0),e(r.D1,orig.D1));
+ok(r.n===12&&r.p===5&&r.cnt===1,'12 points, degree 5, the original replaced');
+ok(e(r.D0,orig.D0)<1e-8&&e(r.D1,orig.D1)<1e-8,'G3 kept at both ends: derivatives 0..3 unchanged');
+await type('Undo');await W(150);ok(await ev(()=>__t.objs[0].cv.length)===orig.n,'Ctrl+Z gives the original back');
+await type('SelAll');await type('Rebuild');await W(150);await pg.click('#rbDel');await pg.click('#dok');await W(200);ok(await ev(()=>__t.objs.length)===2,'without « Supprimer l’original »: a new curve beside it');
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
