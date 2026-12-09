@@ -23,10 +23,11 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t82 : création de surfaces et de solides (plane à trous, Sweep2, Patch, drapé, boîte, cône, tore, tuyau…) ;
   t83 : outils de surfaces (congés et chanfreins de surfaces avec ajustement, prolonger exact, décaler, fusionner,
   extruder, alléger, déplier, bords libres) ;
-  t84 : modelage au stylet (trait élastique : tirer un point ou tout le trait, dureté, gomme, Ctrl+Z dans l'outil ;
+  t84 : modelage au stylet (trait élastique : tirer un point ou tout le trait, dureté, gomme, Ctrl+Z dans l'outil,
+  trait commencé à côté de la surface, trait droit avec Ctrl ;
   ligne de caractère, pousser / creuser, coupe voulue, redessiner le reflet) ;
   t85 : dessin au stylet (trait juste : fusion des passages, repasser, trait de construction, accroche, boucle
-  fermée périodique, gomme ; symétrie en direct ; ruban adhésif ; pistolet) ;
+  fermée périodique, gomme et touche E, trait droit avec Ctrl ; symétrie en direct ; ruban adhésif ; pistolet) ;
   t86 : revue au stylet (remarques avec leur vue, texte, gomme, Make2D, sauvegarde ; zone entourée qui répond ;
   mesure : cote et rayon ; gestes entourer, V, pont, flèche, zigzag, gribouillis ; mini tutos, guide, barre latérale)).
   Les traits sont de vrais événements `pointer` de type `pen` avec pression (`penlib.js`).

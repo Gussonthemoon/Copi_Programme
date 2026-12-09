@@ -24,6 +24,12 @@ C=await crvs();const nc=C.find(c=>c.id!==C[0].id);ok(C.length===2&&nc&&Math.hypo
 await new Promise(r=>setTimeout(r,100));const loop=Array.from({length:41},(_,i)=>[-.5+.3*Math.cos(2*Math.PI*i/40*1.0),-.8+.3*Math.sin(2*Math.PI*i/40)]);loop[40]=[loop[0][0]+.01,loop[0][1]];
 await stroke('top',await toS('top',loop));C=await crvs();const lc=C[C.length-1];ok(/fermé/.test(await T.hint())&&Math.hypot(lc.P[0][0]-lc.P[40][0],lc.P[0][1]-lc.P[40][1])<1e-9,'a stroke back to its start closes');
 const rr=lc.P.map(q=>Math.hypot(q[0]+.5,q[1]+.8));ok(Math.max(...rr)-Math.min(...rr)<.03,'the closed curve stays round ('+(Math.max(...rr)-Math.min(...rr)).toFixed(4)+')');
+// Ctrl at the start: a perfectly straight stroke, whatever the hand did
+let nb=(await crvs()).length;await stroke('top',await toS('top',wob(-.8,.6,-.5,.06,1)),{ctrl:true});C=await crvs();const sc=C.find(c=>c.id===Math.max(...C.map(x=>x.id)));
+const sdev=Math.max(...sc.P.map(q=>Math.abs(q[1]-(sc.P[0][1]+(sc.P[40][1]-sc.P[0][1])*(q[0]-sc.P[0][0])/(sc.P[40][0]-sc.P[0][0]||1)))));
+ok(C.length===nb+1&&sdev<1e-6&&Math.abs(sc.P[0][0]+.8)<.02&&Math.abs(sc.P[40][0]-.6)<.02,'Ctrl + stroke: a perfectly straight curve from the press to the release (deviation '+sdev.toExponential(1)+')');
+ok(await ev(()=>!document.querySelector('.pane[data-p="top"] svg.penov')?.innerHTML),'the straight preview is gone after the release');
+await pg.keyboard.press('Control+z');await W(150);ok((await crvs()).length===nb,'Ctrl+Z removes it');
 // eraser
 const ep=await scr('top',lc.P[10]);await stroke('top',[ep,ep],{eraser:true});ok((await crvs()).length===2,'the eraser deletes the curve under it');
 await pg.keyboard.press('Control+z');await W(150);ok((await crvs()).length===3&&await ev(()=>__t.cur()),'Ctrl+Z brings it back, the tool stays open');
@@ -31,6 +37,8 @@ await pg.keyboard.press('Control+z');await W(150);ok((await crvs()).length===3&&
 await pg.keyboard.press('e');await W(80);ok(await ev(()=>document.querySelector('#pErase').checked)&&/^Gomme/.test(await T.prompt())&&await ev(()=>!document.querySelector('#cmdin').value),'E turns the Gomme on (box checked, prompt says so, nothing typed)');
 await stroke('top',[ep,ep]);ok((await crvs()).length===2,'with the Gomme on, the plain pen tip erases');
 await pg.keyboard.press('Control+z');await W(150);await pg.keyboard.press('e');await W(80);ok(!await ev(()=>document.querySelector('#pErase').checked)&&!/^Gomme/.test(await T.prompt()),'E again: back to the pencil');
+await ev(()=>document.activeElement?.blur());await pg.keyboard.type('Ex');await W(80);ok(!await ev(()=>document.querySelector('#pErase').checked)&&await ev(()=>document.querySelector('#cmdin').value)==='Ex','typing a command that starts with E (Ex…) types it, the Gomme stays off');
+await ev(()=>{const c=document.querySelector('#cmdin');c.value='';c.blur()});await W(50);
 await pg.click('#pErase');await W(80);await stroke('top',[ep,ep]);ok((await crvs()).length===2,'the card box turns the Gomme on too');
 await pg.keyboard.press('Escape');await W(100);await type('Sketch');await W(100);ok(!await ev(()=>document.querySelector('#pErase').checked),'the Gomme is off again when the tool reopens');await pg.keyboard.press('Control+z');await W(150);
 await pg.keyboard.press('Escape');await W(100);

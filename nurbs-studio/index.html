@@ -73,7 +73,7 @@ h2:first-child{margin-top:2px}
 #opts.show{display:block}
 #opts .gset{border:0;border-top:1px solid var(--line);margin:6px 0;padding:4px 0 0}#opts .gset legend{color:var(--mut);font-size:12px;padding:0 4px 0 0}
 .gtab{border-collapse:collapse;width:100%;font-size:12px}.gtab th{font-weight:600;color:var(--mut);width:36px}.gtab td{padding:2px 0}.gtab td:not(:first-child){text-align:center}.gtab input{accent-color:var(--acc);margin:0}
-#opts .chk{display:flex;align-items:center;gap:6px;font-size:12px;margin:5px 0;cursor:pointer}#opts .chk input{accent-color:var(--acc);margin:0}
+#opts .chk{display:flex;align-items:center;gap:6px;font-size:12px;margin:5px 0;cursor:pointer}#opts .chk input{accent-color:var(--acc);margin:0;flex:none}
 #opts .dbtn{display:flex;gap:6px;margin:8px 0 4px}#opts .dbtn .b{flex:1}
 #opts h3{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:7px}
 svg.ci{width:20px;height:20px;flex:none;color:var(--acc)}#cmdprompt svg.ci{width:17px;height:17px;vertical-align:-4px;margin-right:5px}
@@ -94,7 +94,7 @@ svg.ci{width:20px;height:20px;flex:none;color:var(--acc)}#cmdprompt svg.ci{width
 #panes{position:absolute;inset:0;display:grid;grid-template:1fr 1fr/1fr 1fr}
 #panes.single{grid-template:1fr/1fr}
 #panes.single .pane:not(.max){display:none}
-.pane{position:relative;touch-action:none;box-shadow:inset 0 0 0 1px #0e1012}
+.pane{position:relative;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:inset 0 0 0 1px #0e1012}
 .pane.act{box-shadow:inset 0 0 0 1px #3cc8b488}
 .pane span{position:absolute;left:8px;top:6px;font-size:12px;font-weight:600;color:#c7ccd3;background:#0008;padding:2px 7px;border-radius:4px;cursor:pointer;user-select:none}
 #band{position:absolute;border:1px solid var(--acc);background:#3cc8b41a;pointer-events:none;display:none}
@@ -4567,7 +4567,7 @@ const PEN_CUR = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" 
   ERA_CUR = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><path d="M3 18.5l9.5-9.5 6 6-7 7H7z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.5 9l5-5a1.6 1.6 0 0 1 2.3 0l3.7 3.7a1.6 1.6 0 0 1 0 2.3l-5 5z" fill="#ff4fa3" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
 document.documentElement.style.setProperty('--penCur', `url("data:image/svg+xml,${encodeURIComponent(PEN_CUR)}") 3 23, crosshair`);
 document.documentElement.style.setProperty('--eraCur', `url("data:image/svg+xml,${encodeURIComponent(ERA_CUR)}") 5 20, cell`);
-let penTool = null, penDrag = null, penErase = false; // penErase: the Gomme switch of the card (or the E key), for pens without an eraser end
+let penTool = null, penDrag = null, penErase = false, penEKey = null; // penErase: the Gomme switch of the card (or the E key), for pens without an eraser end
 const penG = new T.Group(); helpers.add(penG);
 function penSample(p, e) { const r = p.el.getBoundingClientRect();
   return {x: e.clientX - r.left, y: e.clientY - r.top, clientX: e.clientX, clientY: e.clientY, p: e.pressure > 0 ? e.pressure : e.buttons ? .5 : 0, tilt: [e.tiltX || 0, e.tiltY || 0], t: e.timeStamp,
@@ -4612,14 +4612,15 @@ function hoverRadius(p, s) { if (prefs.penTip === false) return penTip(null); if
 async function penMode(cmd, tool, html = '', wire) {
   penTool = tool; prefs.penLast = cmd; penModeUI(cmd); tutoFirst(cmd);
   opts.innerHTML = `<button type="button" class="x" id="oclose" title="Terminer (Entrée)" aria-label="Terminer">×</button><h3>${cmdIco(cardCmd = cmd)}${esc(TLBL[cmd] || cmd)}</h3>${html}
-    ${tool.erase ? `<label class="chk"><input type="checkbox" id="pErase"> <b>Gomme</b> (touche E) : ${tool.erase}</label>` : ''}
+    ${tool.erase ? `<label class="chk"><input type="checkbox" id="pErase"><span><b>Gomme</b> (touche E) : ${tool.erase}</span></label>` : ''}
+    ${tool.noStraight ? '' : '<p style="font-size:12px;color:var(--mut);margin:6px 0 2px"><b>Ctrl</b> enfoncé au début du trait : trait parfaitement droit (stylet ou souris).</p>'}
     <label class="chk"><input type="checkbox" id="pTip"${prefs.penTip === false ? '' : ' checked'}> Rayon sous le stylet au survol</label>
     <div class="dbtn"><button type="button" class="b pri" id="dok">Terminer</button><button type="button" class="b" id="dtuto">Mini tuto</button></div>`;
   opts.classList.add('show'); $('#oclose').onclick = $('#dok').onclick = () => answer('ok'); $('#dtuto').onclick = () => showTuto(cmd);
   $('#pTip').onchange = e => { prefs.penTip = e.target.checked; if (!e.target.checked) penTip(null); }; wire?.(); tool.view?.();
   if (tool.erase) $('#pErase').onchange = e => penEraseSet(e.target.checked);
   try { await ask('dialog', tool.prompt || 'Dessinez au stylet (ou à la souris) · Entrée pour terminer', {def: 'ok'}); }
-  finally { penTool = null; penDrag = null; penErase = false; penModeUI(null); penShow([]); penSVGclear(); penTip(null); tool.end?.(); closeCard(); for (const p of Object.values(panes)) p.el.style.cursor = ''; } }
+  finally { penTool = null; penDrag = null; penErase = false; penEKey = null; penModeUI(null); penShow([]); penSVGclear(); penTip(null); tool.end?.(); closeCard(); for (const p of Object.values(panes)) p.el.style.cursor = ''; } }
 // The Gomme switch: the pen (or the mouse) then erases as the back end of a pen would
 // Pen mode is visible: pencil (or eraser) pointer over the views, pink frame on the active view, the ✎ Stylet button lit with the tool name
 function penModeUI(cmd) { const vp = $('#vp'), btn = $('#penBtn');
@@ -4627,6 +4628,16 @@ function penModeUI(cmd) { const vp = $('#vp'), btn = $('#penBtn');
   $('#penLbl').textContent = cmd ? `Stylet : ${TLBL[cmd] || cmd}${penErase ? ' · Gomme' : ''}` : 'Stylet';
   btn.title = cmd ? 'Mode stylet actif · cliquez (ou Entrée) pour en sortir' : 'Mode stylet : dessiner au stylet (reprend le dernier outil du stylet)';
   btn.classList.toggle('on', !!cmd); btn.setAttribute('aria-pressed', !!cmd); }
+// Ctrl at the start of a stroke (pen or mouse): a perfectly straight stroke from the press to the release. The tool gets it at
+// the release, sampled every few pixels, with the pressure (and tilt) of the gesture spread along it; meanwhile a straight preview.
+function penStraight(S, end) { const a = S[0], d = Math.hypot(end.x - a.x, end.y - a.y), n = clamp(Math.ceil(d / 4), 1, 240), m = S.length;
+  return Array.from({length: n + 1}, (_, i) => { const f = i / n, src = S[Math.min(m - 1, Math.round(f * (m - 1)))] || end, x = a.x + (end.x - a.x) * f, y = a.y + (end.y - a.y) * f;
+    return {...src, x, y, clientX: a.clientX + (end.clientX - a.clientX) * f, clientY: a.clientY + (end.clientY - a.clientY) * f, t: a.t + (end.t - a.t) * f, ctrl: true}; }); }
+function penStraightShow(p, S) { const a = S[0], b = S[S.length - 1];
+  penSVG(p, `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#ffd27a" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 5"/><circle cx="${a.x}" cy="${a.y}" r="3.5" fill="#ffd27a"/>`);
+  penTip(b, `Trait droit (Ctrl) · ${Math.round(Math.hypot(b.x - a.x, b.y - a.y))} px`); }
+// A pen press that the tool cannot use: say why, where it is seen (the footer, and over the views)
+function penMiss(t) { hint(t, 'err'); fullTip(t, 3500); }
 function penEraseSet(on) { penErase = on; const c = $('#pErase'); if (c) c.checked = on; if (penTool) penModeUI(cardCmd);
   if (penTool) setPrompt(on ? `Gomme : ${penTool.erase} · E pour revenir au crayon` : penTool.prompt || 'Dessinez au stylet (ou à la souris) · Entrée pour terminer', {def: 'ok'}); }
 const rangeRow = (id, label, v, a = 0, b = 1, st = .01) => `<div class="row"><label for="${id}">${label}</label><span class="rng"><input id="${id}" type="range" min="${a}" max="${b}" step="${st}" value="${v}"><output id="${id}v">${(+v).toFixed(2)}</output></span></div>`;
@@ -4703,7 +4714,7 @@ function amountAlong(p, s, P0, N) { ray.setFromCamera(ndc(p, s), p.cam); const O
 async function elasticMode(auto) {
   const cmd = auto ? 'CharacterLine' : 'ElasticLine'; let sel = null, st = null, dr = null, raf = 0;
   const live = () => objs.filter(o => isSrf(o) && o.elastic && shown(o) && elLive(o));
-  const pos = (L, i) => add(L.P[i], L.D[i]), selL = () => { const o = sel && byId(sel.id); return o && elLive(o) ? {o, L: o.elastic.lines[sel.li]} : null; };
+  const pos = (L, i) => add(L.P[i], L.D[i]), selL = () => { const o = sel && byId(sel.id), L = o && elLive(o) && o.elastic.lines[sel.li]; return L ? {o, L} : null; }; // the chosen line may be gone (undo)
   const view = () => { const out = [];
     for (const o of live()) o.elastic.lines.forEach((L, li) => { const Q = L.P.map((_, i) => pos(L, i)); if (sel?.id === o.id && sel.li === li) out.push({P: Q, c: '#ffffff', w: 8});
       const k = Math.max(1, Math.ceil(Q.length / 10)); for (let i = 0; i + 1 < Q.length; i += k) out.push({P: Q.slice(i, Math.min(i + k + 1, Q.length)), c: hardCol(L.h[Math.min(i + (k >> 1), Q.length - 1)]), w: 4.5, z: 1}); });
@@ -4718,9 +4729,10 @@ async function elasticMode(auto) {
       if (hit) { sel = {id: hit.o.id, li: hit.li}; const L = hit.o.elastic.lines[hit.li], i = Math.round(hit.i), P0 = pos(L, i), N = L.N[i];
         dr = {p, o: hit.o, L, i: hit.i, D0: L.D.map(d => d.slice()), P0, N, s0: s, whole: s.shift || prefs.elWhole, free: s.alt || prefs.elFree, a0: amountAlong(p, s, P0, N), S: arcLens(L.P), wpp: wppAt(p, P0)};
         p.el.style.cursor = 'grabbing'; view(); return true; }
-      const h = srfUnder(p, s); if (!h || locked(h.o)) return false; st = {p, o: h.o, uv: [h.uv], Q: [h.pt], pr: [s.p], pen: s.pen}; return true; },
+      const h = srfUnder(p, s); if (h && locked(h.o)) return false; // off a surface: the stroke takes the first surface the pen crosses
+      st = {p, o: h?.o || null, uv: h ? [h.uv] : [], Q: h ? [h.pt] : [], pr: h ? [s.p] : [], pen: s.pen}; return true; },
     move(p, s) {
-      if (st) { const h = srfUnder(p, s, st.o.id); if (h) { st.uv.push(h.uv); st.Q.push(h.pt); st.pr.push(s.p); } penSVG(p, svgPath(st.Q.map(q => scrOf(p, q)), 'stroke="#ffd27a" stroke-width="3" stroke-linecap="round"')); return; }
+      if (st) { const h = srfUnder(p, s, st.o?.id); if (h && !st.o && !locked(h.o)) st.o = h.o; if (h && h.o === st.o) { st.uv.push(h.uv); st.Q.push(h.pt); st.pr.push(s.p); } penSVG(p, svgPath(st.Q.map(q => scrOf(p, q)), 'stroke="#ffd27a" stroke-width="3" stroke-linecap="round"')); return; }
       if (!dr) return; let Dv;
       if (dr.free) { const a = planeHit(p, dr.s0, viewDir(p), dr.P0), b = planeHit(p, s, viewDir(p), dr.P0); if (!a || !b) return; Dv = sub(b, a); }
       else { const a = dr.a0 === null ? null : amountAlong(p, s, dr.P0, dr.N); Dv = mul(dr.N, a === null ? -(s.y - dr.s0.y) * dr.wpp : a - dr.a0); }
@@ -4730,7 +4742,8 @@ async function elasticMode(auto) {
     up(p, s) {
       if (dr) { const d = dr; dr = null; p.el.style.cursor = ''; penTip(null); cancelAnimationFrame(raf); elRefine(d.o); elApply(d.o); view(); record(`Trait étiré : la surface suit${d.whole ? ' (tout le trait)' : ''}.`); return; }
       if (!st) return; const S = st; st = null; penSVG(p, '');
-      const pxLen = S.Q.reduce((a, q, i) => i ? a + Math.hypot(...sub(scrOf(p, q), scrOf(p, S.Q[i - 1])).slice(0, 2)) : 0, 0); if (S.uv.length < 3 || pxLen < 12) return;
+      if (!S.o) return penMiss('Le trait n’a touché aucune surface : tracez par-dessus une surface.');
+      const pxLen = S.Q.reduce((a, q, i) => i ? a + Math.hypot(...sub(scrOf(p, q), scrOf(p, S.Q[i - 1])).slice(0, 2)) : 0, 0); if (S.uv.length < 3 || pxLen < 12) return penMiss('Trait trop court sur la surface : tracez un peu plus long.');
       const o = S.o, E = elEnsure(o), n = clamp(Math.round(pxLen / 6), 12, 120), r = resampleBy(S.uv.map(([u, v]) => srfPt(E.base, u, v)), [S.uv, S.pr], n), uv = smooth1(r.vals[0]);
       const P = uv.map(q => srfPt(E.base, ...q)), N = uv.map((q, i) => facing(p, P[i], srfN(E.base, ...q))), size = elSize(E.base);
       const h = smooth1(r.vals[1], 3).map(x => S.pen ? clamp((x - .12) / .7, 0, 1) : clamp(prefs.elHard ?? .5, 0, 1));
@@ -4929,7 +4942,7 @@ defCmd('FrenchCurve', ['Pistolet', 'Gabarit', 'PistoletDeDessin'], 'Pistolet de 
     const tr = st?.mode === 'trace' ? svgPath(run(E, st.i0, st.i), 'stroke="#ff9d3c" stroke-width="4" stroke-linecap="round"') : '';
     penSVG(tpl.p, `<polygon points="${E.concat(inner.reverse()).map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" fill="rgba(127,214,255,.16)" stroke="rgba(127,214,255,.35)"/>${svgPath(E, 'stroke="#7fd6ff" stroke-width="2"')}${tr}`); };
   const place = p => { if (tpl && tpl.p === p) return; if (tpl) penSVG(tpl.p, ''); tpl = {p, x: p.el.clientWidth / 2, y: p.el.clientHeight / 2, a: 0, k: Math.min(p.el.clientWidth, p.el.clientHeight) * .45, flip: !!prefs.fcFlip}; };
-  const tool = {prompt: 'Tracez le long du bord du gabarit · ailleurs : déplacez-le (Ctrl : tournez-le) · Alt + molette : tourner · Maj + molette : taille · Entrée pour terminer', view,
+  const tool = {noStraight: true, prompt: 'Tracez le long du bord du gabarit · ailleurs : déplacez-le (Ctrl : tournez-le) · Alt + molette : tourner · Maj + molette : taille · Entrée pour terminer', view,
     down(p, s) { place(p); const E = edge(), r = nearE(E, s.x, s.y);
       if (r.d < 22 && !s.ctrl) st = {mode: 'trace', i0: r.i, i: r.i, srf: srfUnder(p, clientOf(p, ...ptAt(E, r.i)))?.o.id || null};
       else st = s.ctrl ? {mode: 'turn', a0: tpl.a, b0: Math.atan2(s.y - tpl.y, s.x - tpl.x)} : {mode: 'move', dx: tpl.x - s.x, dy: tpl.y - s.y};
@@ -5026,7 +5039,7 @@ const GESTS = [['Entourer', 'sélectionne ce qui est dedans', 'M20 30 C5 5 55 0 
   ['V sur un coin', 'l’arrondit (le congé touche les bouts du V)', 'M10 12 L30 46 L52 12'], ['Pont d’un bout à l’autre', 'raccorde deux courbes (courbure continue)', 'M8 44 C14 8 48 8 54 44'], ['Flèche depuis une courbe', 'l’extrude dans cette direction', 'M8 44 L50 12 M38 12 L50 12 L48 24']];
 defCmd('Gestures', ['Gestes', 'Geste'], 'Gestes au stylet : entourer (sélectionner), gribouiller (supprimer), zigzag (adoucir), V (arrondir un coin), pont (raccorder), flèche (extruder)', async () => {
   let st = null;
-  const tool = {prompt: 'Dessinez un geste sur le modèle (entourer, gribouiller, zigzag, V, pont, flèche) · Entrée pour terminer',
+  const tool = {noStraight: true, prompt: 'Dessinez un geste sur le modèle (entourer, gribouiller, zigzag, V, pont, flèche) · Entrée pour terminer',
     down(p, s) { st = {p, S: [[s.x, s.y]], s0: s}; return true; },
     move(p, s) { if (!st || p !== st.p) return; st.S.push([s.x, s.y]); st.last = s; penSVG(p, svgPath(st.S, 'stroke="#b98cff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"')); },
     up(p) { if (!st) return; const {S, s0} = st; st = null; penSVG(p, ''); if (S.length < 3) return; const g = gestShape(S), vis = objs.filter(o => shown(o) && !locked(o) && !o.dim);
@@ -5103,7 +5116,7 @@ function showTuto(cmd) { const t = TUTOS[cmd]; if (!t) return; tutoEl.hidden = f
 defCmd('PenGuide', ['GuideStylet', 'GuideDuStylet', 'Stylet', 'Tablette'], 'Guide du stylet : les outils pour tablette graphique, un essai de pression et les mini tutos', () => {
   tutoEl.hidden = false; tutoEl.classList.add('wide'); let pmax = 0;
   tutoEl.innerHTML = `<button type="button" class="x" title="Fermer" aria-label="Fermer">×</button><h3>Guide du stylet</h3>
-    <p>Ces outils se pilotent au <b>stylet d’une tablette graphique</b> : la <b>pression</b> règle la force ou la dureté, la <b>Gomme</b> efface ou creuse : le dos du stylet s’il en a un, sinon la case <b>Gomme</b> de la carte ou la <b>touche E</b> (qu’on peut mettre sur un bouton de la tablette), l’<b>inclinaison</b> tourne le pistolet. Ils marchent aussi à la souris (les cartes donnent alors les réglages). Chaque étape s’annule avec Ctrl+Z sans quitter l’outil ; Entrée ou clic droit termine.</p>
+    <p>Ces outils se pilotent au <b>stylet d’une tablette graphique</b> : la <b>pression</b> règle la force ou la dureté, la <b>Gomme</b> efface ou creuse : le dos du stylet s’il en a un, sinon la case <b>Gomme</b> de la carte ou la <b>touche E</b> (qu’on peut mettre sur un bouton de la tablette), l’<b>inclinaison</b> tourne le pistolet. <b>Ctrl</b> au début d’un trait le rend parfaitement droit. Ils marchent aussi à la souris (les cartes donnent alors les réglages). Chaque étape s’annule avec Ctrl+Z sans quitter l’outil ; Entrée ou clic droit termine.</p>
     <div class="ptest"><canvas id="pPad" width="560" height="90" aria-label="Zone d’essai de la pression"></canvas><span id="pOut">Dessinez ici pour essayer votre stylet.</span></div>
     <div class="glist">${PEN_TOOLS.map(c => `<div class="gi">${cmdIco(c)}<span><b>${esc(TLBL[c] || c)}</b> ${esc((findCmd(c)?.desc || '').split(' : ').slice(1).join(' : ') || findCmd(c)?.desc || '')}</span><button type="button" class="b" data-try="${c}">Essayer</button><button type="button" class="b" data-tuto="${c}">Tuto</button></div>`).join('')}</div>
     <label class="chk"><input type="checkbox" id="tOff"${tutoOff() ? ' checked' : ''}> Ne plus ouvrir les tutos tout seuls</label>`;
@@ -5384,7 +5397,10 @@ for (const p of Object.values(panes)) {
   el.addEventListener('pointerdown', e => {
     setActive(p); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); closeAC();
     if (e.button === 2) { rdown = {x: e.clientX, y: e.clientY}; return; }
-    if (penTool && (e.button === 0 || e.button === 5) && e.target.tagName !== 'SPAN' && penTool.down(p, penSample(p, e)) !== false) { penDrag = {p}; try { el.setPointerCapture(e.pointerId); } catch {} return; }
+    if (penTool && (e.button === 0 || e.button === 5) && e.target.tagName !== 'SPAN') { e.preventDefault();
+      const s0 = penSample(p, e);
+      if (penTool.down(p, s0) !== false) { penDrag = {p, line: s0.ctrl && !penTool.noStraight ? [s0] : null}; try { el.setPointerCapture(e.pointerId); } catch {} return; }
+      return penMiss('Rien sous le stylet ici : commencez sur une surface (ou sur ce que l’outil demande).'); }
     if (e.button !== 0 || e.target.tagName === 'SPAN') return;
     if (draw) { const s = hoverPick(p, e); if (s) { pickPane = p; addDrawPt(s.q); } return; }
     if (pending && (pending.kind === 'point' || (pending.kind === 'number' && pending.pointOk))) { const s = hoverPick(p, e); if (!s) return; pickPane = p;
@@ -5420,7 +5436,9 @@ for (const p of Object.values(panes)) {
   });
   el.addEventListener('pointermove', e => {
     const h = planeHit(p, e, p.n, [0, 0, 0]); if (h) $('#coord').textContent = `x ${fx(h[0])}  y ${fx(h[1])}  z ${fx(h[2])}`;
-    if (penTool) { if (penDrag) { if (penDrag.p === p) for (const c of (e.getCoalescedEvents?.() || []).concat().filter(Boolean).length ? e.getCoalescedEvents() : [e]) penTool.move(p, penSample(p, c)); return; }
+    if (penTool) { if (penDrag) { if (penDrag.p !== p) return;
+        if (penDrag.line) { penDrag.line.push(penSample(p, e)); penStraightShow(p, penDrag.line); return; }
+        for (const c of (e.getCoalescedEvents?.() || []).concat().filter(Boolean).length ? e.getCoalescedEvents() : [e]) penTool.move(p, penSample(p, c)); return; }
       if (e.buttons === 0 && penTool.hover?.(p, penSample(p, e))) return; }
     if (hDrag) { if (hDrag.p === p) { hdl?.move(hDrag.i, p, e); drawHandles(); } return; }
     if (hdl && e.buttons === 0) { const on = hdlAt(p, e) >= 0; el.style.cursor = on ? 'grab' : ''; if (on) return; }
@@ -5479,11 +5497,13 @@ for (const p of Object.values(panes)) {
       b.classList.toggle('cross', e.clientX < band.x); b.classList.toggle('pts', !!band.pts);
       Object.assign(b.style, {display: 'block', left: x0 - vr.left + 'px', top: y0 - vr.top + 'px', width: Math.abs(e.clientX - band.x) + 'px', height: Math.abs(e.clientY - band.y) + 'px'}); }
   });
-  el.addEventListener('pointercancel', e => { if (penDrag?.p === p) { penDrag = null; penTool?.up(p, penSample(p, e)); } });
+  el.addEventListener('pointercancel', e => { if (penDrag?.p === p) { const d = penDrag; penDrag = null; if (d.line) { penSVG(p, ''); const L = penStraight(d.line, d.line[d.line.length - 1]); L.slice(1).forEach(q => penTool?.move(p, q)); return penTool?.up(p, L[L.length - 1]); } penTool?.up(p, penSample(p, e)); } });
   el.addEventListener('wheel', e => { if (penTool?.wheel?.(p, e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, {capture: true, passive: false});
   el.addEventListener('pointerup', e => {
     if (e.button === 2) { const r = rdown; rdown = null; if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) < 4) rightClick(); return; }
-    if (penDrag) { const d = penDrag; penDrag = null; if (d.p === p) penTool?.up(p, penSample(p, e)); return; }
+    if (penDrag) { const d = penDrag; penDrag = null; if (d.p !== p || !penTool) return; const s1 = penSample(p, e);
+      if (d.line) { const L = penStraight(d.line, s1); penSVG(p, ''); L.slice(1).forEach(q => penTool.move(p, q)); return penTool.up(p, L[L.length - 1]); }
+      penTool.up(p, s1); return; }
     if (hDrag) { hDrag = null; el.style.cursor = ''; hdl?.up?.(); return; }
     if (drag) { const d = drag; drag = null; dirLock = null; showSnap(null); if (d.gz?.type === 'rot') gzProtractor(null); if (!d.moved) { if (d.kind !== 'gzmove' && (d.gz?.type === 'axis' || d.gz?.type === 'rot')) gzNumber(d.gz, e); return; }
       if (d.gz && d.A1) gzOff.A = d.A1; // the gumball's axes turn with the part (or alone with Ctrl)
@@ -5534,8 +5554,10 @@ addEventListener('keydown', e => {
   if ($('#modal').classList.contains('show')) { if (k === 'Escape') $('#modal').classList.remove('show'); return; }
   if (!vmenu.hidden && k === 'Escape') { e.preventDefault(); return closeViewMenu(); }
   if (!fly.hidden && k === 'Escape') { e.preventDefault(); return closeFly(true); }
+  if (penEKey && penTool && !/^e$/i.test(k) && k.length === 1 && /\p{L}/u.test(k) && !ctrl && !e.altKey && performance.now() - penEKey.t < 1500 && !(inCmd && cmdIn.value)) {
+    const ch = penEKey.ch; penEKey = null; penEraseSet(!penErase); e.preventDefault(); cmdIn.focus(); cmdIn.value = ch + k; onCmdInput(); return; } // E then letters: a command was being typed
   if (penTool?.erase && pending?.kind === 'dialog' && /^e$/i.test(k) && !ctrl && !e.altKey && !(inCmd && cmdIn.value) && !(tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !inCmd && ae.type !== 'checkbox' && ae.type !== 'range'))) {
-    e.preventDefault(); return penEraseSet(!penErase); }
+    e.preventDefault(); penEKey = {t: performance.now(), ch: k}; return penEraseSet(!penErase); }
   if (!inCmd && (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA')) {
     if (opts.contains(ae) && pending?.kind === 'dialog' && (k === 'Escape' || k === 'Enter')) { e.preventDefault(); answer(k === 'Enter' ? 'ok' : null); }
     else if (opts.contains(ae) && k === 'Escape') { e.preventDefault(); closeCard(); }

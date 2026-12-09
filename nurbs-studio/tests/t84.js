@@ -32,6 +32,19 @@ const dD=await ev(D0=>__t.objs[0].elastic.lines[0].D.map((d,i)=>d.map((x,k)=>x-D
 ok(Math.min(...dz)>0&&Math.max(...dz)-Math.min(...dz)<1e-9&&(await ev(()=>__t.objs[0].elastic.lines.length))===1,'Shift pulls the whole line evenly');
 // eraser removes the line and the surface comes back
 m2=await scr('persp',await linePt());await stroke('persp',[m2,m2],{eraser:true});ok(Math.abs(await zAt(.5,.5))<1e-9&&(await ev(()=>__t.objs[0].elastic.lines.length))===0,'the eraser removes the line: the surface returns flat');
+// Ctrl: a straight elastic line, even from a wobbly hand
+const nl0=await ev(()=>__t.objs[0].elastic.lines.length);
+const wob=[];for(let i=0;i<=20;i++){const q=await scr('persp',[.4+1.2*i/20,1+.08*Math.sin(i*1.9),0]);wob.push(q)}await stroke('persp',wob,{ctrl:true});
+const Ls=await ev(()=>{const L=__t.objs[0].elastic.lines;return L[L.length-1].P});const a=Ls[0],b=Ls[Ls.length-1],yd=Math.max(...Ls.map(q=>Math.abs(q[1]-(a[1]+(b[1]-a[1])*(q[0]-a[0])/(b[0]-a[0])))));
+ok((await ev(()=>__t.objs[0].elastic.lines.length))===nl0+1&&yd<1e-3,'Ctrl + stroke lays a straight elastic line (off by '+yd.toFixed(4)+')');
+await pg.keyboard.press('Control+z');await W(150);
+// a stroke started beside the surface takes it as soon as the pen crosses it; one that never touches a surface says so; no text gets selected
+await stroke('persp',await along('persp',[[-.6,1,0],[1.4,1,0]],24));ok((await ev(()=>__t.objs[0].elastic.lines.length))===1,'a stroke started off the surface still lays a line on it');
+const L1=await ev(()=>__t.objs[0].elastic.lines[0].P);ok(L1.every(q=>q[0]>-1e-6),'the line keeps only the part on the surface');
+await pg.keyboard.press('Control+z');await W(150);
+await stroke('persp',await along('persp',[[3,3,0],[4,3.5,0]],10));ok(/aucune surface/.test(await T.hint())&&(await ev(()=>__t.objs[0].elastic.lines.length))===0,'a stroke that touches no surface says so');
+const bx=await ev(()=>{const r=__t.panes.persp.el.getBoundingClientRect();return [r.left+r.width-40,r.top+r.height-40]});await pg.mouse.move(bx[0],bx[1]);await pg.mouse.down();await pg.mouse.move(bx[0]-200,bx[1]-150,{steps:8});await pg.mouse.up();await W(100);
+ok(await ev(()=>getSelection().toString()==='')&&/aucune surface|trop court/.test(await T.hint()),'a real mouse drag selects no page text and says why nothing was laid ('+JSON.stringify(await ev(()=>getSelection().toString().slice(0,40)))+' / '+(await T.hint())+')');
 await pg.keyboard.press('Escape');await W(150);ok(!(await ev(()=>__t.cur())),'Escape ends the mode');
 // --- Ligne de caractère (strong pressure = hard crest, pulled automatically)
 await plane();await type('CharacterLine');await stroke('persp',await along('persp',[[.3,1,0],[1.7,1,0]],20),{p:.95});console.log(await T.hint());
