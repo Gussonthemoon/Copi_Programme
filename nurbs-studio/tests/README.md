@@ -47,6 +47,7 @@ Relancer `regen.py` après chaque modification d'`index.html`.
   t97 : Raccorder : bords A et B (lettres dans la vue), choix de la surface qui se déforme (A, B ou les deux à mi-chemin), G2 tenu, lien vivant, Ctrl+Z.
   t98 : Surface par bords avec 3 courbes : U ouvert (4e bord = droite entre les bouts libres), triangle fermé (4e bord réduit à un coin), historique.
   t99 : Raccorder aux voisines : voisines trouvées sur chaque bord A..D, Libre ou G0 à G4 par bord, une rondeur par bord, G0 exact et tangence au milieu des bords, liens vivants, Annuler.
+  t100 : Ligne de force : nouvelle courbe sur un bord entre deux croisements, bouts fixés, G0 à G4 avec ce qui la prolonge (G2 vérifié), points glissés, surfaces inchangées.
   ou gomme, cadre rose ; conseil quand le stylet trace une fenêtre de sélection hors du mode stylet).
 - `t2.js` à `t34.js` : tests plus anciens, certains peuvent ne plus correspondre à l'interface actuelle.
 - `tbig*.js`, `tlag.js`, `tclick.js`, `tbatch*.js`, `tprof*.js` : mesures de performance sur de gros STEP,
