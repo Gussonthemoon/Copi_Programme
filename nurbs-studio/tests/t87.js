@@ -5,8 +5,9 @@ ok(await ev(()=>document.querySelectorAll('#tabs .tab').length)===12&&await ev((
 const tools=()=>ev(()=>[...document.querySelectorAll('#ribbon [data-tool]')].map(b=>b.dataset.tool));
 ok((await tools()).includes('Save')&&(await tools()).includes('Move'),'Standard shows file, edit and transform tools');
 await pg.click('#tabs [data-tab="5"]');await W(100);let tl=await tools();ok(tl.includes('Curve')&&tl.includes('BlendCrv')&&tl.includes('Fair')&&tl.length>20,'Courbes shows all the curve tools ('+tl.length+')');
-ok(await ev(()=>[...document.querySelectorAll('#ribbon [data-tool]')].every(b=>!/IC\.cmd/.test(b.innerHTML)))&&await ev(()=>!document.querySelector('#ribbon [data-tool="Curve"] svg').innerHTML.includes('rect x')),'curve icon uses pink dots');
-ok(await ev(()=>document.querySelectorAll('#ribbon [data-tool="Curve"] circle[fill="#ff4fa3"]').length)===4,'Curve icon: 4 pink control points');
+ok(await ev(()=>[...document.querySelectorAll('#ribbon [data-tool]')].every(b=>!/IC\.cmd/.test(b.innerHTML)))&&await ev(()=>!document.querySelector('#ribbon [data-tool="Curve"] svg').innerHTML.includes('rect x')),'curve icon uses dots, not squares');
+ok(await ev(()=>document.querySelectorAll('#ribbon [data-tool="Curve"] circle').length===4&&!document.querySelector('#ribbon [data-tool="Curve"] circle[fill="#ff4fa3"]')),'Curve icon: 4 white dots, not pink, told apart from Points de contrôle');
+ok(await ev(()=>[...document.querySelectorAll('#left button')].find(b=>/\(PointsOn\)/.test(b.title)).querySelectorAll('circle[fill="#ff4fa3"]').length)===4,'Points de contrôle icon keeps its 4 pink dots');
 await pg.click('#ribbon [data-tool="Circle"]');await W(100);ok(/Centre/i.test(await T.prompt()),'a ribbon button runs its tool');await pg.keyboard.press('Escape');await pg.keyboard.press('Escape');
 const vpH=()=>ev(()=>document.querySelector('#vp').getBoundingClientRect().height);const h0=await vpH();
 await pg.click('#tabs [data-tab="5"]');await W(150);ok(await ev(()=>document.querySelector('#ribbon').classList.contains('fold'))&&await vpH()>h0+20,'clicking the open tab folds the tool row: the views grow');

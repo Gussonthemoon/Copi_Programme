@@ -27,6 +27,12 @@ const rr=lc.P.map(q=>Math.hypot(q[0]+.5,q[1]+.8));ok(Math.max(...rr)-Math.min(..
 // eraser
 const ep=await scr('top',lc.P[10]);await stroke('top',[ep,ep],{eraser:true});ok((await crvs()).length===2,'the eraser deletes the curve under it');
 await pg.keyboard.press('Control+z');await W(150);ok((await crvs()).length===3&&await ev(()=>__t.cur()),'Ctrl+Z brings it back, the tool stays open');
+// a pen without an eraser end: the Gomme switch, from the E key or the card box
+await pg.keyboard.press('e');await W(80);ok(await ev(()=>document.querySelector('#pErase').checked)&&/^Gomme/.test(await T.prompt())&&await ev(()=>!document.querySelector('#cmdin').value),'E turns the Gomme on (box checked, prompt says so, nothing typed)');
+await stroke('top',[ep,ep]);ok((await crvs()).length===2,'with the Gomme on, the plain pen tip erases');
+await pg.keyboard.press('Control+z');await W(150);await pg.keyboard.press('e');await W(80);ok(!await ev(()=>document.querySelector('#pErase').checked)&&!/^Gomme/.test(await T.prompt()),'E again: back to the pencil');
+await pg.click('#pErase');await W(80);await stroke('top',[ep,ep]);ok((await crvs()).length===2,'the card box turns the Gomme on too');
+await pg.keyboard.press('Escape');await W(100);await type('Sketch');await W(100);ok(!await ev(()=>document.querySelector('#pErase').checked),'the Gomme is off again when the tool reopens');await pg.keyboard.press('Control+z');await W(150);
 await pg.keyboard.press('Escape');await W(100);
 // --- symmetry + Sketch
 await T.fresh();await type('Sketch');await ev(()=>{const e=document.querySelector('#penSym');e.checked=true;e.dispatchEvent(new Event('change'))});await stroke('top',await toS('top',wob(.2,1,.5,.005)));C=await crvs();

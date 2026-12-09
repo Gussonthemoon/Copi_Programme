@@ -39,10 +39,10 @@ zc=await zAt(.5,.5);st=await ev(()=>__t.objs[0].elastic.lines[0].h);ok(zc>.02&&M
 await pg.keyboard.press('Escape');await W(100);
 await plane();await type('CharacterLine');await stroke('persp',await along('persp',[[.3,1,0],[1.7,1,0]],20),{p:.1});ok(Math.abs(await zAt(.5,.5))<1e-12&&/douce/.test(await T.hint()),'CharacterLine: a light stroke leaves a soft line without a pull');await pg.keyboard.press('Escape');await W(100);
 // --- Pousser
-await plane();await type('PushPull');const c=await scr('persp',[1,1,0]);await stroke('persp',line([c[0]-30,c[1]],[c[0]+30,c[1]],12),{p:1});zc=await zAt(.5,.5);console.log('push',zc,await T.hint());
+await plane();await type('PushPull');const c=await scr('persp',[1,1,0]);await stroke('persp',line([c[0]-10,c[1]],[c[0]+10,c[1]],6),{p:1});zc=await zAt(.5,.5);console.log('push',zc,await T.hint());
 ok(zc>0&&/bombée/.test(await T.hint()),'PushPull bulges the surface toward the viewer');
-await stroke('persp',line([c[0]-30,c[1]],[c[0]+30,c[1]],12),{p:1,alt:true});await stroke('persp',line([c[0]-30,c[1]],[c[0]+30,c[1]],12),{p:1,alt:true});const z2=await zAt(.5,.5);ok(z2<zc&&/creusée/.test(await T.hint()),'Alt digs');
-const br=await ev(()=>{const p=__t.panes.persp;return p.cam.position.distanceTo(new p.cam.position.constructor(1,1,0))*2*Math.tan(p.cam.fov*Math.PI/360)/p.el.clientHeight});const reach=br*(40*1.5+30);console.log('brush reach',reach);
+await stroke('persp',line([c[0]-10,c[1]],[c[0]+10,c[1]],6),{p:1,alt:true});await stroke('persp',line([c[0]-10,c[1]],[c[0]+10,c[1]],6),{p:1,alt:true});const z2=await zAt(.5,.5);ok(z2<zc&&/creusée/.test(await T.hint()),'Alt digs');
+const br=await ev(()=>{const p=__t.panes.persp;return p.cam.position.distanceTo(new p.cam.position.constructor(1,1,0))*2*Math.tan(p.cam.fov*Math.PI/360)/p.el.clientHeight});const reach=br*(40*1.5+10);console.log('brush reach',reach);
 G=await zGrid();ok(Math.max(...G.filter(q=>Math.hypot(q[0]-1,q[1]-1)>reach*1.05).map(q=>Math.abs(q[2])))<1e-9&&G.some(q=>Math.hypot(q[0]-1,q[1]-1)>reach*1.05),'the brush stays local (reach '+reach.toFixed(2)+')');await pg.keyboard.press('Escape');await W(100);
 // --- Coupe voulue: in the Front view, a flat top drawn over a sphere becomes its section
 await T.fresh();await type('Sphere');await type('0,0,0');await type('1');await W(100);await type('SketchSection');
