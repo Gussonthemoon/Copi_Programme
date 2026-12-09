@@ -2846,6 +2846,7 @@ function submitText(txt, hl) {
     if (p.kind === 'text') return answer(txt);
     if (p.opts) { const o = p.opts.find(x => x.toLowerCase().startsWith(txt.toLowerCase())); if (o) return answer(o); }
     if (p.kind === 'srfpick') { const q = parsePt(txt), h = q && srfNear3(q); return h ? answer(h) : hint('Cliquez sur une surface, ou tapez un point x,y,z proche de la surface.', 'err'); }
+    if (p.kind === 'objpick') { const q = parsePt(txt), c = q && crvNear3(q), f = q && srfNear3(q), h = c && (!f || c.d <= f.d) ? {...c, pane: active} : f; return h ? answer(h) : hint('Cliquez sur une courbe ou une surface, ou tapez un point x,y,z proche.', 'err'); }
     if (p.kind === 'crvpick') { const q = parsePt(txt), h = q && crvNear3(q); return h ? answer(h) : hint('Cliquez sur une courbe, ou tapez un point x,y,z proche de la courbe.', 'err'); }
     if (p.kind === 'number') { if (num !== null) return answer(num); const other = findCmd(txt); return other ? runCmd(other.name) : hint('Nombre attendu.', 'err'); }
     if (p.kind === 'edgepick') { const q = parsePt(txt); if (!q) return hint('Cliquez près d’un bord, ou tapez un point x,y,z proche du bord.', 'err');
@@ -3175,15 +3176,31 @@ defCmd('ShrinkTrimmedSrf', ['Réduire', 'RéduireDécoupe', 'ShrinkTrimmedSurfac
   const L = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!L) return;
   const R = L.map(o => { const r = shrinkTrimmed(o); refresh(o); return r; }); if (!R.some(Boolean)) return hint('Rien à réduire : la partie restante couvre déjà presque toute la surface.', 'err');
   refreshAll(); record(shrinkMsg(R) + '.'); });
-defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe une surface avec des courbes (cliquez la partie à supprimer)', async () => {
+defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe des courbes ou une surface avec des courbes (cliquez la partie à supprimer) ; les courbes de coupe se coupent aussi entre elles', async () => {
   const cut = await selectObjs(isGeoCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
   for (;;) {
-    const h = await ask('srfpick', 'Cliquez la partie de surface à supprimer (Entrée pour terminer)', {optional: true}); if (!h || h === 'enter') break;
+    const h = await ask('objpick', 'Cliquez la partie à supprimer, sur une courbe ou une surface (Entrée pour terminer)', {optional: true}); if (!h || h === 'enter') break;
+    if (isCrv(h.o)) { const r = trimCrv(h.o, h.t, cut.filter(c => c !== h.o && objs.includes(c)), h.pane.n); if (r) { n++; cut.push(...r.added); } continue; }
     const o = h.o, dir = h.pane.n; let done = 0; // Rhino: cutting curves go onto the surface along the construction plane normal, in Perspective too
     for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; done++;
       const t = P.closed ? (inPoly(h.uv, P.A) ? {uv: P.A} : {uv: P.A, keep: 'in'}) : {uv: inPoly(h.uv, P.A) ? P.A : P.B}; o.trims = (o.trims || []).concat([t]); }
     if (!done) { hint('Les courbes ne se projettent pas sur cette surface dans la direction de cette vue.', 'err'); continue; }
     const r = shrinkTrimmed(o); n++; refresh(o); refreshAll(); record(r ? 'Surface ajustée : ' + shrinkMsg([r]) + ' (Ctrl+Z pour revenir).' : 'Surface ajustée (Untrim pour revenir).'); } });
+// Trim a curve: cut where the cutting curves cross it (in space, else seen along dir), the piece under t (0..1) removed;
+// the curve keeps its first remaining piece, a second one (a middle piece removed) becomes a new curve
+function trimCrv(o, t, cutters, dir) {
+  if (!cutters.length) { hint('Ajuster : choisissez au moins une autre courbe de coupe que celle-ci.', 'err'); return null; }
+  const [a0, a1] = dom(o.k, o.p, o.cv.length), eps = (a1 - a0) * 1e-6, u = a0 + (a1 - a0) * t;
+  const us = [...new Set(cutters.flatMap(c => crvCrossings(o, c, dir)))].filter(x => x > a0 + eps && x < a1 - eps).sort((x, y) => x - y).filter((x, i, L) => !i || x - L[i - 1] > eps);
+  if (!us.length) { hint('Ajuster : cette courbe ne croise aucune courbe de coupe (ni dans la vue).', 'err'); return null; }
+  const closed = dist(crvAt(o, 0), crvAt(o, 1)) < 1e-9, B = [a0, ...us, a1], k = Math.max(0, B.findIndex((x, i) => i && u <= x) - 1), lo = B[k], hi = B[k + 1];
+  const at = [lo, hi].filter(x => x > a0 + eps && x < a1 - eps), P = splitCrvAt(o, at), left = lo > a0 + eps ? P[0] : null, right = hi < a1 - eps ? P[P.length - 1] : null;
+  let keep = [left, right].filter(Boolean);
+  if (closed && keep.length === 2) { const r = joinCurves([right, left], 1e-6); if (r) keep = [r.c]; } // closed: what remains runs on across the seam
+  if (!keep.length) return null;
+  Object.assign(o, {p: keep[0].p, k: keep[0].k, cv: keep[0].cv}); selCV.clear(); refresh(o, true);
+  const added = keep.slice(1).map((c, i) => { const m = mkCurve(c, `${o.name} ${i + 2}`); Object.assign(m, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) m.rmat = {...o.rmat}; objs.push(m); refresh(m); return m; });
+  record(`Courbe ajustée${added.length ? ' en deux morceaux' : ''} (Ctrl+Z pour revenir).`); return {added}; }
 // Where curve B crosses curve A: knot parameters on A. Real 3D crossings first; when there are none, the crossings
 // seen along `dir` (the active view), as Trim does for surfaces.
 function crvCrossings(A, B, dir) {
@@ -5456,6 +5473,7 @@ for (const p of Object.values(panes)) {
     if (pending && pending.kind === 'dialog') return;
     if (pending && pending.kind === 'crvpick') { const h = crvPickSnap(p, e); if (h) answer(h); else hint('Cliquez sur une courbe.', 'err'); return; }
     if (pending && pending.kind === 'srfpick') { const h = srfHit(p, e); if (h) answer(h); else hint('Cliquez sur une surface.', 'err'); return; }
+    if (pending && pending.kind === 'objpick') { const h = crvPickAt(p, e) || srfHit(p, e); if (h) answer({...h, pane: h.pane || p}); else hint('Cliquez sur une courbe ou une surface.', 'err'); return; } // a curve within reach wins over the surface under it
     const ctrl = e.ctrlKey || e.metaKey;
     if (!pending) { const g = gzHit(p, e); if (g && (!e.shiftKey || g.type === 'rot') && (!ctrl || g.type !== 'scale') && gzStart(p, e, g)) return; } // Ctrl: the gumball moves alone; Shift(+Ctrl) on an arc: angle steps
     if (ctrl && e.shiftKey) { // sub-object: the nearest control point of the object under the cursor
