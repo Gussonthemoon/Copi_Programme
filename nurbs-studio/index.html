@@ -3971,12 +3971,13 @@ defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord
   finishFillet(a.o, b.o, kA, kB, c, S.join, cut, msg, 'Courbe de raccord'); });
 
 defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder'], 'Raccorde le bout d’une courbe à une autre courbe en G0 à G4, avec aperçu (la courbe à changer est modifiée)', async () => {
-  const endOf = h => crvAt(h.o, h.t > .5 ? 1 : 0).slice(0, 3);
-  const a = await pickCrv('Point 1 : courbe à modifier, cliquez près du bout à raccorder', {snap: false, mark: h => ({q: endOf(h), t: '1'})}); if (!a) return;
-  const P1 = endOf(a), b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
+  // Point 1 is taken where it is clicked, like point 2: anywhere on the curve, sticking to its ends and middle (Osnap)
+  const a = await pickCrv('Point 1 : courbe à modifier, cliquez le point qui bougera (aimants : bouts et milieu)', {mid: true, mark: h => ({q: h.q, t: '1'})}); if (!a) return;
+  const P1 = a.q, b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
   if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
-  // Point 1 slides along the curve to change (Rhino: the end, or a point inside, the part past it then dropped); keepA: the side kept (0 start, 1 end)
-  const S = {g: +(prefs.matchG ?? 2), tA: a.t > .5 ? 1 : 0, keepA: a.t > .5 ? 0 : 1, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
+  // keepA: the side of curve 1 kept (0 start, 1 end); inside the curve, the side whose far end is farther from the target (Inverser 1: the other)
+  const tA = a.t < .02 ? 0 : a.t > .98 ? 1 : a.t, Q2 = crvAt(b.o, b.t).slice(0, 3);
+  const S = {g: +(prefs.matchG ?? 2), tA, keepA: tA === 1 ? 0 : tA === 0 ? 1 : dist(crvAt(a.o, 0), Q2) >= dist(crvAt(a.o, 1), Q2) ? 0 : 1, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
   const partA = () => keepPart(a.o, S.tA, S.keepA), pos1 = () => crvAt(a.o, S.tA).slice(0, 3);
   // Like Rhino's blend adjustment: the control points at the matched end slide on its tangent (dotted) and set its bulge;
   // the free control points (neither end's continuity) move in the view's plane to refine the curve (off: their displacements)

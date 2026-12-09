@@ -10,7 +10,8 @@ const setup=async()=>{await T.fresh();await type('Line');await type('-2,1,0');aw
 await setup();
 await type('MatchCrv');await W(100);ok(/Point 1/.test(await T.prompt()),'the prompt names point 1');
 await at([-.9,.55,0]);ok(/Point 1/.test(await tip())&&(await marks()).labels.includes('1'),'hovering the curve to change shows point 1 before the click');
-ok(await ev(()=>{const m=__t.pickN();return m.pts.some(q=>Math.hypot(q[0]+.6,q[1]-.4)<1e-6)}),'point 1 sits on the end that will move (the nearer end)');
+ok(await ev(()=>{const m=__t.pickN();return m.pts.some(q=>Math.hypot(q[0]+.9,q[1]-.55)<.02)}),'point 1 sits where the pen is, inside the curve (like point 2)');
+{await at([-.6,.4,0],6,-4);ok(/Point 1 · Bout/.test(await tip()),'near the end point 1 sticks to it (tip: Bout)');}
 let [x,y]=await at([-.9,.55,0]);await pg.mouse.click(x,y);await W(120);
 ok(/Point 2/.test(await T.prompt())&&(await marks()).labels.includes('1'),'point 1 stays shown while the target is picked');
 // aimant : bout
