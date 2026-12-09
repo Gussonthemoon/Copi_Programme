@@ -20,6 +20,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,system-u
 button,input,select{font:inherit;color:inherit}
 #app{display:grid;grid-template:44px auto 36px minmax(0,1fr) 28px/80px minmax(0,1fr) 272px;height:100vh;height:100dvh}
 #app>header{grid-row:1}#ribbon{grid-row:2}#cmdbar{grid-row:3}#left,#vp,#right{grid-row:4}#app>footer{grid-row:5}
+#app.full{grid-template:0 0 36px minmax(0,1fr) 0/0 minmax(0,1fr) 0}#app.full>header,#app.full #ribbon,#app.full #left,#app.full #right,#app.full>footer{visibility:hidden;overflow:hidden;padding:0;border:0;min-height:0}#fullTip{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:30;max-width:80%;padding:6px 12px;border-radius:8px;background:rgba(21,24,27,.92);border:1px solid var(--line);color:#e8edf2;font-size:13px;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #app.noleft{grid-template-columns:0 minmax(0,1fr) 272px}#app.noleft #left{visibility:hidden;padding:0;border:0;overflow:hidden}
 #cmdbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 10px;background:#181b1f;border-bottom:1px solid var(--line);position:relative;z-index:6}
 #cmdprompt{white-space:nowrap;font-size:12.5px;max-width:62%;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
@@ -246,6 +247,7 @@ header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2)
   <div id="band"></div>
   <div id="opts" role="dialog" aria-label="Options de la commande"></div>
   <div id="tuto" role="dialog" aria-label="Mini tuto" hidden></div>
+  <div id="fullTip" role="status" hidden></div>
   <div id="vmenu" role="menu" aria-label="Mode d’affichage de la vue" hidden></div>
 </main>
 <aside id="right">
@@ -5544,7 +5546,7 @@ addEventListener('keydown', e => {
     const z = ctrl && /^[zy]$/i.test(k) ? (k.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo') : null;
     if (z) { e.preventDefault(); (z === 'undo' ? undo : redo)(); penTool.view?.(); return; }
     if (penTool.key?.(e)) { e.preventDefault(); return; } }
-  if (k === 'Tab') { e.preventDefault(); if (ctrl) return nextViewport(); return toggleDirLock(); }
+  if (k === 'Tab') { e.preventDefault(); if (ctrl) return nextViewport(); if (dirLock || drag?.d || draw || pending?.kind === 'point') return toggleDirLock(); return toggleFull(); }
   if (ctrl && PANES_BY_F[k]) { e.preventDefault(); return toggleMax(PANES_BY_F[k]); }
   const fkeys = {F1: 'Help', F3: 'Properties', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn', F11: 'PointsOff'};
   if (fkeys[k] && !ctrl && !e.altKey) { e.preventDefault(); return runCmd(fkeys[k]); }
@@ -5629,6 +5631,13 @@ function frame(selOnly) { // ZoomExtents frames everything, ZoomSelected the sel
   req();
 }
 const maxed = () => $('#panes').classList.contains('single') ? $('.pane.max')?.dataset.p : null;
+// Tab (as in Adobe apps): the 4 views full screen, only the command line stays; Tab again brings the panels back.
+// Each view keeps its own menu (its name, top left) to choose what it shows.
+const isFull = () => $('#app').classList.contains('full');
+function fullTip(t, ms = 2600) { const el = $('#fullTip'); clearTimeout(el._h); el.textContent = t; el.hidden = !t; if (t) el._h = setTimeout(() => { el.hidden = true; }, ms); }
+function toggleFull(on = !isFull()) { $('#app').classList.toggle('full', on); closeMenu(); closeFly();
+  if (on && maxed()) setView('quad'); resize();
+  fullTip(on ? 'Plein écran des 4 vues · Tab : revenir aux panneaux · cliquez le nom d’une vue pour la changer' : ''); }
 function setView(v) { const ps = $('#panes'); ps.classList.toggle('single', v !== 'quad');
   $$('.pane').forEach(el => el.classList.toggle('max', el.dataset.p === v)); if (v !== 'quad') setActive(panes[v]);
   $$('#viewseg .b').forEach(b => b.classList.toggle('on', b.dataset.view === v)); resize(); }
@@ -5706,7 +5715,7 @@ function toggleOrtho() { orthoOn = !orthoOn; status(); hint(orthoOn ? 'Ortho act
 function toggleOsnap() { osnapOn = !osnapOn; status(); hint(osnapOn ? 'Accrochage aux extrémités et points activé.' : 'Accrochage désactivé.'); }
 
 /* =================== UI PANELS =================== */
-function hint(t, cls) { const h = $('#hint'); h.textContent = t; h.className = cls || ''; }
+function hint(t, cls) { const h = $('#hint'); h.textContent = t; h.className = cls || ''; if (isFull() && t) fullTip(t); }
 function ui() { layersPanel(); outliner(); props(); cvPanel(); $('#selinfo').textContent = `${objs.length} objet(s) · ${selObjs.length} sélect. · ${selCV.size} pt(s)`; }
 function outliner() {
   const el = $('#outl');
@@ -6166,6 +6175,7 @@ function showHelp() {
     ['F8', 'Ortho on/off · Maj maintenu : ortho temporaire'], ['Tab', 'Verrouiller la direction en cours (pendant un tracé ou un déplacement)'], ['F9', 'Aimantation à la grille'], ['F3', 'Propriétés'], ['F1', 'Cette aide'],
     ['Suppr', 'Supprimer'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Ctrl+C / X / V', 'Copier / couper / coller en place'], ['Ctrl+A', 'Tout sélectionner'], ['Ctrl+N / O / S', 'Nouveau / ouvrir / enregistrer'],
     ['Alt+flèches', 'Déplacement fin de 5 mm (Maj : ×10) · Alt+Page préc./suiv. : selon la normale'], ['Flèches', 'Tourner la Perspective, déplacer les vues parallèles'],
+    ['Tab', 'Plein écran des 4 vues, comme dans les logiciels Adobe (Tab encore : les panneaux reviennent) · pendant la saisie d’un point : verrouille la direction'],
     ['Pavé num. 7 / 1 / 3', 'Vue de dessus / de face / de droite dans la vue active (Ctrl : dessous / arrière / gauche) · 9 : l’autre côté · 5 : perspective ⇄ parallèle · cube en haut à droite : cliquez une face'], ['Ctrl+F1 / F2 / F3 / F4', 'Agrandir Top / Front / Right / Perspective'], ['Ctrl+Alt+W / S / R / G / X', 'Vue active en Filaire / Ombré / Rendu / Semi-transparent / Rayons X'], ['Ctrl+Tab', 'Vue suivante'], ['Ctrl+H · Ctrl+Alt+H', 'Masquer · tout afficher'], ['Ctrl+L · Ctrl+Alt+L', 'Verrouiller · tout déverrouiller'], ['Ctrl+G · Ctrl+Maj+G', 'Grouper · dégrouper'],
     ['Saisie de points', 'x,y,z · x,y (plan de la vue) · @dx,dy,dz (relatif) · un nombre = distance dans la direction de la souris']])
   + sec('Modes d’affichage (par vue)', [['Filaire · Wireframe', 'Isoparmes et bords seulement, dans la couleur de l’objet'], ['Ombré · Shaded', 'Surfaces ombrées pour modéliser ; les analyses (zébrures, courbure) s’y affichent'],
@@ -6541,7 +6551,7 @@ const MENUS = {
     ['Droite (Right)', '!view:right', 'Ctrl+F3', v === 'right'], ['Perspective', '!view:persp', 'Ctrl+F4', v === 'persp'], 0, ['Cadrer tout', 'ZoomExtents'], ['Cadrer la sélection', 'ZoomSelected'],
     ['Agrandir / réduire la vue active', 'MaxViewport'], ['Vue suivante', 'NextViewport', 'Ctrl+Tab'], 0, ...Object.values(DM).map(d => [`Mode ${d.n}`, d.rh, `Ctrl+Alt+${d.key}`, active?.dm && DM[active.dm] === d]), 0,
     ['Zébrures', analysis === 'zebra' ? 'ZebraOff' : 'Zebra', '', analysis === 'zebra'], ['Remarques du stylet', 'NotesShow', '', notesShown()], 0,
-    ['Rangée d’outils sous les onglets', '!ribbon', '', ribbonSt.open], ['Barre d’outils de gauche', '!left', '', ribbonSt.left]]};
+    ['Plein écran des 4 vues', '!full', 'Tab', isFull()], ['Rangée d’outils sous les onglets', '!ribbon', '', ribbonSt.open], ['Barre d’outils de gauche', '!left', '', ribbonSt.left]]};
 let menuOpen = null;
 const mnu = $('#menu');
 function closeMenu(back) { if (!menuOpen) return; const b = $(`[data-menu="${menuOpen}"]`); menuOpen = null; mnu.hidden = true; b?.setAttribute('aria-expanded', 'false'); if (back) b?.focus(); }
@@ -6553,7 +6563,7 @@ async function openMenu(id, focus) { if (menuOpen === id) return closeMenu(); cl
   if (menuOpen !== id) return; mnu.hidden = false; mnu.style.left = Math.max(4, Math.min(r.left, innerWidth - mnu.offsetWidth - 4)) + 'px'; mnu.style.top = r.bottom + 2 + 'px'; if (focus) mnu.querySelector('button')?.focus(); }
 mnu.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; closeMenu(); const a = b.dataset.mi;
   if (b.dataset.recent) return openRecent(b.dataset.recent);
-  if (a.startsWith('!view:')) return setView(a.slice(6)); if (a === '!ribbon') { ribbonSt.open = !ribbonSt.open; saveRibbon(); drawRibbon(); return resize(); }
+  if (a.startsWith('!view:')) return setView(a.slice(6)); if (a === '!full') return toggleFull(); if (a === '!ribbon') { ribbonSt.open = !ribbonSt.open; saveRibbon(); drawRibbon(); return resize(); }
   if (a === '!left') { ribbonSt.left = !ribbonSt.left; saveRibbon(); drawRibbon(); return resize(); } runCmd(a); });
 mnu.addEventListener('keydown', e => { const B = [...mnu.querySelectorAll('button')], i = B.indexOf(document.activeElement); e.stopPropagation();
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); B[(i + (e.key === 'ArrowDown' ? 1 : B.length - 1)) % B.length]?.focus(); }
