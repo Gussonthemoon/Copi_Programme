@@ -1,0 +1,33 @@
+const L=require('./lib.js');
+// Hardness: EdgeOfControl sets the weight of a whole row of surface control points (live, cancel restores, several rows);
+// the CV panel "Dureté" slider sets the weight of the selected points. Control points never move.
+(async()=>{const T=await L();const {pg,W,ev,type,ok,P,hint}=T;await T.fresh();
+await type('Plane');await type('0,0,0');await type('2,2,0');await type('SelAll');await type('Refine');await W(300);
+if(await ev(()=>!!document.querySelector('#dok'))){await pg.click('#dok');await W(300);}await type('SelNone');
+const s0=await ev(()=>{const o=__t.objs.find(o=>o.type==='surface');return {id:o.id,nu:o.cv.length,nv:o.cv[0].length,cv:JSON.stringify(o.cv)};});console.log(s0.nu,s0.nv);
+const pos=()=>ev(()=>JSON.stringify(__t.objs.find(o=>o.type==='surface').cv.map(r=>r.map(q=>q.slice(0,3)))));const p0=await pos();
+const go=async()=>{await type('EdgeOfControl');const [x,y]=await P('top',[1,1.02,0]);await pg.mouse.click(x,y);await W(300);};
+await go();const row=await ev(()=>document.querySelector('#eocRow')?.innerText);console.log(row,await ev(()=>__t.hdlPts()?.length));
+ok(/Rangée [UV] \d+ sur \d+/.test(row||''),'a row picked near the click, shown in the window');
+await ev(()=>{const r=document.querySelector('#eocW');r.value=Math.log10(3);r.dispatchEvent(new Event('input'));});await W(150);
+const w1=await ev(()=>__t.objs.find(o=>o.type==='surface').cv.flat().map(q=>q[3]));const n3=w1.filter(w=>Math.abs(w-3)<0.05).length;
+ok(n3>0&&n3===await ev(()=>__t.hdlPts().length)&&w1.filter(w=>Math.abs(w-1)<1e-9).length===w1.length-n3,'live: the whole row ×3, the others unchanged');
+await pg.click('#eocNext');await W(100);await ev(()=>{const r=document.querySelector('#eocW');r.value=Math.log10(0.5);r.dispatchEvent(new Event('input'));});await W(150);
+await pg.click('#dno');await W(300);
+ok(await ev(()=>JSON.stringify(__t.objs.find(o=>o.type==='surface').cv))===s0.cv,'cancel puts the surface back');
+await go();await ev(()=>{const r=document.querySelector('#eocW');r.value=Math.log10(3);r.dispatchEvent(new Event('input'));});await W(100);
+await pg.click('#eocDir');await W(100);await ev(()=>{const r=document.querySelector('#eocW');r.value=Math.log10(0.5);r.dispatchEvent(new Event('input'));});await W(100);
+const set=await ev(()=>document.querySelector('#eocSet').innerText);console.log(set);ok(/×3\.0/.test(set)&&/×0\.50/.test(set),'two rows (U and V) listed with their hardness');
+await pg.click('#dok');await W(300);const w2=await ev(()=>__t.objs.find(o=>o.type==='surface').cv.flat().map(q=>q[3]));console.log(await hint());
+ok(w2.some(w=>Math.abs(w-1.5)<0.02)&&w2.some(w=>Math.abs(w-3)<0.05)&&w2.some(w=>Math.abs(w-0.5)<0.02),'accepted: the crossing point has both (×1.5), each row its own');
+ok(await pos()===p0,'the control points did not move');
+await pg.keyboard.press('Control+z');await W(300);ok(await ev(()=>JSON.stringify(__t.objs.find(o=>o.type==='surface').cv))===s0.cv,'one undo step');
+// CV panel slider
+await ev(()=>{__t.sel([__t.objs.find(o=>o.type==='surface').id]);});await type('PointsOn');await W(200);
+const [x,y]=await P('top',[0,0,0]);await pg.mouse.click(x,y);await W(200);
+const has=await ev(()=>({n:__t.selCV().length,w:!!document.querySelector('#cvW')}));console.log(has);
+ok(has.n>0&&has.w,'Dureté slider in the control point panel');
+await ev(()=>{const r=document.querySelector('#cvW');r.value=Math.log10(4);r.dispatchEvent(new Event('input'));r.dispatchEvent(new Event('change'));});await W(200);
+const k=await ev(()=>{const [id,i,j]=__t.selCV()[0].split('|').map(Number);return __t.objs.find(o=>o.id===id).cv[i][j][3];});
+console.log(k);ok(Math.abs(k-4)<0.03&&await pos()===p0,'the selected point ×4, nothing moved');
+console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
