@@ -4499,7 +4499,32 @@ defCmd('Sweep2', ['Balayage2', 'Balayage2Rails'], 'Balayage sur 2 rails : le pro
   for (let i = 0; i <= M; i++) { const f = i / M, u1 = a1 + (b1 - a1) * f1(f), u2 = a2 + (b2 - a2) * f2(f), A = crvPt(R1, u1), B = crvPt(R2, u2), F = frame(A, B, mul(add(tanAt(R1, u1), tanAt(R2, u2)), .5));
     let k = loc.findIndex(l => l.fr > f); const lo = loc[k < 0 ? loc.length - 1 : Math.max(0, k - 1)], hi = loc[k < 0 ? loc.length - 1 : k], g = hi.fr > lo.fr ? clamp((f - lo.fr) / (hi.fr - lo.fr), 0, 1) : 0;
     secs.push({p: PC[0].p, k: PC[0].k, cv: lo.L.map((l, j) => { const m = l.map((x, d) => x + (hi.L[j][d] - x) * g); return [...add(F.A, add(mul(F.X, m[0]), add(mul(F.Y, m[1] * F.s), mul(F.Z, m[2] * F.s)))), m[3]]; })}); }
-  add1(mkSurf(loft(secs, true, 3), 'Balayage 2 rails'), `Balayage sur 2 rails (${prs.length} profil(s)).`); });
+  const S0 = loft(secs, true, 3), o = mkSurf(S0, 'Balayage 2 rails');
+  // Edge continuity (Rhino's « Continuité des bords », here on the 4 edges): an edge of the sweep built on a surface edge can
+  // be G0 to G4 with that surface; it is kept live afterwards (as Raccorder), so the sweep follows when that surface changes.
+  const ins = [{t: 'Rail A', c: a.o}, {t: 'Rail B', c: b.o}, ...prs.map((c, i) => ({t: prs.length > 1 ? 'Profil ' + (i + 1) : 'Profil', c}))];
+  const size = Math.max(1e-6, ...[0, 1, 2, 3].map(k => dist(edgePt(o, k, 0), edgePt(o, k, 1)))), tol = size * 1e-3 + 1e-6;
+  const sides = [0, 1, 2, 3].map(k => { let best = null;
+    for (const it of ins) { const d = Math.max(...[.1, .5, .9].map(f => { const q = edgePt(o, k, f).slice(0, 3); return dist(crvPt(it.c, crvClosest(it.c, q)), q); })); if (d < tol && (!best || d < best.d)) best = {...it, d}; }
+    const m = best?.c.tmpEdge?.split(':').map(Number), R = m && byId(m[0]);
+    return {k, t: best ? best.t : 'Bord ' + (k + 1), R: R && isSrf(R) ? R : null, er: m?.[1]}; }).sort((x, y) => (ins.findIndex(i => i.t === x.t) + 1 || 9) - (ins.findIndex(i => i.t === y.t) + 1 || 9));
+  sides.forEach(sd => { if (sd.R) sd.rev = isRev(o, sd.k, sd.R, sd.er); });
+  const G = sides.map((sd, i) => sd.R ? +((prefs.sw2G || [])[i] ?? 0) : 0), cp = x => JSON.parse(JSON.stringify(x));
+  const links = () => sides.map((sd, i) => sd.R && G[i] ? {ref: sd.R.id, ef: sd.k, er: sd.er, g: G[i], rev: sd.rev} : null).filter(Boolean);
+  const build = () => { Object.assign(o, cp({pu: S0.pu, pv: S0.pv, ku: S0.ku, kv: S0.kv, cv: S0.cv})); delete o.links; const L = links(), notes = [];
+    if (L.length) { o.links = L; const ord = [...L.filter(l => sides.find(sd => sd.k === l.ef).t.startsWith('Rail')), ...L.filter(l => !sides.find(sd => sd.k === l.ef).t.startsWith('Rail'))];
+      for (const l of ord) notes.push(...applyLink(o, byId(l.ref), l, true)); for (const l of ord) applyLink(o, byId(l.ref), l, false); delete o.links; }
+    return notes; };
+  if (!sides.some(sd => sd.R)) return add1(o, `Balayage sur 2 rails (${prs.length} profil(s)). Pour régler la continuité G1 à G4 d’un bord, prenez un bord de surface comme rail ou profil.`);
+  objs.push(o); let notes = build(); refresh(o);
+  const info = () => { const el = $('#swInfo'); if (el) el.innerHTML = sides.map((sd, i) => sd.R ? `${sd.t} → « ${esc(sd.R.name)} »` : `${sd.t} : courbe, G0 seulement`).join(' · ') + (notes.length ? `<br><span style="color:var(--warn)">${[...new Set(notes)].join(', ')}</span>` : ''); };
+  const r = await dialog('Balayage sur 2 rails', contRadios(sides.map(sd => sd.t), G).replace('<legend>Continuité</legend>', '<legend>Continuité des bords</legend>') + '<p class="note" id="swInfo"></p>', () => {
+    sides.forEach((sd, i) => $$(`#opts input[name=g${i}]`).forEach(x => { if (!sd.R && +x.value) x.disabled = true; x.onchange = () => { G[i] = +x.value; notes = build(); refresh(o); info(); }; })); info(); });
+  objs = objs.filter(x => x !== o); refresh(o);
+  if (r !== 'ok') return hint('Balayage annulé.');
+  prefs.sw2G = sides.map((sd, i) => sd.R ? G[i] : (prefs.sw2G || [])[i] ?? 0);
+  const L = links(); if (L.length) o.links = L;
+  add1(o, `Balayage sur 2 rails (${prs.length} profil(s))` + (L.length ? ` · ${L.map(l => `${sides.find(sd => sd.k === l.ef).t} en G${l.g}`).join(', ')}, raccord(s) vivant(s).` : '.')); });
 defCmd('RailRevolve', ['RévolutionRail', 'RevolutionRail'], 'Révolution d’un profil autour d’un axe, sa taille suivant un rail', async () => {
   const pr = await pickCrv('Courbe profil', EDG); if (!pr) return; const rl = await pickCrv('Rail (le profil s’y appuie)', EDG); if (!rl) return; if (pr.o === rl.o) return hint('Profil et rail différents.', 'err');
   const a = await getPoint('Début de l’axe'); if (!a) return; const b = await getPoint('Fin de l’axe', {from: a}); if (!b) return; if (!need(dist(a, b) > 1e-9, 'Axe nul.')) return;
