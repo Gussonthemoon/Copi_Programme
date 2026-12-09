@@ -4110,7 +4110,9 @@ defCmd('TweenCurves', ['CourbesIntermédiaires', 'Intercaler', 'Interpoler courb
 
 /* =================== GÉOMÉTRIE DES SURFACES + COURBES DEPUIS DES OBJETS (Rhino) =================== */
 const srfDom = o => [...dom(o.ku, o.pu, o.cv.length), ...dom(o.kv, o.pv, o.cv[0].length)];
-const srfN = (o, u, v) => { const r = srfD(o, u, v, 1); return norm(cross(r.Su, r.Sv)); };
+// Unit normal; at a degenerate point (a pole, a collapsed edge) the limit of the normals just inside the domain
+const srfN = (o, u, v) => { const r = srfD(o, u, v, 1), c = cross(r.Su, r.Sv); if (len(c) > 1e-12 * (dot(r.Su, r.Su) + dot(r.Sv, r.Sv) + 1e-300)) return norm(c);
+  const [u0, u1, v0, v1] = srfDom(o); for (const f of [1e-7, 1e-5, 1e-3]) { const uu = clamp(u, u0 + (u1 - u0) * f, u1 - (u1 - u0) * f), vv = clamp(v, v0 + (v1 - v0) * f, v1 - (v1 - v0) * f), d = srfD(o, uu, vv, 1), n = cross(d.Su, d.Sv); if (len(n) > 1e-300) return norm(n); } return [0, 0, 1]; };
 // Closest point of a surface (Newton on the distance, from the best grid sample or from uv)
 function srfClosest(o, P, uv) { const [u0, u1, v0, v1] = srfDom(o); let u = u0, v = v0;
   if (uv) [u, v] = uv; else { let bd = Infinity; const N = 20; for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const a = u0 + (u1 - u0) * i / N, b = v0 + (v1 - v0) * j / N, d = dist(srfPt(o, a, b), P); if (d < bd) { bd = d; u = a; v = b; } } }
@@ -4397,6 +4399,140 @@ defCmd('Pipe', ['Tuyau', 'Tube le long'], 'Tuyau de section ronde le long de cou
     if (cap === 'Plat' && !isClosedCrv(c)) for (const u of [a, b]) { const [C, D] = crvD(c, u, 1), n = norm(D); parts.push(mkSurf(revSeg(C, add(C, mul(perpOf(n), r)), C, n), 'Tuyau')); }
     out.push(...grp(parts)); }
   addMany(out, `${L.length} tuyau(x) de rayon ${fmtLen(r)} mm.`); });
+
+/* =================== OUTILS DE SURFACES (Rhino) =================== */
+const swapS = o => ({pu: o.pv, pv: o.pu, ku: o.kv.slice(), kv: o.ku.slice(), cv: o.cv[0].map((_, j) => o.cv.map(r => r[j].slice()))});
+const revU = (o, s = o.ku[0] + o.ku[o.ku.length - 1]) => ({...o, cv: o.cv.slice().reverse(), ku: o.ku.slice().reverse().map(x => s - x)});
+const surfOf = o => ({pu: o.pu, pv: o.pv, ku: o.ku, kv: o.kv, cv: o.cv});
+// Exact continuation of a curve's last polynomial span by d in parameter (de Casteljau beyond 1): the shape is untouched
+function extendCurveEnd(c, d) { let P = c.cv, U = c.k; const p = c.p, b = U[U.length - 1]; let a = U[0]; for (let i = U.length - 1; i >= 0; i--) if (U[i] < b) { a = U[i]; break; }
+  for (let m = U.filter(x => x === a).length; m < p && a > U[0]; m++) ({P, U} = insertKnot(P, p, U, a));
+  const N = P.length, H = P.slice(N - p - 1).map(q => [q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]]), s = (b + d - a) / (b - a), Lp = [H[0]]; let R = H;
+  for (let r = 1; r <= p; r++) { R = R.slice(0, -1).map((q, i) => q.map((x, k) => (1 - s) * x + s * R[i + 1][k])); Lp.push(R[0]); }
+  return {p, k: U.slice(0, U.length - p - 1).concat(Array(p + 1).fill(b + d)), cv: P.slice(0, N - p - 1).concat(Lp.map(q => [q[0] / q[3], q[1] / q[3], q[2] / q[3], q[3]]))}; }
+// Extend the edge e of a surface by the length L (measured at the edge's middle); the parameters inside are kept, so trims stay valid
+function extendSrfEdge(o, e, L) { let S = surfOf(o); const tr = e >= 2, end = e % 2 === 1; if (tr) S = swapS(S); const sU = S.ku[0] + S.ku[S.ku.length - 1]; if (!end) S = revU(S, sU);
+  const [u0, u1] = dom(S.ku, S.pu, S.cv.length), [v0, v1] = dom(S.kv, S.pv, S.cv[0].length), sp = len(srfD(S, u1, (v0 + v1) / 2, 1).Su); if (sp < 1e-12) return null;
+  const d = L / sp, cols = S.cv[0].map((_, j) => extendCurveEnd({p: S.pu, k: S.ku, cv: S.cv.map(r => r[j])}, d));
+  S = {pu: S.pu, pv: S.pv, ku: cols[0].k, kv: S.kv, cv: cols[0].cv.map((_, i) => cols.map(c => c.cv[i]))}; if (!end) S = revU(S, sU); return tr ? swapS(S) : S; }
+
+// Rolling-ball fillet between surfaces A and B (ball on the side sA·nA of A and sB·nB of B), radius rf(f) along the spine
+function offApprox(o, d) { const [u0, u1, v0, v1] = srfDom(o), nu = clamp(o.cv.length * 2, 6, 30), nv = clamp(o.cv[0].length * 2, 6, 30);
+  return fitGrid((a, b) => { const u = u0 + (u1 - u0) * a, v = v0 + (v1 - v0) * b; return add(srfPt(o, u, v), mul(srfN(o, u, v), d)); }, nu, nv, Math.min(3, nu - 1), Math.min(3, nv - 1)); }
+const resamplePoly = (P, M) => { const S = [0]; for (let i = 1; i < P.length; i++) S.push(S[i - 1] + dist(P[i], P[i - 1])); const L = S[S.length - 1], out = []; let k = 1;
+  for (let i = 0; i <= M; i++) { const s = L * i / M; while (k < P.length - 1 && S[k] < s) k++; const t = S[k] > S[k - 1] ? clamp((s - S[k - 1]) / (S[k] - S[k - 1]), 0, 1) : 0; out.push(lerp(P[k - 1], P[k], t)); } return out; };
+const longest = Ls => Ls.map(P => ({P, L: P.reduce((s, q, i) => i ? s + dist(q, P[i - 1]) : 0, 0)})).sort((a, b) => b.L - a.L)[0]?.P;
+function rollBall(A, B, sA, sB, rf, M = 24) { const rm = (rf(0) + rf(1)) / 2, sp = longest(ssi(offApprox(A, sA * rm), offApprox(B, sB * rm))); if (!sp) return null;
+  const C0 = resamplePoly(sp, M), out = []; let wa, wb;
+  for (let i = 0; i <= M; i++) { const r = rf(i / M), Tn = norm(sub(C0[Math.min(M, i + 1)], C0[Math.max(0, i - 1)])), e1 = perpOf(Tn), e2 = cross(Tn, e1); let C = C0[i], a, b;
+    for (let it = 0; it < 12; it++) { a = srfClosest(A, C, wa); b = srfClosest(B, C, wb); wa = [a.u, a.v]; wb = [b.u, b.v]; const nA = srfN(A, a.u, a.v), nB = srfN(B, b.u, b.v);
+      const g1 = dot(sub(C, a.S), nA) - sA * r, g2 = dot(sub(C, b.S), nB) - sB * r, j11 = dot(nA, e1), j12 = dot(nA, e2), j21 = dot(nB, e1), j22 = dot(nB, e2), D = j11 * j22 - j12 * j21;
+      if (Math.abs(D) < 1e-12) break; const x = (g1 * j22 - g2 * j12) / D, y = (j11 * g2 - j21 * g1) / D; C = sub(C, add(mul(e1, x), mul(e2, y))); if (Math.hypot(x, y) < 1e-12 * (1 + r)) break; }
+    a = srfClosest(A, C, wa); b = srfClosest(B, C, wb); out.push({C, PA: a.S, PB: b.S, uvA: [a.u, a.v], uvB: [b.u, b.v], r}); }
+  return out; }
+// Exact circular arc (rational quadratic) of centre C from P to Q
+function arcCQ(C, P, Q) { const a = sub(P, C), b = sub(Q, C), r = (len(a) + len(b)) / 2, ca = clamp(dot(a, b) / (len(a) * len(b)), -1, 1), w = Math.sqrt((1 + ca) / 2), m = norm(add(a, b));
+  return {p: 2, k: [0, 0, 0, 1, 1, 1], cv: [[...P, 1], [...add(C, mul(m, r / Math.max(w, 1e-9))), w], [...Q, 1]]}; }
+// Remove the part of o beyond the uv polyline UV (the side away from keepUV)
+function cutOff(o, UV, keepUV) { const [u0, u1, v0, v1] = srfDom(o), W = u1 - u0, H = v1 - v0, n = UV.length; if (n < 2) return false;
+  const ext = (P, Q) => { const d = [P[0] - Q[0], P[1] - Q[1]]; let t = Infinity; if (d[0] > 1e-15) t = Math.min(t, (u1 - P[0]) / d[0]); if (d[0] < -1e-15) t = Math.min(t, (u0 - P[0]) / d[0]); if (d[1] > 1e-15) t = Math.min(t, (v1 - P[1]) / d[1]); if (d[1] < -1e-15) t = Math.min(t, (v0 - P[1]) / d[1]);
+    return isFinite(t) ? [clamp(P[0] + d[0] * t, u0, u1), clamp(P[1] + d[1] * t, v0, v1)] : P; };
+  const s = [ext(UV[0], UV[1]), ...UV, ext(UV[n - 1], UV[n - 2])], per = ([u, v]) => { const e = 1e-9 * (W + H); if (Math.abs(v - v0) < e) return u - u0; if (Math.abs(u - u1) < e) return W + v - v0; if (Math.abs(v - v1) < e) return W + H + u1 - u; return 2 * W + H + v1 - v; };
+  const Cn = [[u0, v0, 0], [u1, v0, W], [u1, v1, W + H], [u0, v1, 2 * W + H]], P4 = 2 * (W + H), ps = per(s[0]), pe = per(s[s.length - 1]);
+  const walk = dir => { const out = []; for (const c of [...Cn, ...Cn.map(c => [c[0], c[1], c[2] + P4])].sort((x, y) => dir * (x[2] - y[2]))) { const d0 = dir > 0 ? (c[2] - pe + 2 * P4) % P4 : (pe - c[2] + 2 * P4) % P4, d1 = dir > 0 ? (ps - pe + 2 * P4) % P4 : (pe - ps + 2 * P4) % P4;
+      if (d0 > 1e-12 && d0 < d1 && !out.some(q => q[0] === c[0] && q[1] === c[1])) out.push([c[0], c[1]]); } return [...s, ...out]; };
+  const polys = [walk(1), walk(-1)].filter(p => !inPoly(keepUV, p)); if (!polys.length) return false;
+  const area = Q => { let a = 0; for (let i = 0, j = Q.length - 1; i < Q.length; j = i++) a += (Q[j][0] - Q[i][0]) * (Q[j][1] + Q[i][1]); return Math.abs(a); };
+  o.trims = [...(o.trims || []), {uv: polys.sort((x, y) => area(x) - area(y))[0]}]; return true; }
+async function pickTwoSrf(what) { const a = await ask('srfpick', `Première surface (cliquez sur la partie à garder) — ${what}`); if (!a) return null; const b = await ask('srfpick', 'Seconde surface (cliquez sur la partie à garder)'); if (!b) return null;
+  if (a.o === b.o) { hint('Choisissez deux surfaces différentes.', 'err'); return null; } const pa = srfPt(a.o, ...a.uv), pb = srfPt(b.o, ...b.uv);
+  return {A: a.o, B: b.o, uvA: a.uv, uvB: b.uv, sA: Math.sign(dot(sub(pb, pa), srfN(a.o, ...a.uv))) || 1, sB: Math.sign(dot(sub(pa, pb), srfN(b.o, ...b.uv))) || 1}; }
+async function askTrim(prompt, def, extra = []) { let trim = prefs.fsTrim ?? true; for (;;) { const v = await getNumber(`${prompt} (Ajuster=${trim ? 'Oui' : 'Non'})`, {def, opts: ['Ajuster', ...extra]}); if (v === null) return null; if (v === 'Ajuster') { trim = !trim; continue; } if (typeof v === 'string') return {opt: v, trim}; prefs.fsTrim = trim; return {v, trim}; } }
+async function filletCmd(variable) { const pk = await pickTwoSrf('congé'); if (!pk) return; const r1 = await askTrim(variable ? 'Rayon au départ' : 'Rayon du congé', prefs.fsR ?? .1); if (!r1) return; if (!need(r1.v > 0, 'Rayon positif attendu.')) return; prefs.fsR = r1.v;
+  let r2 = r1.v; if (variable) { const v = await getNumber('Rayon à l’arrivée', {def: r1.v / 2}); if (v === null) return; if (!need(v > 0, 'Rayon positif attendu.')) return; r2 = v; }
+  hint('Calcul du congé…'); await tick(); const R = rollBall(pk.A, pk.B, pk.sA, pk.sB, f => r1.v + (r2 - r1.v) * f); if (!R) return hint('Pas de congé possible : les surfaces ne se rapprochent pas assez pour ce rayon de ce côté.', 'err');
+  const s = mkSurf(loft(R.map(x => arcCQ(x.C, x.PA, x.PB)), true, 3), variable ? 'Congé variable' : 'Congé de surfaces');
+  if (r1.trim) { cutOff(pk.A, R.map(x => x.uvA), pk.uvA); cutOff(pk.B, R.map(x => x.uvB), pk.uvB); refresh(pk.A, true); refresh(pk.B, true); }
+  add1(s, `Congé de rayon ${variable ? fmtLen(r1.v) + ' → ' + fmtLen(r2) : fmtLen(r1.v)} mm${r1.trim ? ', surfaces ajustées' : ''}.`); }
+async function chamferCmd(variable) { const pk = await pickTwoSrf('chanfrein'); if (!pk) return; const d1 = await askTrim(variable ? 'Distance au départ' : 'Distance du chanfrein', prefs.chD ?? .1); if (!d1) return; if (!need(d1.v > 0, 'Distance positive attendue.')) return; prefs.chD = d1.v;
+  let d2 = d1.v; if (variable) { const v = await getNumber('Distance à l’arrivée', {def: d1.v / 2}); if (v === null) return; if (!need(v > 0, 'Distance positive attendue.')) return; d2 = v; }
+  hint('Calcul du chanfrein…'); await tick(); const sp = longest(ssi(pk.A, pk.B)); if (!sp) return hint('Les surfaces ne se coupent pas.', 'err');
+  const M = 24, X = resamplePoly(sp, M), out = []; let wa, wb;
+  for (let i = 0; i <= M; i++) { const d = d1.v + (d2 - d1.v) * i / M; let a = srfClosest(pk.A, X[i]), b = srfClosest(pk.B, X[i]); const nA = srfN(pk.A, a.u, a.v), nB = srfN(pk.B, b.u, b.v);
+    const tA = norm(sub(mul(nB, pk.sB), mul(nA, dot(nA, nB) * pk.sB))), tB = norm(sub(mul(nA, pk.sA), mul(nB, dot(nA, nB) * pk.sA)));
+    a = srfClosest(pk.A, add(X[i], mul(tA, d)), [a.u, a.v]); b = srfClosest(pk.B, add(X[i], mul(tB, d)), [b.u, b.v]); out.push({PA: a.S, PB: b.S, uvA: [a.u, a.v], uvB: [b.u, b.v]}); }
+  const s = mkSurf(loft(out.map(x => polyCrv([x.PA, x.PB])), true, 3), variable ? 'Chanfrein variable' : 'Chanfrein de surfaces');
+  if (d1.trim) { cutOff(pk.A, out.map(x => x.uvA), pk.uvA); cutOff(pk.B, out.map(x => x.uvB), pk.uvB); refresh(pk.A, true); refresh(pk.B, true); }
+  add1(s, `Chanfrein de ${variable ? fmtLen(d1.v) + ' → ' + fmtLen(d2) : fmtLen(d1.v)} mm${d1.trim ? ', surfaces ajustées' : ''}.`); }
+defCmd('FilletSrf', ['CongéSurfaces', 'CongeSurfaces', 'ArrondiSurfaces'], 'Congé de rayon constant entre deux surfaces (bille roulante, arcs exacts), avec ajustement des surfaces', () => filletCmd(false));
+defCmd('VariableFilletSrf', ['CongéVariable', 'CongeVariable'], 'Congé dont le rayon varie d’un bout à l’autre', () => filletCmd(true));
+defCmd('ChamferSrf', ['ChanfreinSurfaces'], 'Chanfrein entre deux surfaces qui se coupent, avec ajustement', () => chamferCmd(false));
+defCmd('VariableChamferSrf', ['ChanfreinVariable'], 'Chanfrein dont la distance varie d’un bout à l’autre', () => chamferCmd(true));
+defCmd('ExtendSrf', ['ProlongerSurface', 'ÉtendreSurface', 'EtendreSurface'], 'Prolonge une surface au-delà d’un bord, dans la continuité exacte de sa forme', async () => {
+  const r = await ask('edgepick', 'Cliquez près du bord à prolonger'); if (!r) return; markEdges([]); const o = r.o, L = await getNumber('Longueur du prolongement', {def: prefs.extSrf ?? .2}); if (L === null || !need(L > 0, 'Longueur positive attendue.')) return; prefs.extSrf = L;
+  const S = extendSrfEdge(o, r.e, L); if (!S) return hint('Bord dégénéré : impossible de prolonger.', 'err'); Object.assign(o, S); refresh(o, true); record(`Surface prolongée de ${fmtLen(L)} mm.`); });
+function fitSrfTol(F, pu, pv, tol, n0 = 4) { let best = null; for (let n = Math.max(n0, pu + 1, pv + 1); n <= 40; n = Math.ceil(n * 1.4)) { const s = fitGrid(F, n, n, Math.min(pu, n - 1), Math.min(pv, n - 1));
+    let dev = 0; for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) { const a = (i + .5) / 17, b = (j + .5) / 17; dev = Math.max(dev, dist(srfPt(s, a, b), F(a, b))); } best = {s, dev, n}; if (dev <= tol) break; } return best; }
+const remapTrims = (o, [u0, u1, v0, v1]) => o.trims?.map(t => ({...t, uv: t.uv.map(([u, v]) => [(u - u0) / (u1 - u0), (v - v0) / (v1 - v0)])}));
+defCmd('OffsetSrf', ['DécalerSurface', 'DecalerSurface', 'SurfaceParallèle', 'Épaisseur'], 'Surface parallèle à distance constante (côté de la normale ; distance négative : de l’autre côté)', async () => {
+  const L = await selectObjs(o => isSrf(o) && !o.dim, 'les surfaces'); if (!L) return; const d = await getNumber('Distance (négative : côté opposé à la normale)', {def: prefs.offSrf ?? .05}); if (d === null || !need(d !== 0, 'Distance nulle.')) return; prefs.offSrf = d;
+  hint('Calcul…'); await tick(); let worst = 0; const out = L.map(o => { const D = srfDom(o), F = (a, b) => { const u = D[0] + (D[1] - D[0]) * a, v = D[2] + (D[3] - D[2]) * b; return add(srfPt(o, u, v), mul(srfN(o, u, v), d)); };
+    const f = fitSrfTol(F, o.pu, o.pv, 1e-5 * (1 + Math.abs(d)), Math.max(o.cv.length, o.cv[0].length)); worst = Math.max(worst, f.dev); const s = copyLook(mkSurf(f.s, 'Décalage'), o); if (o.trims) s.trims = remapTrims(o, D); return s; });
+  addMany(out, `${out.length} surface(s) décalée(s) de ${fmtLen(d)} mm (écart ${fmtLen(worst)} mm).`); });
+defCmd('MergeSrf', ['FusionnerSurfaces', 'Fusionner', 'UnirSurfaces'], 'Fusionne deux surfaces non découpées qui partagent un bord en une seule', async () => {
+  const a = await ask('edgepick', 'Bord commun, côté de la première surface'); if (!a) return; a.c = '#7fd6ff'; markEdges([a]); const b = await ask('edgepick', 'Bord commun, côté de la seconde surface', {not: a.o, keep: a}); markEdges([]); if (!b) return;
+  if (a.o.trims?.length || b.o.trims?.length) return hint('Les surfaces découpées ne se fusionnent pas : utilisez Untrim d’abord.', 'err');
+  const toEnd = (o, e, last) => { let S = surfOf(o); if (e >= 2) S = swapS(S); if ((e % 2 === 1) !== last) S = revU(S); return S; };
+  let A = toEnd(a.o, a.e, true), B = toEnd(b.o, b.e, false); const [, , av0, av1] = srfDom(A), [, , bv0, bv1] = srfDom(B), [, au1] = srfDom(A), [bu0] = srfDom(B);
+  if (dist(srfPt(A, au1, av0), srfPt(B, bu0, bv0)) > dist(srfPt(A, au1, av0), srfPt(B, bu0, bv1))) B = swapS(revU(swapS(B)));
+  const gap = Math.max(...[0, .25, .5, .75, 1].map(t => dist(srfPt(A, au1, av0 + (av1 - av0) * t), srfPt(B, bu0, bv0 + (bv1 - bv0) * t))));
+  const sz = dist(...bboxOf(a.o)) + dist(...bboxOf(b.o)); if (gap > 1e-4 * sz) return hint(`Les bords ne se touchent pas (écart ${fmtLen(gap)} mm) : raccordez-les d’abord (MatchSrf).`, 'err');
+  const nB = B.kv.map(x => (x - B.kv[0]) / (B.kv[B.kv.length - 1] - B.kv[0])), nA = A.kv.map(x => (x - A.kv[0]) / (A.kv[A.kv.length - 1] - A.kv[0]));
+  const exact = A.pu === B.pu && A.pv === B.pv && nA.length === nB.length && nA.every((x, i) => Math.abs(x - nB[i]) < 1e-9) && A.cv[A.cv.length - 1].every((q, j) => dist(q, B.cv[0][j]) < 1e-9 && Math.abs((q[3] ?? 1) - (B.cv[0][j][3] ?? 1)) < 1e-12);
+  let S, how; if (exact) { const sh = au1 - B.ku[0]; S = {pu: A.pu, pv: A.pv, ku: A.ku.slice(0, -1).concat(B.ku.slice(A.pu + 1).map(x => x + sh)), kv: A.kv.slice(), cv: A.cv.concat(B.cv.slice(1)).map(r => r.map(q => q.slice()))}; how = 'exacte'; }
+  else { const [au0] = srfDom(A), [, bu1] = srfDom(B), la = au1 - au0, lb = bu1 - bu0, wA = dist(srfPt(A, au0, (av0 + av1) / 2), srfPt(A, au1, (av0 + av1) / 2)), wB = dist(srfPt(B, bu0, (bv0 + bv1) / 2), srfPt(B, bu1, (bv0 + bv1) / 2)), fa = wA / (wA + wB || 1);
+    const F = (x, y) => x <= fa ? srfPt(A, au0 + la * x / fa, av0 + (av1 - av0) * y) : srfPt(B, bu0 + lb * (x - fa) / (1 - fa), bv0 + (bv1 - bv0) * y), f = fitSrfTol(F, Math.max(A.pu, B.pu), Math.max(A.pv, B.pv), 1e-4 * sz, A.cv.length + B.cv.length);
+    S = f.s; how = `lissée, écart ${fmtLen(f.dev)} mm`; }
+  objs = objs.filter(o => o !== b.o); pointsOn.delete(b.o.id); selObjs = selObjs.filter(id => id !== b.o.id); Object.assign(a.o, {pu: S.pu, pv: S.pv, ku: S.ku, kv: S.kv, cv: S.cv}); refreshAll(); record(`Surfaces fusionnées (${how}).`); });
+defCmd('ExtrudeSrf', ['ExtruderSurface', 'ExtrusionSurface', 'Épaissir'], 'Extrude une surface en solide fermé (dessous, dessus et côtés groupés)', async () => {
+  const L = await selectObjs(o => isSrf(o) && !o.dim, 'les surfaces'); if (!L) return; const F = cpFrame(), c = srfPt(L[0], ...srfDom(L[0]).filter((_, i) => i % 2 === 0));
+  const h = await heightFrom(c, F.n, prefs.extDist); if (h === null || !need(Math.abs(h) > 1e-9, 'Distance nulle.')) return; prefs.extDist = h; const D = mul(F.n, h), out = [];
+  for (const o of L) { const mv = s => ({...surfOf(s), cv: s.cv.map(r => r.map(q => [...add(q, D), q[3] ?? 1]))}), top = copyLook(mkSurf(mv(o), 'Extrusion de surface'), o), bot = copyLook(mkSurf({...surfOf(o), ku: o.ku.slice(), kv: o.kv.slice(), cv: o.cv.map(r => r.map(q => q.slice()))}, 'Extrusion de surface'), o);
+    if (o.trims) { top.trims = o.trims.map(t => ({...t, uv: t.uv.map(q => q.slice())})); bot.trims = o.trims.map(t => ({...t, uv: t.uv.map(q => q.slice())})); }
+    const sides = (o.trims?.length ? borderCrvs(o) : [0, 1, 2, 3].map(e => edgeIso(o, e))).filter(c => crvLength(c, 64) > 1e-9).map(c => copyLook(mkSurf(extrude(c, D), 'Extrusion de surface'), o));
+    out.push(...grp([bot, top, ...sides])); }
+  addMany(out, `${L.length} surface(s) extrudée(s) en solide.`); });
+defCmd('FitSrf', ['AjusterSurface', 'AllégerSurface', 'AllegerSurface', 'SimplifierSurface'], 'Allège une surface : le moins de points de contrôle possible dans la tolérance (surface plus lisse, Class A)', async () => {
+  const L = await selectObjs(o => isSrf(o) && !o.dim, 'les surfaces'); if (!L) return; const t = await getNumber('Tolérance', {def: prefs.fitTol ?? .001}); if (t === null || !need(t > 0, 'Tolérance positive attendue.')) return; prefs.fitTol = t;
+  hint('Calcul…'); await tick(); const msg = [];
+  for (const o of L) { const D = srfDom(o), F = (a, b) => srfPt(o, D[0] + (D[1] - D[0]) * a, D[2] + (D[3] - D[2]) * b), f = fitSrfTol(F, Math.max(3, o.pu), Math.max(3, o.pv), t, 4), before = o.cv.length * o.cv[0].length;
+    if (f.dev <= t && f.n * f.n < before) { const tr = remapTrims(o, D); Object.assign(o, f.s); if (tr) o.trims = tr; refresh(o, true); msg.push(`${before} → ${f.n * f.n} points`); } else msg.push('inchangée'); }
+  record(`Surface(s) ajustée(s) : ${msg.join(', ')}.`); });
+// Unroll: triangle strips laid flat one after the other (exact for developable surfaces), then a surface through them
+function unrollGrid(o, N = 96) { const D = srfDom(o), P = [...Array(N + 1)].map((_, i) => [...Array(N + 1)].map((_, j) => srfPt(o, D[0] + (D[1] - D[0]) * i / N, D[2] + (D[3] - D[2]) * j / N)));
+  const Nm = (i, j) => srfN(o, D[0] + (D[1] - D[0]) * Math.min(i, N - .5) / N, D[2] + (D[3] - D[2]) * Math.min(j, N - .5) / N), Q = P.map(r => r.map(() => null));
+  const place = (i, j, [ia, ja], [ib, jb]) => { const A = Q[ia][ja], B = Q[ib][jb], X = P[i][j], dA = dist(X, P[ia][ja]), dB = dist(X, P[ib][jb]), AB = [B[0] - A[0], B[1] - A[1]], L = Math.hypot(...AB) || 1e-12;
+    const x = (dA * dA - dB * dB + L * L) / (2 * L), y = Math.sqrt(Math.max(0, dA * dA - x * x)), sg = Math.sign(dot(cross(sub(P[ib][jb], P[ia][ja]), sub(X, P[ia][ja])), Nm(i, j))) || 1, ex = [AB[0] / L, AB[1] / L];
+    Q[i][j] = [A[0] + ex[0] * x - ex[1] * y * sg, A[1] + ex[1] * x + ex[0] * y * sg]; };
+  Q[0][0] = [0, 0]; Q[1][0] = [dist(P[1][0], P[0][0]), 0]; place(0, 1, [0, 0], [1, 0]);
+  for (let i = 1; i <= N; i++) { if (i > 1) place(i, 0, [i - 1, 0], [i - 1, 1]); place(i, 1, [i - 1, 1], [i, 0]); }
+  for (let j = 2; j <= N; j++) { place(0, j, [0, j - 1], [1, j - 1]); for (let i = 1; i <= N; i++) place(i, j, [i, j - 1], [i - 1, j]); }
+  let err = 0; for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) err = Math.max(err, Math.abs(Math.hypot(Q[i + 1][j + 1][0] - Q[i][j][0], Q[i + 1][j + 1][1] - Q[i][j][1]) - dist(P[i + 1][j + 1], P[i][j])));
+  return {Q, err, D}; }
+defCmd('UnrollSrf', ['Déplier', 'Deplier', 'DéroulerSurface', 'Développer'], 'Déplie à plat une surface développable (cône, cylindre, surface réglée) pour la découpe dans une tôle', async () => {
+  const L = await selectObjs(o => isSrf(o) && !o.dim, 'les surfaces à déplier'); if (!L) return; hint('Dépliage…'); await tick(); const F = cpFrame(), out = []; let worst = 0, [lo, hi] = bboxOf(L[0]);
+  for (const o of L) { const r = unrollGrid(o), N = r.Q.length - 1, bl = (a, b) => { const x = a * N, y = b * N, i = Math.min(N - 1, Math.floor(x)), j = Math.min(N - 1, Math.floor(y)), s = x - i, t = y - j, q = r.Q;
+      return [0, 1].map(k => (1 - s) * (1 - t) * q[i][j][k] + s * (1 - t) * q[i + 1][j][k] + (1 - s) * t * q[i][j + 1][k] + s * t * q[i + 1][j + 1][k]); };
+    const xs = r.Q.flat().map(q => q[0]), ys = r.Q.flat().map(q => q[1]), base = add(hi, mul(F.e1, .2 * dist(lo, hi) + .1)), x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const W = (a, b) => { const [x, y] = bl(a, b); return add(base, add(mul(F.e1, x - x0), mul(F.e2, y - y0))); }, f = fitSrfTol(W, 3, 3, 1e-5, Math.max(o.cv.length, o.cv[0].length));
+    const s = copyLook(mkSurf(f.s, 'Déplié'), o); if (o.trims) s.trims = remapTrims(o, r.D); out.push(s); worst = Math.max(worst, r.err); }
+  addMany(out, worst > 1e-3 * dist(lo, hi) ? `Déplié, mais la surface n’est pas développable : déformation jusqu’à ${fmtLen(worst)} mm.` : `${out.length} surface(s) dépliée(s) à plat (déformation ${fmtLen(worst)} mm).`); });
+defCmd('ShowEdges', ['MontrerBords', 'BordsLibres', 'BordsNus', 'AfficherBords'], 'Montre en rose les bords libres (non reliés à une autre surface) : les trous et les jours entre surfaces', async () => {
+  const sel = selObjs.map(byId).filter(o => o && isSrf(o)), L = sel.length ? sel : objs.filter(o => isSrf(o) && shown(o) && !o.dim), all = objs.filter(o => isSrf(o) && shown(o) && !o.dim), naked = [];
+  for (const o of L) { const sz = dist(...bboxOf(o)), tol = 1e-4 * (1 + sz); for (let e = 0; e < 4; e++) { const P = [.1, .3, .5, .7, .9].map(t => edgePt(o, e, t)); if (dist(P[0], P[4]) + dist(P[0], P[2]) < 1e-9) continue;
+      const closedSelf = P.every(q => [0, 1, 2, 3].some(f => f !== e && nearestOnEdge(o, f, q).d < tol));
+      if (closedSelf) continue; if (!P.every(q => all.some(b => b !== o && srfClosest(b, q).d < tol))) naked.push({o, e, c: '#ff4fd8'}); } }
+  markEdges(naked); hint(naked.length ? `${naked.length} bord(s) libre(s) en rose.` : 'Aucun bord libre : les surfaces se touchent partout.'); });
 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
