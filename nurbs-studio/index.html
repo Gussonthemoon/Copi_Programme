@@ -2824,8 +2824,8 @@ function submitText(txt, hl) {
     if (q) pickPane = active; return q ? addDrawPt(q) : hint('Point attendu : x,y,z, x,y (plan de construction) ou @dx,dy,dz.', 'err'); }
   if (pending) { const p = pending;
     if (p.kind === 'text') return answer(txt);
-    if (p.kind === 'crvpick') { const q = parsePt(txt), h = q && crvNear3(q); return h ? answer(h) : hint('Cliquez sur une courbe, ou tapez un point x,y,z proche de la courbe.', 'err'); }
     if (p.opts) { const o = p.opts.find(x => x.toLowerCase().startsWith(txt.toLowerCase())); if (o) return answer(o); }
+    if (p.kind === 'crvpick') { const q = parsePt(txt), h = q && crvNear3(q); return h ? answer(h) : hint('Cliquez sur une courbe, ou tapez un point x,y,z proche de la courbe.', 'err'); }
     if (p.kind === 'number') { if (num !== null) return answer(num); const other = findCmd(txt); return other ? runCmd(other.name) : hint('Nombre attendu.', 'err'); }
     if (p.kind === 'edgepick') { const q = parsePt(txt); if (!q) return hint('Cliquez près d’un bord, ou tapez un point x,y,z proche du bord.', 'err');
       // the surface nearest to the point (two surfaces share the edge), then its edge nearest to the point
@@ -3791,12 +3791,7 @@ defCmd('Fillet', ['FilletCrv', 'CongéCourbes', 'CongeCourbes', 'Arrondi', 'Arro
   prefs.filletR = r; prefs.filletJoin = J ? 'oui' : 'non'; prefs.filletTrim = A ? 'oui' : 'non';
   const c1 = await pickCrv('Première courbe (cliquez sur la partie à garder)'); if (!c1) return; const c2 = await pickCrv('Seconde courbe (partie à garder)'); if (!c2) return;
   if (c1.o === c2.o) return hint('Choisissez deux courbes différentes.', 'err');
-  // where the curves meet (or come closest)
-  let t1 = 0, t2 = 0, bd = Infinity; const S = 100, P2 = []; for (let j = 0; j <= S; j++) P2.push(crvAt(c2.o, j / S));
-  for (let i = 0; i <= S; i++) { const p = crvAt(c1.o, i / S); for (let j = 0; j <= S; j++) { const d = dist(p, P2[j]); if (d < bd) { bd = d; t1 = i / S; t2 = j / S; } } }
-  const near = (o, q, t0) => { let t = t0; for (let it = 0; it < 20; it++) { const [C, d1, d2] = crvD2(o, t), g = dot(sub(C, q), d1), h = dot(d1, d1) + dot(sub(C, q), d2); if (Math.abs(h) < 1e-30) break; t = clamp(t - g / h, 0, 1); } return t; };
-  for (let it = 0; it < 12; it++) { t1 = near(c1.o, crvAt(c2.o, t2), t1); t2 = near(c2.o, crvAt(c1.o, t1), t2); }
-  const e1 = crvD2(c1.o, t1)[1], e2 = crvD2(c2.o, t2)[1], s1 = Math.sign(c1.t - t1) || 1, s2 = Math.sign(c2.t - t2) || 1, d1 = norm(mul(e1, s1)), d2 = norm(mul(e2, s2));
+  const {t1, t2, e1, e2, s1, s2, d1, d2} = crvCorner(c1, c2);
   if (r === 0) return finishFillet(c1.o, c2.o, keepPart(c1.o, t1, c1.t), keepPart(c2.o, t2, c2.t), null, J, true, 'Coin vif');
   if (Math.abs(dot(d1, d2)) > .9999) return hint('Courbes parallèles : pas de congé possible.', 'err');
   const N = norm(cross(d1, d2)), side = (e, d) => dot(cross(N, e), d) > 0 ? 1 : -1, sg1 = side(e1, d2), sg2 = side(e2, d1); // offset of each curve towards the other's kept part
@@ -3932,6 +3927,179 @@ function matchCrv(A, endA, B, tB, g, inv, keep) {
   const sB = (tB >= 1 ? -1 : 1) * (inv ? -1 : 1), DB = crvDn(B, tB, g), sp = Nd[1] ? Nd[1][p] * dist(P[n], P[n - 1]) : 0, lam = DB.length > 1 ? sB * Math.max(sp, 1e-9) / Math.max(len(DB[1]), 1e-12) : 0;
   P[n] = DB[0]; for (let k = 1; k <= Math.min(g, p); k++) { let v = mul(DB[k], lam ** k); for (let i = 0; i < k; i++) v = sub(v, mul(P[n - i], Nd[k][p - i])); P[n - k] = mul(v, 1 / Nd[k][p - k]); }
   c.cv = P.map((q, i) => [...q, c.cv[i][3] ?? 1]); return endA ? c : reverseCurve(c); }
+
+/* =================== OUTILS DE COURBES (Rhino) : chanfrein, prolonger, décaler, ajuster, points… =================== */
+const polyCrv = P => ({p: 1, k: polyKnots(P.length), cv: P.map(q => [q[0], q[1], q[2], 1])});
+// Smooth curve through ordered points (least squares, ends kept)
+function fitPts(P, p = 3, n) { const m = P.length; if (m < 2) return null; if (m === 2 || p === 1) return polyCrv(P);
+  n = clamp(Math.round(n || m / 3), Math.min(p + 1, m), Math.min(m, 80)); return lsq(P.map(q => q.slice(0, 3)), chordParams(P), n, Math.min(p, n - 1)); }
+const samples = (c, m) => [...Array(m + 1)].map((_, i) => crvAt(c, i / m));
+const crvDev = (c, P) => P.reduce((d, q) => Math.max(d, dist(crvPt(c, crvClosest(c, q)), q)), 0);
+const isClosedCrv = c => dist(crvAt(c, 0), crvAt(c, 1)) < 1e-6;
+const copyLook = (o, from) => { for (const f of ['layer', 'color', 'colorBy']) if (from[f] !== undefined) o[f] = from[f]; return o; };
+// Best plane through points: centre, axes (largest spread first), normal; line: the points are on a line
+function planeFit(P) { const m = P.length, C = mul(P.reduce((s, q) => add(s, q), [0, 0, 0]), 1 / m), M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const q of P) { const d = sub(q, C); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i][j] += d[i] * d[j]; }
+  const mv = v => [dot(M[0], v), dot(M[1], v), dot(M[2], v)], pw = (v, f) => { for (let i = 0; i < 100; i++) { const w = f(v); if (len(w) < 1e-300) return v; v = norm(w); } return v; };
+  const e1 = pw(norm([.577, .613, .539]), mv), l1 = dot(e1, mv(e1)), perp = norm(cross(e1, Math.abs(e1[0]) < .9 ? [1, 0, 0] : [0, 1, 0]));
+  const e2 = pw(perp, v => { const w = mv(v); return sub(w, mul(e1, dot(e1, w))); }), l2 = dot(e2, mv(e2)), n = norm(cross(e1, e2));
+  return {c: C, e1, e2, n, line: !(l2 > 1e-14 * (l1 + 1e-300)), dev: Math.max(...P.map(q => Math.abs(dot(sub(q, C), n)))), size: Math.sqrt(l1 / m) || 1}; }
+// Normal of the plane of a curve (towards the view's side), or the construction plane's when the curve is straight or not planar
+function crvN(c) { const f = planeFit(samples(c, 64)), cp = cplane().n; if (f.line || f.dev > 1e-6 * (1 + f.size)) return cp; return dot(f.n, cp) < 0 ? mul(f.n, -1) : f.n; }
+// Where two curves meet (or come closest) and the directions of the parts kept, from the points clicked on each
+function crvCorner(c1, c2) { let t1 = 0, t2 = 0, bd = Infinity; const S = 100, P2 = []; for (let j = 0; j <= S; j++) P2.push(crvAt(c2.o, j / S));
+  for (let i = 0; i <= S; i++) { const p = crvAt(c1.o, i / S); for (let j = 0; j <= S; j++) { const d = dist(p, P2[j]); if (d < bd) { bd = d; t1 = i / S; t2 = j / S; } } }
+  const near = (o, q, t0) => { let t = t0; for (let it = 0; it < 20; it++) { const [C, d1, d2] = crvD2(o, t), g = dot(sub(C, q), d1), h = dot(d1, d1) + dot(sub(C, q), d2); if (Math.abs(h) < 1e-30) break; t = clamp(t - g / h, 0, 1); } return t; };
+  for (let it = 0; it < 12; it++) { t1 = near(c1.o, crvAt(c2.o, t2), t1); t2 = near(c2.o, crvAt(c1.o, t1), t2); }
+  const e1 = crvD2(c1.o, t1)[1], e2 = crvD2(c2.o, t2)[1], s1 = Math.sign(c1.t - t1) || 1, s2 = Math.sign(c2.t - t2) || 1;
+  return {t1, t2, e1, e2, s1, s2, d1: norm(mul(e1, s1)), d2: norm(mul(e2, s2)), X: mul(add(crvAt(c1.o, t1), crvAt(c2.o, t2)), .5)}; }
+
+defCmd('ChamferCrv', ['Chanfrein', 'ChanfreinCourbes'], 'Chanfrein entre deux courbes : le coin est coupé par un segment, à une distance donnée sur chaque courbe', async () => {
+  const J = prefs.filletJoin !== 'non', d1 = await getNumber('Distance du chanfrein sur la 1re courbe', {def: prefs.chamD1 ?? .02}); if (d1 === null) return; if (!need(d1 > 0, 'Distance positive attendue.')) return;
+  const d2 = await getNumber('Distance sur la 2e courbe', {def: d1}); if (d2 === null) return; if (!need(d2 > 0, 'Distance positive attendue.')) return; prefs.chamD1 = d1;
+  const c1 = await pickCrv('Première courbe (cliquez sur la partie à garder)'); if (!c1) return; const c2 = await pickCrv('Seconde courbe (partie à garder)'); if (!c2) return;
+  if (c1.o === c2.o) return hint('Choisissez deux courbes différentes.', 'err');
+  const K = crvCorner(c1, c2), at = (o, t0, s, dd) => { let lo = t0, hi = s > 0 ? 1 : 0; if (dist(crvAt(o, hi), K.X) < dd) return null; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (dist(crvAt(o, m), K.X) < dd) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const u1 = at(c1.o, K.t1, K.s1, d1), u2 = at(c2.o, K.t2, K.s2, d2); if (u1 === null || u2 === null) return hint('Courbe trop courte pour ce chanfrein.', 'err');
+  finishFillet(c1.o, c2.o, keepPart(c1.o, u1, c1.t), keepPart(c2.o, u2, c2.t), polyCrv([crvAt(c1.o, u1), crvAt(c2.o, u2)]), J, true, `Chanfrein ${fmtLen(d1)} × ${fmtLen(d2)} mm`, 'Chanfrein'); });
+
+// Extension of a curve past one end (end 1: its end, 0: its start), length L: a line along the tangent, or the curve's last
+// span continued (smooth: same polynomial, so no visible joint)
+function extendCrv(c, end, L, mode) { const C = end ? c : reverseCurve(c), [, b] = dom(C.k, C.p, C.cv.length), [E, D] = crvD(C, b, 1);
+  if (mode === 'Ligne' || C.p === 1) return polyCrv([E, add(E, mul(norm(D), L))]);
+  const n = C.cv.length - 1, p = C.p, ext = u => { const N = ders(n, u, p, 0, C.k)[0]; let x = 0, y = 0, z = 0, w = 0; for (let j = 0; j <= p; j++) { const q = C.cv[n - p + j], W = (q[3] ?? 1) * N[j]; x += q[0] * W; y += q[1] * W; z += q[2] * W; w += W; } return [x / w, y / w, z / w]; };
+  let du = L / Math.max(len(D), 1e-12); for (let it = 0; it < 8; it++) { let l = 0, q0 = E; for (let i = 1; i <= 48; i++) { const q = ext(b + du * i / 48); l += dist(q0, q); q0 = q; } du *= L / (l || 1); }
+  const pts = [...Array(p + 1)].map((_, i) => ext(b + du * i / p)); return interp(pts, p, pts.map((_, i) => i / p)); }
+defCmd('Extend', ['Prolonger', 'ExtendCrv', 'Allonger'], 'Prolonge des courbes jusqu’à une courbe limite, ou d’une longueur : en ligne, ou en continuant la courbe (lisse)', async () => {
+  let mode = prefs.extMode || 'Lisse', lim;
+  for (;;) { lim = await ask('crvpick', `Courbe limite, ou Entrée pour prolonger d’une longueur (Type=${mode})`, {optional: true, opts: ['Type']}); if (!lim) return;
+    if (lim === 'Type') { mode = mode === 'Lisse' ? 'Ligne' : 'Lisse'; prefs.extMode = mode; continue; } break; }
+  let L = null; if (lim === 'enter') { lim = null; L = await getNumber('Longueur de prolongement', {def: prefs.extL ?? .1}); if (L === null) return; if (!need(L > 0, 'Longueur positive attendue.')) return; prefs.extL = L; }
+  for (let n = 0; ; n++) { const a = await ask('crvpick', n ? 'Autre courbe à prolonger (près du bout), Entrée pour terminer' : 'Courbe à prolonger (cliquez près du bout)', {optional: true}); if (!a || a === 'enter') return;
+    if (lim && a.o === lim.o) { hint('Choisissez une autre courbe que la limite.', 'err'); continue; }
+    const end = a.t > .5 ? 1 : 0; let ext;
+    if (lim) { const E = crvAt(a.o, end), Lg = 1.5 * Math.max(...samples(lim.o, 64).map(q => dist(q, E))), e0 = extendCrv(a.o, end, Lg, mode), m = crvMeet(e0, lim.o);
+      if (m.d > 1e-6 * (1 + Lg) || m.s < 1e-9) { hint('Le prolongement n’atteint pas la courbe limite.', 'err'); continue; } ext = splitCrvAt(e0, [m.s])[0]; }
+    else ext = extendCrv(a.o, end, L, mode);
+    const r = joinCurves([a.o, ext], 1e-6); if (!r) { hint('Prolongement impossible.', 'err'); continue; } Object.assign(a.o, r.c); refresh(a.o, true); record(`Courbe prolongée (${mode === 'Lisse' ? 'lisse' : 'en ligne'}).`); } });
+
+// Offset in the plane of normal N: d > 0 towards N × tangent. Polylines exactly (mitred corners), other curves fitted.
+function offsetCrv(c, d, N) {
+  if (c.p === 1) { const P = c.cv.map(q => q.slice(0, 3)), m = P.length, cl = dist(P[0], P[m - 1]) < 1e-9, nr = i => norm(cross(N, sub(P[i + 1], P[i])));
+    return polyCrv(P.map((q, i) => { const a = i > 0 ? nr(i - 1) : cl ? nr(m - 2) : null, b = i < m - 1 ? nr(i) : cl ? nr(0) : null;
+      if (!a) return add(q, mul(b, d)); if (!b) return add(q, mul(a, d)); const f = 1 + dot(a, b); return f < 1e-6 ? add(q, mul(a, d)) : add(q, mul(add(a, b), d / f)); })); }
+  const [a, b] = dom(c.k, c.p, c.cv.length), m = clamp(c.cv.length * 12, 120, 800), P = [];
+  for (let i = 0; i <= m; i++) { const [C, D] = crvD(c, a + (b - a) * i / m, 1); P.push(add(C, mul(norm(cross(N, D)), d))); }
+  const p = Math.max(c.p, 3); let r = null; for (let n = Math.max(c.cv.length, p + 1); n <= 200; n = Math.ceil(n * 1.5)) { r = lsq(P, chordParams(P), Math.min(n, P.length), p); if (crvDev(r, P.filter((_, i) => i % 6 === 0)) < 1e-5 * (1 + Math.abs(d))) break; }
+  return r; }
+const offSide = (o, q, N) => { const t = crvClosest(o, q), [C, D] = crvD(o, t, 1); return Math.sign(dot(sub(q, C), cross(N, D))) || 1; };
+defCmd('Offset', ['Décaler', 'Decaler', 'OffsetCrv', 'OffsetMultiple', 'Parallèle'], 'Courbe parallèle dans son plan : distance, côté cliqué, une ou plusieurs copies', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à décaler'); if (!L) return; let cnt = prefs.offN ?? 1, d;
+  for (;;) { const v = await getNumber(`Distance de décalage (Nombre=${cnt})`, {def: prefs.offD ?? .01, opts: ['Nombre']}); if (v === null) return;
+    if (v === 'Nombre') { const k = await getNumber('Nombre de copies', {def: cnt}); if (k === null) return; cnt = clamp(Math.round(k), 1, 50); continue; }
+    if (!(v > 0)) { hint('Distance positive attendue.', 'err'); continue; } d = v; break; }
+  prefs.offD = d; prefs.offN = cnt; const N0 = crvN(L[0]);
+  const q = await getPoint('Côté du décalage (cliquez de ce côté)', {preview: q => { const s = offSide(L[0], q, N0), o = L[0], [a, b] = dom(o.k, o.p, o.cv.length);
+    return [...Array(81)].map((_, i) => { const [C, D] = crvD(o, a + (b - a) * i / 80, 1); return add(C, mul(norm(cross(N0, D)), s * d)); }); }}); if (!q) return;
+  const out = []; for (const o of L) { const N = crvN(o), s = offSide(o, q, N); for (let k = 1; k <= cnt; k++) out.push(copyLook(mkCurve(offsetCrv(o, s * d * k, N), o.name + ' décalée'), o)); }
+  addMany(out, `${out.length} courbe(s) décalée(s) de ${fmtLen(d)} mm.`); });
+
+// Polyline within a tolerance of the curve (recursive halving)
+function adaptivePoly(c, tol) { const P = [crvAt(c, 0)];
+  const seg = (t0, t1, A, B, dep) => { const tm = (t0 + t1) / 2, M = crvAt(c, tm), ch = sub(B, A), l2 = dot(ch, ch) || 1e-30;
+    const dev = q => len(sub(sub(q, A), mul(ch, dot(sub(q, A), ch) / l2))), e = Math.max(dev(M), dev(crvAt(c, t0 + (t1 - t0) / 4)), dev(crvAt(c, t0 + 3 * (t1 - t0) / 4)));
+    if (e > tol && dep < 16) { seg(t0, tm, A, M, dep + 1); seg(tm, t1, M, B, dep + 1); } else P.push(B); };
+  for (let i = 0; i < 8; i++) seg(i / 8, (i + 1) / 8, crvAt(c, i / 8), crvAt(c, (i + 1) / 8), 0); return P; }
+defCmd('Convert', ['Convertir', 'ToPolyline', 'EnPolyligne'], 'Convertit des courbes en polylignes, dans une tolérance', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes à convertir'); if (!L) return; const tol = await getNumber('Écart maximal à la courbe (m)', {def: prefs.convTol ?? .0005}); if (tol === null) return; if (!need(tol > 0, 'Tolérance positive attendue.')) return; prefs.convTol = tol;
+  let n = 0; for (const o of L) { const P = adaptivePoly(o, tol); n += P.length - 1; Object.assign(o, polyCrv(P)); refresh(o, true); } selCV.clear(); record(`${L.length} courbe(s) convertie(s) en polylignes (${n} segments).`); });
+defCmd('CrvSeam', ['Couture', 'DépartCourbe', 'AjusterCouture'], 'Déplace le point de départ (la couture) d’une courbe fermée au point cliqué', async () => {
+  const h = await pickCrv('Courbe fermée : cliquez le nouveau point de départ'); if (!h) return; if (!isClosedCrv(h.o)) return hint('La courbe doit être fermée.', 'err');
+  if (h.t < 1e-6 || h.t > 1 - 1e-6) return hint('C’est déjà le point de départ.');
+  const [a, b] = dom(h.o.k, h.o.p, h.o.cv.length), [A, B] = splitCrvAt(h.o, [a + (b - a) * h.t]), r = joinCurves([B, A], 1e-6); if (!r) return hint('Couture impossible.', 'err');
+  Object.assign(h.o, r.c); selCV.clear(); refresh(h.o, true); record('Couture déplacée.'); });
+
+// Neighbour averaging of control points (curves: along the curve; surfaces: the 4 neighbours), ends and borders kept
+function smoothObj(o, f, keys) { const pick = (i, j) => !keys || keys.has(key(o.id, i, j));
+  if (isCrv(o)) { const P = o.cv.map(q => q.slice()), n = P.length; for (let i = 1; i < n - 1; i++) if (pick(i, 0)) { const m = mul(add(P[i - 1], P[i + 1]), .5); o.cv[i] = [...lerp(P[i], m, f), P[i][3]]; } return; }
+  const P = o.cv.map(r => r.map(q => q.slice())), nu = P.length, nv = P[0].length;
+  for (let i = 1; i < nu - 1; i++) for (let j = 1; j < nv - 1; j++) if (pick(i, j)) { const m = mul(add(add(P[i - 1][j], P[i + 1][j]), add(P[i][j - 1], P[i][j + 1])), .25); o.cv[i][j] = [...lerp(P[i][j], m, f), P[i][j][3]]; } }
+defCmd('Smooth', ['Lisser', 'LissagePoints'], 'Lisse les points de contrôle sélectionnés (ou tous ceux des objets) : chacun se rapproche de la moyenne de ses voisins', async () => {
+  const t = await xformTargets('les objets à lisser'); if (!t) return; const f = await getNumber('Facteur de lissage (0 à 1)', {def: prefs.smoothF ?? .3}); if (f === null) return; prefs.smoothF = clamp(f, 0, 1);
+  const keys = t.cvs ? new Set(selCV) : null, L = t.cvs ? [...new Set([...selCV].map(s => byId(+s.split('|')[0])))].filter(Boolean) : t.objs;
+  for (const o of L) { smoothObj(o, prefs.smoothF, keys); refresh(o); } record(`Lissé (facteur ${fmtNum(prefs.smoothF)}).`); });
+defCmd('FitCrv', ['AjusterCourbe', 'FitCurve', 'Simplifier'], 'Reconstruit les courbes avec le moins de points possible dans une tolérance : plus légères, plus lisses', async () => {
+  const L = await selectObjs(isGeoCrv, 'les courbes'); if (!L) return; const tol = await getNumber('Tolérance (m)', {def: prefs.fitTol ?? .0002}); if (tol === null) return; if (!need(tol > 0, 'Tolérance positive attendue.')) return; prefs.fitTol = tol;
+  const msg = []; for (const o of L) { const P = samples(o, 400), p = Math.max(3, Math.min(o.p, 5)), chk = P.filter((_, i) => i % 5 === 0); let r = null, dev = Infinity;
+    for (let n = p + 1; n <= 120; n = Math.max(n + 1, Math.ceil(n * 1.2))) { r = lsq(P, chordParams(P), n, p); dev = crvDev(r, chk); if (dev <= tol) break; }
+    msg.push(`${o.cv.length} → ${r.cv.length} points`); Object.assign(o, r); refresh(o, true); }
+  selCV.clear(); record(`Courbe(s) ajustée(s) : ${msg.join(', ')}.`); });
+defCmd('ChangeDegree', ['ChangerDegré', 'ChangerDegre', 'Degré'], 'Change le degré des courbes et des surfaces (forme conservée au plus près)', async () => {
+  const L = await selectObjs(() => true, 'les courbes ou surfaces'); if (!L) return; const o0 = L[0], d = await getNumber('Nouveau degré (1 à 7)', {def: isCrv(o0) ? o0.p : o0.pu}); if (d === null) return; const p = clamp(Math.round(d), 1, 7);
+  for (const o of L) { if (isCrv(o)) { const sp = new Set(o.k.slice(o.p + 1, o.cv.length)).size + 1; Object.assign(o, p === 1 ? polyCrv(samples(o, Math.max(o.cv.length, 8))) : refitCurve(o, Math.max(p + 1, o.cv.length + Math.max(0, p - o.p) * sp), p)); }
+    else { const su = new Set(o.ku.slice(o.pu + 1, o.cv.length)).size + 1, sv = new Set(o.kv.slice(o.pv + 1, o.cv[0].length)).size + 1;
+      Object.assign(o, refitSurf(o, Math.max(p + 1, o.cv.length + Math.max(0, p - o.pu) * su), Math.max(p + 1, o.cv[0].length + Math.max(0, p - o.pv) * sv), p, p)); }
+    refresh(o, true); }
+  selCV.clear(); record(`Degré ${p}.`); });
+// Fairing: fourth differences of the control polygon reduced, each control point kept within tol of where it was, so the
+// curve never moves by more than tol (a point of the curve is a weighted average of control points)
+defCmd('Fair', ['Adoucir', 'Fairing', 'Harmoniser'], 'Adoucit les courbes (courbure plus régulière) sans s’écarter de plus que la tolérance ; les bouts et leurs tangentes restent', async () => {
+  const L = await selectObjs(o => isGeoCrv(o) && o.p >= 2, 'les courbes (degré 2 ou plus)'); if (!L) return; const tol = await getNumber('Écart maximal (m)', {def: prefs.fairTol ?? .0005}); if (tol === null) return; prefs.fairTol = tol;
+  for (const o of L) { if (o.cv.length < 7) Object.assign(o, refitCurve(o, 8, Math.max(o.p, 3)));
+    const P0 = o.cv.map(q => q.slice(0, 3)), P = P0.map(q => q.slice()), n = P.length;
+    for (let it = 0; it < 400; it++) for (let i = 2; i < n - 2; i++) { const d4 = add(add(P[i - 2], P[i + 2]), add(mul(add(P[i - 1], P[i + 1]), -4), mul(P[i], 6))); let q = sub(P[i], mul(d4, .06)); const dv = sub(q, P0[i]), l = len(dv); if (l > tol) q = add(P0[i], mul(dv, tol / l)); P[i] = q; }
+    o.cv = P.map((q, i) => [...q, o.cv[i][3] ?? 1]); refresh(o, true); }
+  record(`Courbe(s) adoucie(s), écart ≤ ${fmtLen(tol)} mm.`); });
+defCmd('SetPt', ['AlignerPoints', 'AlignerPts', 'SetPoints'], 'Aligne les points de contrôle sélectionnés (ou ceux des objets) sur la coordonnée X, Y ou Z d’un point', async () => {
+  const t = await xformTargets('les objets dont aligner les points'); if (!t) return; const ax = await getOpt('Aligner selon', ['X', 'Y', 'Z', 'XY', 'XZ', 'YZ'], prefs.setPtAx || 'Z'); if (!ax) return; prefs.setPtAx = ax;
+  const q = await getPoint(`Position : les points prennent sa coordonnée ${ax}`); if (!q) return;
+  applyX(t, P => P.slice(0, 3).map((x, i) => ax.includes('XYZ'[i]) ? q[i] : x)); record(`Points alignés en ${ax}.`); });
+defCmd('CloseCrv', ['FermerCourbe', 'Fermer'], 'Ferme les courbes ouvertes : le bout rejoint le départ si l’écart est petit, sinon un segment est ajouté', async () => {
+  const L = await selectObjs(o => isGeoCrv(o) && !isClosedCrv(o), 'les courbes ouvertes'); if (!L) return; let seg = 0;
+  for (const o of L) { const g = dist(crvAt(o, 0), crvAt(o, 1)); if (g < .02 * crvLength(o)) o.cv[o.cv.length - 1] = [...o.cv[0].slice(0, 3), o.cv[o.cv.length - 1][3] ?? 1];
+    else { const r = joinCurves([o, polyCrv([crvAt(o, 1), crvAt(o, 0)])], 1e-6); if (r) { Object.assign(o, r.c); seg++; } } refresh(o, true); }
+  record(`${L.length} courbe(s) fermée(s)${seg ? ` (${seg} par un segment)` : ''}.`); });
+// Knot insertion at u, the span chosen as the last knot <= u (works at existing knots and past a periodic seam)
+function insAt(c, u) { const U = c.k, p = c.p, n = c.cv.length - 1; let k = p; for (let i = p; i <= n; i++) if (U[i] <= u) k = i;
+  const H = c.cv.map(q => { const w = q[3] ?? 1; return [q[0] * w, q[1] * w, q[2] * w, w]; }), Q = [];
+  for (let i = 0; i <= n + 1; i++) { if (i <= k - p) Q.push(H[i]); else if (i >= k + 1) Q.push(H[i - 1]); else { const den = U[i + p] - U[i], a = den > 0 ? (u - U[i]) / den : 0; Q.push(H[i].map((x, d) => a * x + (1 - a) * H[i - 1][d])); } }
+  return {p, k: [...U.slice(0, k + 1), u, ...U.slice(k + 1)], cv: Q.map(q => [q[0] / q[3], q[1] / q[3], q[2] / q[3], q[3]])}; }
+// Smooth closed curve fitted to a closed curve: a uniform periodic cubic (no kink at the seam), then clamped exactly at the seam
+function periodicFit(c, n, p = 3) { const m = Math.max(8 * n, 160), Q = samples(c, m).slice(0, m), T = chordParams([...Q, Q[0]]).slice(0, m);
+  const K = [...Array(n + 2 * p + 1)].map((_, i) => (i - p) / n), NN = n + p, A = Array.from({length: n}, () => Array(n).fill(0)), B = Array.from({length: n}, () => [0, 0, 0]);
+  for (let s = 0; s < m; s++) { const row = basisRow(NN, p, K, T[s]), r = Array(n).fill(0); row.forEach((x, j) => r[j % n] += x);
+    for (let i = 0; i < n; i++) { if (!r[i]) continue; for (let j = 0; j < n; j++) A[i][j] += r[i] * r[j]; for (let d = 0; d < 3; d++) B[i][d] += r[i] * Q[s][d]; } }
+  const X = solve(A, B); let cur = {p, k: K, cv: [...Array(NN)].map((_, i) => [...X[i % n], 1])};
+  for (const u of [0, 1]) for (let r = 1; r < p; r++) cur = insAt(cur, u);
+  const a = cur.k.indexOf(0), z = cur.k.lastIndexOf(1); return {p, k: [0, ...cur.k.slice(a, z + 1), 1], cv: cur.cv.slice(a - 1, z + 1 - p)}; }
+defCmd('MakePeriodic', ['Périodique', 'Periodique', 'LisserCouture'], 'Rend une courbe fermée lisse à sa couture (aucun angle au point de départ)', async () => {
+  const L = await selectObjs(o => isGeoCrv(o) && isClosedCrv(o), 'les courbes fermées'); if (!L) return;
+  for (const o of L) { Object.assign(o, periodicFit(o, clamp(o.cv.length, 6, 60), 3)); refresh(o, true); } selCV.clear(); record(`${L.length} courbe(s) rendue(s) lisse(s) à la couture.`); });
+defCmd('InsertControlPoint', ['AjouterPoint', 'InsérerPoint', 'InsertEditPoint'], 'Ajoute un point de contrôle là où l’on clique sur une courbe (forme inchangée)', async () => {
+  for (let n = 0; ; n++) { const h = await ask('crvpick', 'Cliquez sur la courbe où ajouter un point' + (n ? ' (Entrée pour terminer)' : ''), {optional: true}); if (!h || h === 'enter') return;
+    const o = h.o, [a, b] = dom(o.k, o.p, o.cv.length), u = a + (b - a) * h.t; if (!(u > a + 1e-9 && u < b - 1e-9)) { hint('Cliquez entre les bouts.', 'err'); continue; }
+    Object.assign(o, insAt(o, u)); pointsOn.add(o.id); refresh(o, true); record('Point de contrôle ajouté.'); } });
+defCmd('InsertKink', ['InsérerAngle', 'Angle vif', 'AngleVif'], 'Insère un point d’angle sur une courbe : la courbe y passe par un point de contrôle que l’on peut déplacer pour former un angle', async () => {
+  const h = await pickCrv('Cliquez sur la courbe où insérer l’angle'); if (!h) return; let o = h.o; const [a, b] = dom(o.k, o.p, o.cv.length), u = a + (b - a) * h.t; if (!(u > a + 1e-9 && u < b - 1e-9)) return hint('Cliquez entre les bouts.', 'err');
+  let c = {p: o.p, k: o.k, cv: o.cv}; const have = c.k.filter(x => Math.abs(x - u) < 1e-12).length; for (let r = have; r < o.p; r++) c = insAt(c, u);
+  Object.assign(o, c); const C = crvAt(o, h.t), i = o.cv.findIndex(q => dist(q, C) < 1e-7); pointsOn.add(o.id); selCV.clear(); if (i >= 0) selCV.add(key(o.id, i, 0)); refresh(o, true); ui(); record('Point d’angle inséré : déplacez-le pour former l’angle.'); });
+defCmd('RemoveControlPoint', ['RetirerPoint', 'SupprimerPoint'], 'Retire les points de contrôle sélectionnés des courbes (ou celui le plus proche du clic)', async () => {
+  let ks = [...selCV].filter(s => { const o = byId(+s.split('|')[0]); return o && isCrv(o); });
+  if (!ks.length) { const h = await pickCrv('Cliquez près du point de contrôle à retirer'); if (!h) return; let bi = 0, bd = Infinity; h.o.cv.forEach((q, i) => { const d = dist(q, h.q); if (d < bd) { bd = d; bi = i; } }); ks = [key(h.o.id, bi, 0)]; }
+  const by = new Map(); for (const s of ks) { const [id, i] = s.split('|').map(Number); if (!by.has(id)) by.set(id, new Set()); by.get(id).add(i); }
+  for (const [id, I] of by) { const o = byId(id), cv = o.cv.filter((_, i) => !I.has(i)); if (cv.length < 2) { hint('Il faut garder au moins 2 points.', 'err'); continue; } const p = Math.min(o.p, cv.length - 1); Object.assign(o, {p, k: knotsClamped(cv.length, p), cv}); refresh(o, true); }
+  selCV.clear(); ui(); record(`${ks.length} point(s) retiré(s).`); });
+defCmd('RemoveKnot', ['RetirerNœud', 'RetirerNoeud', 'SupprimerNœud'], 'Retire une rangée de points (un nœud) des courbes ou surfaces, forme ajustée au plus près', async () => {
+  const L = await selectObjs(() => true, 'les courbes ou surfaces'); if (!L) return; const d = L.some(isSrf) ? await getOpt('Direction pour les surfaces', ['U', 'V'], 'U') : 'U'; if (!d) return;
+  for (const o of L) { if (isCrv(o)) { if (o.cv.length > Math.max(2, o.p + 1)) Object.assign(o, refitCurve(o, o.cv.length - 1, o.p)); }
+    else { const nu = o.cv.length - (d === 'U' ? 1 : 0), nv = o.cv[0].length - (d === 'V' ? 1 : 0); if (nu > o.pu && nv > o.pv) Object.assign(o, refitSurf(o, nu, nv, o.pu, o.pv)); }
+    refresh(o, true); }
+  selCV.clear(); record('Nœud retiré.'); });
+defCmd('TweenCurves', ['CourbesIntermédiaires', 'Intercaler', 'Interpoler courbes'], 'Courbes intermédiaires entre deux courbes : une transition régulière de l’une à l’autre', async () => {
+  const L = await selectObjs(isGeoCrv, 'deux courbes', 2); if (!L) return; const k = await getNumber('Nombre de courbes intermédiaires', {def: prefs.tweenN ?? 3}); if (k === null) return; const N = clamp(Math.round(k), 1, 100); prefs.tweenN = N;
+  const [A, B] = compat(orientChain([L[0], L[1]])), out = [];
+  for (let i = 1; i <= N; i++) { const f = i / (N + 1); out.push(copyLook(mkCurve({p: A.p, k: A.k.slice(), cv: A.cv.map((q, j) => [...lerp(q, B.cv[j], f), (q[3] ?? 1) + ((B.cv[j][3] ?? 1) - (q[3] ?? 1)) * f])}, 'Intermédiaire'), L[0])); }
+  addMany(out, `${N} courbe(s) intermédiaire(s).`); });
 
 /* =================== GUMBALL (Rhino-style move gizmo) =================== */
 // Drawn over everything at the centre of the selection (objects, or control points when some are selected), in every view.
