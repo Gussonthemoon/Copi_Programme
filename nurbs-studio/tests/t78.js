@@ -25,16 +25,18 @@ await type('Curve');await type('0,0,0');await type('1,0.5,0');await type('2,0,0'
 await type('Curve');await type('-2,1,0');await type('-1.5,1.4,0');await type('-1,0.6,0');await type('-0.5,0.5,0');await pg.keyboard.press('Enter');await W(150);
 g=await geo();const [B,A]=g;
 await type('MatchCrv');await type('-0.5,0.5,0');await type('0,0,0');await W(150);
-ok(await ev(()=>document.querySelectorAll('#opts input[type=radio]').length===5),'MatchCrv dialog: G0..G4');
-await pg.click('#opts input[name=g0][value="2"]');await pg.keyboard.press('Enter');await W(200);h=await T.hint();console.log(h);
-const m=await ev(([ia,ib])=>{const a=__t.objs.find(o=>o.id===ia),b=__t.objs.find(o=>o.id===ib),[Pa,a1,a2]=__t.crvD2(a,1),[Pb,b1,b2]=__t.crvD2(b,0),n=v=>Math.hypot(...v),u=v=>v.map(x=>x/n(v));
-  const ka=__t.curvVec(a1,a2),kb=__t.curvVec(b1,b2);return {g0:n(Pa.map((x,i)=>x-Pb[i])),g1:n(u(a1).map((x,i)=>x-u(b1)[i])),ka,kb,g2:n(ka.map((x,i)=>x-kb[i])),start:__t.crvAt(a,0).slice(0,3)};},[A.id,B.id]);console.log(JSON.stringify(m));
+ok(await ev(()=>document.querySelectorAll('#opts input[type=radio]').length===10),'MatchCrv dialog: G0..G4 on each side');
+await pg.click('#opts input[name=g0][value="2"]');await pg.click('#opts input[name=g1][value="2"]');await pg.keyboard.press('Enter');await W(200);h=await T.hint();console.log(h);
+// the new curve (point 1 = the end of A, point 2 = the start of B): G2 to B; A itself unchanged
+const m=await ev(([ia,ib])=>{const a=__t.objs[__t.objs.length-1],a0=__t.objs.find(o=>o.id===ia),b=__t.objs.find(o=>o.id===ib),[Pa,a1,a2]=__t.crvD2(a,1),[Pb,b1,b2]=__t.crvD2(b,0),n=v=>Math.hypot(...v),u=v=>v.map(x=>x/n(v));
+  const ka=__t.curvVec(a1,a2),kb=__t.curvVec(b1,b2);return {g0:n(Pa.map((x,i)=>x-Pb[i])),g1:n(u(a1).map((x,i)=>x-u(b1)[i])),ka,kb,g2:n(ka.map((x,i)=>x-kb[i])),start:__t.crvAt(a0,0).slice(0,3)};},[A.id,B.id]);console.log(JSON.stringify(m));
 ok(m.g0<1e-9&&m.g1<1e-6&&m.g2<1e-4*(1+Math.hypot(...m.kb)),'MatchCrv G2: position, tangent and curvature match');ok(near(m.start,[-2,1,0]),'MatchCrv: the other end stays');
 // MatchCrv G4: derivatives up to 4 equal (same speed, so C4)
-await type('Undo');await W(100);await type('MatchCrv');await type('-0.5,0.5,0');await type('0,0,0');await W(150);await pg.click('#opts input[name=g0][value="4"]');await pg.click('#dok');await W(200);
-const m4=await ev(([ia,ib])=>{const a=__t.objs.find(o=>o.id===ia),b=__t.objs.find(o=>o.id===ib),n=v=>Math.hypot(...v),DA=__t.crvDn(a,1,4),DB=__t.crvDn(b,0,4),s=n(DA[1])/n(DB[1]);
+await type('Undo');await W(100);await type('MatchCrv');await type('-0.5,0.5,0');await type('0,0,0');await W(150);await pg.click('#opts input[name=g0][value="4"]');await pg.click('#opts input[name=g1][value="4"]');await pg.click('#dok');await W(200);
+const m4=await ev(([ia,ib])=>{const a=__t.objs[__t.objs.length-1],b=__t.objs.find(o=>o.id===ib),n=v=>Math.hypot(...v),DA=__t.crvDn(a,1,4),DB=__t.crvDn(b,0,4),s=n(DA[1])/n(DB[1]);
   return {p:a.p,e:[1,2,3,4].map(k=>n(DA[k].map((x,i)=>x-DB[k][i]*s**k))/Math.max(n(DA[k]),1e-6))};},[A.id,B.id]);console.log(JSON.stringify(m4));ok(m4.p>=4&&m4.e.every(x=>x<1e-5),'MatchCrv G4: derivatives 1-4 continue those of the target');
 await type('Undo');await W(100);await type('MatchCrv');await type('-0.5,0.5,0');await type('0,0,0');await W(100);await pg.click('#opts input[name=g0][value="2"]');await pg.keyboard.press('Enter');await W(200);
+await type('Undo');await W(100); // back to the two curves
 // BlendCrv: Rhino-style dialog, G2 / G1, a handle dragged in the view
 await type('SelNone');await type('BlendCrv');await type('3,1,0');await type('-2,1,0');await W(200);
 const vis=await ev(()=>document.querySelector('#opts').classList.contains('show')&&!!document.querySelector('#binv1'));ok(vis,'BlendCrv dialog shown');

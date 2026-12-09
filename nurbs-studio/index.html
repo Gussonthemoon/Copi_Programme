@@ -3904,7 +3904,10 @@ const hdlG = new T.Group(); hdlG.renderOrder = 22; helpers.add(hdlG);
 const lblTex = new Map(), lblSprite = t => { if (!lblTex.has(t)) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
     g.fillStyle = '#111'; g.beginPath(); g.arc(32, 32, 26, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, 32, 34);
     const tx = new T.CanvasTexture(c); tx.encoding = T.sRGBEncoding; lblTex.set(t, tx); }
-  const s = new T.Sprite(new T.SpriteMaterial({map: lblTex.get(t), depthTest: false, sizeAttenuation: false})); s.scale.set(.045, .045, 1); s.center.set(1.25, 1.1); s.renderOrder = 23; return s; };
+  const s = new T.Sprite(new T.SpriteMaterial({map: lblTex.get(t), depthTest: false, sizeAttenuation: false})); s.scale.set(.045, .045, 1); s.center.set(1.25, 1.1); s.renderOrder = 23;
+  // same size on screen in every view: a parallel view does not shrink sprites with distance, so its scale follows the view's height
+  s.onBeforeRender = (r, sc, cam) => { const k = cam.isOrthographicCamera ? .045 * (cam.top - cam.bottom) / cam.zoom / 2 : .045; if (s.scale.x !== k) { s.scale.set(k, k, 1); s.updateMatrixWorld(); } };
+  return s; };
 function drawHandles() { for (const c of hdlG.children.slice()) { hdlG.remove(c); c.geometry?.dispose(); if (!(c.material.map && lblTex.has(c.material.map))) c.material.dispose(); }
   if (hdl) { const H = hdl.view(), V = q => new T.Vector3(...q), lay = o => { o.renderOrder = 22; hdlG.add(o); };
     if (H.crv?.length > 1) lay(new T.Line(new T.BufferGeometry().setFromPoints(H.crv.map(V)), new T.LineBasicMaterial({color: 0xffffff, depthTest: false})));
@@ -3937,6 +3940,19 @@ function dialog(title, body, wire) { opts.innerHTML = `<button type="button" cla
   opts.classList.add('show'); $('#oclose').onclick = $('#dno').onclick = () => answer(null); $('#dok').onclick = () => answer('ok'); wire(); cardDodge(); cardGrab();
   return ask('dialog', title + ' : réglez, glissez les points dans la vue, puis Entrée ou Accepter', {def: 'ok'}).then(r => { closeCard(); hdl = null; hDrag = null; drawHandles(); return r; }); }
 
+// The live handles of a blend (Rhino's blend adjustment): points 1 and 2 slide along their curves (Osnap: ends, middle), the
+// handles on the dotted tangents set each side's bulge; S: {tA, tB, sA, sB, gA, gB, bA, bB, comb}, make(): the blend
+function blendHandles(oA, oB, S, make, onEnd) { return {view() { const c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3)), kA = S.gA, kB = S.gB, Cq = []; for (let i = 0; i <= 100; i++) Cq.push(crvAt(c, i / 100));
+      const pts = [P[0], ...P.slice(1, kA + 1), P[n], ...P.slice(n - kB, n).reverse()], lines = [];
+      for (let i = 0; i < kA; i++) lines.push([P[i], P[i + 1]]); for (let i = 0; i < kB; i++) lines.push([P[n - i], P[n - i - 1]]);
+      this.map = [['A', 0], ...P.slice(1, kA + 1).map((_, i) => ['A', i + 1]), ['B', 0], ...P.slice(n - kB, n).map((_, i) => ['B', i + 1])];
+      return {pts, lines, crv: Cq, comb: S.comb ? combLines(c) : null, labels: [{q: P[0], t: '1'}, {q: P[n], t: '2'}]}; },
+    move(i, p, e) { const [side, k] = this.map[i], c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3));
+      if (!k) { const o = side === 'A' ? oA : oB, sn = crvSnapT(o, crvScreenT(o, p, e), p, e, true); if (side === 'A') S.tA = sn.t; else S.tB = sn.t; onEnd?.(side); penTip(e, `Point ${side === 'A' ? 1 : 2} · ${sn.snap || 'SurCourbe'}`); }
+      else { const P0 = side === 'A' ? P[0] : P[n], Pk = side === 'A' ? P[k] : P[n - k], D = norm(sub(side === 'A' ? P[1] : P[n - 1], P0)), s0 = dot(sub(Pk, P0), D), s1 = rayLineS(p, e, P0, D);
+        if (s0 > 1e-12 && s1 > 1e-9) { const f = Math.pow(s1 / s0, 1 / k); if (side === 'A') S.bA = clamp(S.bA * f, .02, 20); else S.bB = clamp(S.bB * f, .02, 20); }
+        penTip(e, `Galbe ${side === 'A' ? 1 : 2} · SurLigne (tangente) · ×${fx(side === 'A' ? S.bA : S.bB, 2)}`); } },
+    up() { penTip(null); }}; }
 defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord', 'AjusterRaccord'], 'Courbe de raccord entre deux courbes, réglable comme dans Rhino : continuité G0 à G4 de chaque côté, points glissés dans la vue', async () => {
   const endOf = h => crvAt(h.o, h.t > .5 ? 1 : 0).slice(0, 3);
   const a = await pickCrv('Point 1 : première courbe, cliquez près du bout à raccorder', {snap: false, mark: h => ({q: endOf(h), t: '1'})}); if (!a) return;
@@ -3945,17 +3961,7 @@ defCmd('BlendCrv', ['CourbeRaccord', 'RaccordCourbe', 'Blend2', 'CourbeDeRaccord
   const S = {tA: a.t > .5 ? 1 : 0, tB: b.t > .5 ? 1 : 0, gA: +(prefs.blG1 ?? 2), gB: +(prefs.blG2 ?? 2), bA: 1, bB: 1, lim: prefs.blLim === 'oui', join: prefs.blJoin === 'oui', comb: prefs.blComb !== 'non'};
   S.sA = S.tA ? 1 : -1; S.sB = S.tB ? 1 : -1; // the blend leaves each curve past its end
   const make = () => blendCrv(a.o, S.tA, S.sA, S.gA, S.bA, b.o, S.tB, S.sB, S.gB, S.bB);
-  hdl = {view() { const c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3)), kA = S.gA, kB = S.gB, Cq = []; for (let i = 0; i <= 100; i++) Cq.push(crvAt(c, i / 100));
-      const pts = [P[0], ...P.slice(1, kA + 1), P[n], ...P.slice(n - kB, n).reverse()], lines = [];
-      for (let i = 0; i < kA; i++) lines.push([P[i], P[i + 1]]); for (let i = 0; i < kB; i++) lines.push([P[n - i], P[n - i - 1]]);
-      this.map = [['A', 0], ...P.slice(1, kA + 1).map((_, i) => ['A', i + 1]), ['B', 0], ...P.slice(n - kB, n).map((_, i) => ['B', i + 1])];
-      return {pts, lines, crv: Cq, comb: S.comb ? combLines(c) : null, labels: [{q: P[0], t: '1'}, {q: P[n], t: '2'}]}; },
-    move(i, p, e) { const [side, k] = this.map[i], c = make(), n = c.p, P = c.cv.map(q => q.slice(0, 3));
-      if (!k) { const o = side === 'A' ? a.o : b.o, sn = crvSnapT(o, crvScreenT(o, p, e), p, e, true); if (side === 'A') S.tA = sn.t; else S.tB = sn.t; penTip(e, `Point ${side === 'A' ? 1 : 2} · ${sn.snap || 'SurCourbe'}`); }
-      else { const P0 = side === 'A' ? P[0] : P[n], Pk = side === 'A' ? P[k] : P[n - k], D = norm(sub(side === 'A' ? P[1] : P[n - 1], P0)), s0 = dot(sub(Pk, P0), D), s1 = rayLineS(p, e, P0, D);
-        if (s0 > 1e-12 && s1 > 1e-9) { const f = Math.pow(s1 / s0, 1 / k); if (side === 'A') S.bA = clamp(S.bA * f, .02, 20); else S.bB = clamp(S.bB * f, .02, 20); }
-        penTip(e, `Galbe ${side === 'A' ? 1 : 2} · SurLigne (tangente) · ×${fx(side === 'A' ? S.bA : S.bB, 2)}`); } },
-    up() { penTip(null); }};
+  hdl = blendHandles(a.o, b.o, S, make);
   const sync = () => drawHandles();
   const r = await dialog('Ajuster le raccord de courbes', contRadios(['1', '2'], [S.gA, S.gB]) + `<div class="dbtn"><button type="button" class="b" id="binv1">Inverser 1</button><button type="button" class="b" id="binv2">Inverser 2</button></div>
     <label class="chk"><input type="checkbox" id="blim"${S.lim ? ' checked' : ''}> Limiter (coupe les courbes aux points de raccord)</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
@@ -3975,44 +3981,32 @@ defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder
   const a = await pickCrv('Point 1 : courbe à modifier, cliquez le point qui bougera (aimants : bouts et milieu)', {mid: true, mark: h => ({q: h.q, t: '1'})}); if (!a) return;
   const P1 = a.q, b = await pickCrv('Point 2 : courbe cible, cliquez le point visé (aimants : bouts et milieu)', {mid: true, keep: [{q: P1, t: '1'}], mark: h => h.o === a.o ? {q: P1, t: '1'} : {q: h.q, t: '2'}}); if (!b) return;
   if (a.o === b.o) return hint('Choisissez deux courbes différentes.', 'err');
-  // keepA: the side of curve 1 kept (0 start, 1 end); inside the curve, the side whose far end is farther from the target (Inverser 1: the other)
-  const tA = a.t < .02 ? 0 : a.t > .98 ? 1 : a.t, Q2 = crvAt(b.o, b.t).slice(0, 3);
-  const S = {g: +(prefs.matchG ?? 2), tA, keepA: tA === 1 ? 0 : tA === 0 ? 1 : dist(crvAt(a.o, 0), Q2) >= dist(crvAt(a.o, 1), Q2) ? 0 : 1, tB: b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, inv: false, join: prefs.matchJoin === 'oui', keep: prefs.matchKeep !== 'non', comb: prefs.blComb !== 'non'};
-  const partA = () => keepPart(a.o, S.tA, S.keepA), pos1 = () => crvAt(a.o, S.tA).slice(0, 3);
-  // Like Rhino's blend adjustment: the control points at the matched end slide on its tangent (dotted) and set its bulge;
-  // the free control points (neither end's continuity) move in the view's plane to refine the curve (off: their displacements)
-  const setTA = t => { S.tA = t < .01 ? 0 : t > .99 ? 1 : t; if (S.tA === 0) S.keepA = 1; else if (S.tA === 1) S.keepA = 0; };
-  S.bulge = 1; S.off = new Map(); const reset = () => S.off.clear();
-  const raw = () => matchCrv(partA(), S.keepA ? 0 : 1, b.o, S.tB, S.g, S.inv, S.keep, S.bulge);
-  const make = () => { const c = raw(); for (const [j, d] of S.off) if (c.cv[j]) c.cv[j] = [...add(c.cv[j].slice(0, 3), d), c.cv[j][3] ?? 1]; return c; };
-  const roles = c => { const n = c.cv.length - 1, g = Math.min(S.g, c.p), m = S.keepA ? 0 : n, at = k => S.keepA ? k : n - k, fixed = new Set();
-    for (let k = 0; k <= g; k++) fixed.add(at(k)); if (S.keep) for (let k = 0; k <= g; k++) fixed.add(S.keepA ? n - k : k);
-    return {m, tan: [...Array(g)].map((_, k) => at(k + 1)), free: c.cv.map((_, j) => j).filter(j => !fixed.has(j))}; };
-  hdl = {view() { const c = make(), Cq = []; for (let i = 0; i <= 160; i++) Cq.push(crvAt(c, i / 160)); this.c = c; const P = c.cv.map(q => q.slice(0, 3)), R = this.r = roles(c);
-      const Q1 = pos1(), Q2 = crvAt(b.o, S.tB).slice(0, 3), lines = P.slice(1).map((q, j) => [P[j], q]); if (dist(Q1, Q2) > 1e-9) lines.push([Q1, Q2]);
-      return {pts: [Q1, Q2, ...R.tan.map(j => P[j]), ...R.free.map(j => P[j])], crv: Cq, comb: S.comb ? combLines(c) : null, lines, labels: [{q: Q1, t: '1'}, {q: Q2, t: '2'}]}; },
-    move(i, p, e) { if (i < 2) { const o = i ? b.o : a.o, t = crvScreenT(o, p, e), sn = crvSnapT(o, t, p, e, true), u = sn.snap ? sn.t : t < .01 ? 0 : t > .99 ? 1 : t;
-        if (i) S.tB = u; else setTA(u); reset(); penTip(e, `Point ${i ? 2 : 1} · ` + (sn.snap || 'SurCourbe')); return; }
-      const c = this.c || make(), P = c.cv.map(q => q.slice(0, 3)), R = this.r || roles(c);
-      if (i - 2 < R.tan.length) { const k = i - 1, P0 = P[R.m], Pk = P[R.tan[k - 1]], D = norm(sub(P[R.tan[0]], P0)), s0 = dot(sub(Pk, P0), D), s1 = rayLineS(p, e, P0, D);
-        if (s0 > 1e-12 && s1 > 1e-9) S.bulge = clamp(S.bulge * Math.pow(s1 / s0, 1 / k), .02, 20); penTip(e, `Galbe · SurLigne (tangente) · ×${fx(S.bulge, 2)}`); return; }
-      const j = R.free[i - 2 - R.tan.length]; if (j === undefined) return; const q = planeHit(p, e, viewDir(p), P[j]); if (!q) return;
-      S.off.set(j, add(S.off.get(j) || [0, 0, 0], sub(q, P[j]))); penTip(e, 'Point de contrôle · plan de la vue'); },
-    up() { penTip(null); }};
+  // As in Rhino's blend adjustment (the user's reference): curve 1 is kept as it is up to point 1, the part past it is dropped,
+  // and a new curve leaves point 1 for point 2, with the chosen continuity on each side (G0 to G4) and bulge handles on the tangents.
+  // sA: +1 = the new curve leaves curve 1 along its direction (the start side kept); inside the curve, the side kept is the one
+  // whose far end is farther from point 2 (Inverser 1: the other side). sB as in BlendCrv (Inverser 2).
+  const tA = a.t < .02 ? 0 : a.t > .98 ? 1 : a.t, tB = b.t < .02 ? 0 : b.t > .98 ? 1 : b.t, Q2 = crvAt(b.o, tB).slice(0, 3), g = +(prefs.matchG ?? 2);
+  const S = {tA, tB, sA: tA === 1 ? 1 : tA === 0 ? -1 : dist(crvAt(a.o, 0), Q2) >= dist(crvAt(a.o, 1), Q2) ? 1 : -1, sB: tB > .5 ? 1 : -1, gA: +(prefs.matchG1 ?? g), gB: g, bA: 1, bB: 1,
+    join: prefs.matchJoin === 'oui', comb: prefs.blComb !== 'non'};
+  const make = () => blendCrv(a.o, S.tA, S.sA, S.gA, S.bA, b.o, S.tB, S.sB, S.gB, S.bB);
+  // point 2 inside the target: the new curve arrives the way that gives it the shorter control polygon (no loop); Inverser 2 flips it
+  const poly = c => c.cv.reduce((t, q, i) => i ? t + dist(q, c.cv[i - 1]) : 0, 0);
+  if (S.tB > 0 && S.tB < 1) { const L1 = poly(make()); S.sB = -S.sB; if (poly(make()) > L1) S.sB = -S.sB; }
+  // point 1 on an end: the new curve continues the curve past it
+  hdl = blendHandles(a.o, b.o, S, make, side => { if (side !== 'A') return; if (S.tA < .01) { S.tA = 0; S.sA = -1; } else if (S.tA > .99) { S.tA = 1; S.sA = 1; } });
   const sync = () => drawHandles();
-  const r = await dialog('Raccorder une courbe', contRadios(['Raccord'], [S.g]) + `<div class="dbtn"><button type="button" class="b" id="binv1" title="Garder l’autre côté de la courbe 1 (au bout : passe à l’autre bout)">Inverser 1</button><button type="button" class="b" id="binv2" title="Inverser la direction du raccord sur la cible">Inverser 2</button></div>
-    <label class="chk"><input type="checkbox" id="bkeep"${S.keep ? ' checked' : ''}> Préserver l’autre extrémité</label><label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
-    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p><b>1</b> : le bout qui bouge · <b>2</b> : où il va. Glissez <b>1</b> le long de sa courbe (au milieu, la partie au-delà est coupée) et <b>2</b> le long de la cible ; ils s’accrochent aux bouts et au milieu (aimants Osnap). Les poignées sur la tangente règlent le galbe, les autres points de contrôle affinent la courbe.</p>`, () => {
-    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { S.g = +x.value; reset(); sync(); });
-    $('#binv1').onclick = () => { if (S.tA === 0 || S.tA === 1) setTA(1 - S.tA); else S.keepA = 1 - S.keepA; reset(); sync(); };
-    $('#binv2').onclick = () => { S.inv = !S.inv; sync(); }; $('#bkeep').onchange = e => { S.keep = e.target.checked; reset(); sync(); };
+  const r = await dialog('Raccorder une courbe', contRadios(['1', '2'], [S.gA, S.gB]) + `<div class="dbtn"><button type="button" class="b" id="binv1" title="Garder l’autre côté de la courbe 1 (au bout : passe à l’autre bout)">Inverser 1</button><button type="button" class="b" id="binv2" title="Inverser la direction du raccord sur la courbe 2">Inverser 2</button></div>
+    <label class="chk"><input type="checkbox" id="bjoin"${S.join ? ' checked' : ''}> Joindre</label>
+    <label class="chk"><input type="checkbox" id="bcomb"${S.comb ? ' checked' : ''}> Afficher la courbure</label><p>La courbe <b>1</b> reste telle quelle jusqu’au point <b>1</b> (au-delà, elle est coupée) ; la nouvelle courbe va de <b>1</b> à <b>2</b>. Glissez <b>1</b> et <b>2</b> le long des courbes (aimants : bouts et milieu) et les poignées des tangentes pour le galbe.</p>`, () => {
+    opts.querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { if (x.name === 'g0') S.gA = +x.value; else S.gB = +x.value; sync(); });
+    $('#binv1').onclick = () => { if (S.tA === 0 || S.tA === 1) S.tA = 1 - S.tA; S.sA = -S.sA; sync(); }; $('#binv2').onclick = () => { S.sB = -S.sB; sync(); };
     $('#bjoin').onchange = e => S.join = e.target.checked; $('#bcomb').onchange = e => { S.comb = e.target.checked; sync(); }; sync(); });
   if (r !== 'ok') return hint('Raccord annulé.');
-  prefs.matchG = S.g; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.matchKeep = S.keep ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
-  const c = make(); Object.assign(a.o, {p: c.p, k: c.k, cv: c.cv}); const msg = `Courbe raccordée en ${G_LBL[S.g]}`;
-  if (S.join && (S.tB === 0 || S.tB === 1)) { const j = joinCurves([a.o, b.o], 1e-6); if (j) { const o = mkCurve(j.c, a.o.name); for (const f of ['layer', 'color', 'colorBy']) if (a.o[f] !== undefined) o[f] = a.o[f];
-      objs = objs.filter(x => x !== a.o && x !== b.o); refreshAll(); return add1(o, msg + ', courbes jointes.'); } }
-  refresh(a.o, true); record(msg + '.'); });
+  prefs.matchG1 = S.gA; prefs.matchG = S.gB; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
+  const c = make(), kA = keepPart(a.o, S.tA, S.sA > 0 ? 0 : 1), msg = `Courbe raccordée ${G_LBL[S.gA]} / ${G_LBL[S.gB]}`;
+  if (S.join) { const parts = [kA, c, ...(S.tB === 0 || S.tB === 1 ? [b.o] : [])], j = joinCurves(parts, 1e-6);
+    if (j) { const o = copyLook(mkCurve(j.c, a.o.name), a.o); objs = objs.filter(x => x !== a.o && (parts.length < 3 || x !== b.o)); refreshAll(); return add1(o, msg + ', courbes jointes.'); } }
+  Object.assign(a.o, {p: kA.p, k: kA.k, cv: kA.cv}); refresh(a.o, true); add1(copyLook(mkCurve(c, 'Raccord de ' + a.o.name), a.o), msg + (S.join ? ' (jointure impossible).' : '.')); });
 // The end of A (endA: 0 start, 1 end) moved onto B at tB, its derivatives up to g those of B continued past that point
 // (into B when tB is an end, along B's direction otherwise; inv flips it), the speed of A at that end kept.
 function matchCrv(A, endA, B, tB, g, inv, keep, bulge = 1) { // bulge: the handles along the tangent, ×

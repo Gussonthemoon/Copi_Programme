@@ -5,7 +5,7 @@ const L=require('./lib.js');
 const tip=()=>ev(()=>{const t=document.querySelector('#penTip');return t&&!t.hidden?t.textContent:''});
 const marks=()=>ev(()=>__t.pickN());
 const at=async(q,dx=0,dy=0)=>{const [x,y]=await P('top',q);await pg.mouse.move(x+dx,y+dy,{steps:2});await W(80);return [x+dx,y+dy]};
-const endA=()=>ev(()=>{const o=__t.objs[0];return __t.crvAt(o,1)});
+const endA=()=>ev(()=>{const o=__t.objs[__t.objs.length-1];return __t.crvAt(o,1)}); // MatchCrv: the new curve, from point 1 to point 2
 const setup=async()=>{await T.fresh();await type('Line');await type('-2,1,0');await type('-0.6,0.4,0');await W(80);await type('Line');await type('0,-0.5,0');await type('2,1.5,0');await W(80);await type('ZoomExtents');await W(300);};
 await setup();
 await type('MatchCrv');await W(100);ok(/Point 1/.test(await T.prompt()),'the prompt names point 1');
@@ -17,7 +17,7 @@ ok(/Point 2/.test(await T.prompt())&&(await marks()).labels.includes('1'),'point
 // aimant : bout
 await at([0,-.5,0],7,-5);ok(/Point 2 · Bout/.test(await tip()),'near the target’s end the point sticks to it (tip: Bout)');
 [x,y]=await at([0,-.5,0],7,-5);await pg.mouse.click(x,y);await W(200);
-ok(await ev(()=>document.querySelectorAll('#opts input[type=radio]').length)===5,'the dialog opens');
+ok(await ev(()=>document.querySelectorAll('#opts input[type=radio]').length)===10,'the dialog opens (continuity of 1 and 2)');
 ok(await ev(()=>__t.hdlLabels().join(''))==='12','the dialog shows points 1 and 2');
 await pg.keyboard.press('Enter');await W(200);let e=await endA();ok(Math.hypot(e[0],e[1]+.5,e[2])<1e-9,'the end moved exactly onto the target’s end');
 // aimant : milieu
@@ -63,17 +63,17 @@ H=await ev(()=>__t.hdlPts());s0=await P('top',H[0]);await pg.mouse.move(s0[0],s0
 ok(/Point 1 · Milieu/.test(await tip()),'MatchCrv: dragging point 1 along its curve sticks to its middle');await pg.mouse.up();await W(80);
 H=await ev(()=>__t.hdlPts());ok(Math.hypot(H[0][0]+1.3,H[0][1]-.7)<1e-6,'point 1 exactly on the middle');
 await pg.click('#binv1');await W(80);await pg.click('#dok');await W(200);
-{const q=await ev(()=>{const o=__t.objs[0];return [__t.crvAt(o,0),__t.crvAt(o,1)]});ok(q.some(v=>Math.hypot(v[0]+.6,v[1]-.4)<1e-6)&&q.some(v=>Math.hypot(v[0],v[1]+.5)<1e-9)&&!q.some(v=>Math.hypot(v[0]+2,v[1]-1)<1e-3),'Inverser 1: the far side kept, its cut end moved onto the target');}
-// MatchCrv handles, as in Rhino's blend adjustment: the matched end's control points on its tangent (bulge), the free ones in the view plane
+{const q=await ev(()=>{const o=__t.objs[0];return [__t.crvAt(o,0),__t.crvAt(o,1)]});ok(q.some(v=>Math.hypot(v[0]+.6,v[1]-.4)<1e-6)&&q.some(v=>Math.hypot(v[0]+1.3,v[1]-.7)<1e-6),'Inverser 1: the far side of curve 1 kept, cut at point 1');
+ const n=await ev(()=>{const o=__t.objs[__t.objs.length-1];return [__t.crvAt(o,0),__t.crvAt(o,1)]});ok(Math.hypot(n[0][0]+1.3,n[0][1]-.7)<1e-6&&Math.hypot(n[1][0],n[1][1]+.5)<1e-9,'the new curve runs from point 1 to point 2');}
+// MatchCrv handles, as in Rhino's blend adjustment: point 1 stays where it is, handles on the dotted tangents set the bulge
 await setup();await type('MatchCrv');[x,y]=await at([-.9,.55,0]);await pg.mouse.click(x,y);await W(120);[x,y]=await at([0,-.5,0],7,-5);await pg.mouse.click(x,y);await W(200);
-await pg.click('#bkeep');await W(80);H=await ev(()=>__t.hdlPts());ok(H.length===2+2+1,'G2: two tangent handles and one free control point ('+H.length+')');
-const c0=await ev(()=>__t.hdlPts()[2]);s0=await P('top',c0);const tg=[c0[0]+(c0[0]-0)*.8,c0[1]+(c0[1]+.5)*.8,0];s1=await P('top',tg);
-await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s1[0],s1[1],{steps:6});await W(60);ok(/Galbe · SurLigne/.test(await tip()),'a tangent handle slides on the tangent (tip Galbe)');await pg.mouse.up();await W(80);
-const c1=await ev(()=>__t.hdlPts()[2]);ok(Math.hypot(c1[0],c1[1]+.5)>1.5*Math.hypot(c0[0],c0[1]+.5),'the handle moved away: more bulge');
-const f0=await ev(()=>__t.hdlPts()[4]);s0=await P('top',f0);s1=await P('top',[f0[0]+.3,f0[1]+.3,0]);await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s1[0],s1[1],{steps:6});await W(60);
-ok(/Point de contrôle/.test(await tip()),'a free control point moves in the view plane');await pg.mouse.up();await W(80);
-const f1=await ev(()=>__t.hdlPts()[4]);ok(Math.hypot(f1[0]-f0[0]-.3,f1[1]-f0[1]-.3)<.02,'it follows the pen');
-await pg.click('#dok');await W(200);e=await endA();ok(Math.hypot(e[0],e[1]+.5)<1e-9,'the end still lands on the target');
+H=await ev(()=>__t.hdlPts());ok(H.length===6&&Math.hypot(H[0][0]+.9,H[0][1]-.55)<.02,'G2 / G2: point 1 where clicked, two handles on each tangent ('+H.length+')');
+ok(await ev(()=>__t.hdlDashed()),'tangent lines dotted');
+const c0=H[1],P0=H[0];s0=await P('top',c0);s1=await P('top',[c0[0]+(c0[0]-P0[0])*1.5,c0[1]+(c0[1]-P0[1])*1.5,0]);
+await pg.mouse.move(s0[0],s0[1]);await pg.mouse.down();await pg.mouse.move(s1[0],s1[1],{steps:6});await W(60);ok(/Galbe 1 · SurLigne/.test(await tip()),'a handle slides on the tangent (tip Galbe 1)');await pg.mouse.up();await W(80);
+const c1=await ev(()=>__t.hdlPts()[1]);ok(Math.hypot(c1[0]-P0[0],c1[1]-P0[1])>1.5*Math.hypot(c0[0]-P0[0],c0[1]-P0[1]),'the handle moved away: more bulge');
+await pg.click('#dok');await W(200);e=await endA();ok(Math.hypot(e[0],e[1]+.5)<1e-9,'the new curve lands on the target');
+{const q=await ev(()=>{const o=__t.objs[0];return __t.crvAt(o,1)});ok(Math.hypot(q[0]+.9,q[1]-.55)<.02,'curve 1 kept as it is, up to point 1');}
 // the marks go away with the command
 await type('MatchCrv');await at([-.9,.55,0]);await pg.keyboard.press('Escape');await W(100);ok((await marks()).pts.length===0&&!(await tip()),'Escape clears the marks and the tip');
 console.log('FAILS',T.fails(),'ERRS',T.errs.filter(e=>!/Failed to load/.test(e)));await T.b.close();})();
