@@ -7,7 +7,7 @@ await pg.click('#fly .fdet');await W(100);
 let pal=await ev(()=>[...document.querySelectorAll('.pal')].map(e=>({t:e.querySelector('.ph span').textContent,n:e.querySelectorAll('[data-pt]').length,x:e.offsetLeft,y:e.offsetTop})));console.log(JSON.stringify(pal));
 ok(pal.length===1&&pal[0].t==='Outils de courbes'&&pal[0].n>=3,'palette detached');ok(await ev(()=>document.querySelector('#fly').hidden),'flyout closed');
 // a tool of the palette runs, and the palette stays
-await pg.click('.pal [data-pt="BlendCrv"]');await W(100);ok(/Première courbe/.test(await T.prompt()),'tool from the palette runs: '+await T.prompt());await pg.keyboard.press('Escape');await W(50);
+await pg.click('.pal [data-pt="BlendCrv"]');await W(100);ok(/première courbe/i.test(await T.prompt()),'tool from the palette runs: '+await T.prompt());await pg.keyboard.press('Escape');await W(50);
 ok(await ev(()=>document.querySelectorAll('.pal').length===1),'palette stays open');
 // drag by its title
 const [hx,hy]=await ev(()=>{const r=document.querySelector('.pal .ph span').getBoundingClientRect();return [r.left+5,r.top+5]});
