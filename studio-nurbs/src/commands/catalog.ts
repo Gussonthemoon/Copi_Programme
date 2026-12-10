@@ -18,7 +18,10 @@ export interface StrokeSample {
 export interface CommandParams {
   create_curve_from_points: { points: Vec3[]; degree?: number; name?: string };
   fit_curve_to_stroke: {
-    samples: StrokeSample[];
+    /** Échantillons du trait (toujours présents dans la recette enregistrée). */
+    samples?: StrokeSample[];
+    /** Identifiant d'un geste de la demande en cours ; remplacé par ses échantillons avant exécution. */
+    stroke?: string;
     intent: "souple" | "precis";
     max_degree?: number;
     name?: string;
@@ -79,7 +82,7 @@ const specs: { [N in CommandName]: Omit<CommandSpec, "name"> } = {
   fit_curve_to_stroke: {
     label: "Courbe au stylet",
     description:
-      "Convertit un trait de stylet (points 3D projetés + pression) en une courbe NURBS propre, de degré bas et avec peu de points de contrôle. intent « souple » = intention approximative (lissage fort), « precis » = contrainte à respecter fidèlement.",
+      "Convertit un trait de stylet en une courbe NURBS propre, de degré bas et avec peu de points de contrôle. Donner `stroke` (identifiant du geste, ex. « geste-2 ») plutôt que recopier les points. intent « souple » = intention approximative (lissage fort), « precis » = contrainte à respecter fidèlement (appui ferme).",
     schema: obj(
       {
         samples: list(
@@ -87,11 +90,12 @@ const specs: { [N in CommandName]: Omit<CommandSpec, "name"> } = {
           obj({ p: vec3("position mm"), pressure: num("0..1", { minimum: 0, maximum: 1 }), t: num("ms") }, ["p", "pressure", "t"]),
           2,
         ),
+        stroke: str("Identifiant du geste (ex. « geste-2 »)"),
         intent: str("Niveau de contrainte", ["souple", "precis"]),
         max_degree: int("Degré maximal (5 par défaut)", { minimum: 2, maximum: 7 }),
         name,
       },
-      ["samples", "intent"],
+      ["intent"],
     ),
   },
   loft: {

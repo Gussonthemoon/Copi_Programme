@@ -1,4 +1,4 @@
-import { MODEL_PRICES, type ModelId } from "../config/pricing";
+import { isModelId, MODEL_PRICES, MOST_EXPENSIVE_MODEL, type ModelId } from "../config/pricing";
 
 /** Consommation de tokens d'un appel, telle que renvoyée par l'API (champ `usage`). */
 export interface TokenUsage {
@@ -45,4 +45,33 @@ export function estimateUsd(
 export function formatEur(eur: number): string {
   const digits = eur < 1 ? 3 : 2;
   return `${eur.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`;
+}
+
+/** Consommation par modèle d'une réponse : `usage.iterations` si présent (repli), sinon l'usage global. */
+export interface BilledUsage {
+  model: ModelId;
+  usage: TokenUsage;
+  /** Le modèle facturé n'était pas dans la table : chiffré au tarif le plus cher. */
+  unknownModel?: string;
+}
+
+interface IterationLike extends TokenUsage {
+  model?: string | null;
+  type?: string;
+}
+
+export function billedUsages(
+  response: { model: string; usage: TokenUsage & { iterations?: readonly IterationLike[] | null } },
+): BilledUsage[] {
+  const its = response.usage.iterations?.filter((i) => i.type === "message" || i.type === "fallback_message");
+  const parts = its && its.length > 0 ? its.map((i) => ({ model: i.model ?? response.model, usage: i })) : [{ model: response.model, usage: response.usage }];
+  return parts.map(({ model, usage }) => {
+    const u: TokenUsage = {
+      input_tokens: usage.input_tokens,
+      output_tokens: usage.output_tokens,
+      cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+      cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
+    };
+    return isModelId(model) ? { model, usage: u } : { model: MOST_EXPENSIVE_MODEL, usage: u, unknownModel: model };
+  });
 }

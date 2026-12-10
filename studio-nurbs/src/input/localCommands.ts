@@ -13,7 +13,11 @@ export type LocalCommand =
   | { kind: "garde_version"; name: string }
   | { kind: "stop" }
   | { kind: "affichage"; mode: "reflets" | "zebra" | "peignes"; on: boolean }
-  | { kind: "vue"; view: ViewName };
+  | { kind: "vue"; view: ViewName }
+  | { kind: "plafond"; scope: "jour" | "mois"; eur: number }
+  | { kind: "export_step" }
+  | { kind: "export_depenses" }
+  | { kind: "voix_parlee"; on: boolean };
 
 const NUMBERS: Record<string, number> = {
   un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10,
@@ -25,7 +29,10 @@ export function normalizeSpeech(text: string): string {
     .replace(/\p{Diacritic}/gu, "")
     .toLowerCase()
     .replace(/[’']/g, " ")
+    .replace(/€/g, " € ")
+    .replace(/(\d),(\d)/g, "$1#$2")
     .replace(/[.,!?;:«»"\-/]/g, " ")
+    .replace(/#/g, ",")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -66,6 +73,16 @@ export function parseLocalCommand(text: string, now: Date = new Date()): LocalCo
     const mode = what.startsWith("reflet") ? "reflets" : what.startsWith("zebra") ? "zebra" : "peignes";
     return { kind: "affichage", mode, on };
   }
+
+  const cap = /^(?:monte|releve|passe|mets|fixe)? ?(?:le )?plafond (journalier|du jour|quotidien|mensuel|du mois) (?:a )?(\d+(?:[ ,]\d+)?) ?(?:€|e|eur|euros?)?$/.exec(t);
+  if (cap) {
+    const scope = cap[1] === "mensuel" || cap[1] === "du mois" ? "mois" : "jour";
+    return { kind: "plafond", scope, eur: Number(cap[2]!.replace(" ", ".").replace(",", ".")) };
+  }
+  if (/^export(e|er)? (en |le |au format )?step$/.test(t)) return { kind: "export_step" };
+  if (/^export(e|er)? (les |le )?(depenses|couts|budget)$/.test(t)) return { kind: "export_depenses" };
+  if (/^(parle moi|reponds a voix haute|active la voix parlee)$/.test(t)) return { kind: "voix_parlee", on: true };
+  if (/^(tais toi|coupe la voix|desactive la voix parlee)$/.test(t)) return { kind: "voix_parlee", on: false };
 
   const view = /^vue (de )?(profil|face|dessus|arriere|trois quarts avant|3 ?4 avant|trois quarts arriere|3 ?4 arriere)$/.exec(t);
   if (view) {

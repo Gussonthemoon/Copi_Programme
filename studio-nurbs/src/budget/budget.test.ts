@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BUDGET } from "../config/defaults";
-import { costUsd, estimateUsd } from "./cost";
+import { billedUsages, costUsd, estimateUsd } from "./cost";
 import { BudgetGuard } from "./guard";
 import { SpendLedger } from "./ledger";
 
@@ -127,5 +127,33 @@ describe("garde budgétaire", () => {
   it("refuse un plafond invalide", () => {
     const guard = new BudgetGuard(new SpendLedger(), DEFAULT_BUDGET, now);
     expect(() => guard.raiseCap("mois", -1)).toThrow(RangeError);
+  });
+});
+
+describe("facturation par modèle", () => {
+  it("répartit une réponse avec repli entre les deux modèles", () => {
+    const parts = billedUsages({
+      model: "claude-sonnet-5",
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        iterations: [
+          { type: "message", model: "claude-sonnet-5-5", input_tokens: 1000, output_tokens: 10 },
+          { type: "fallback_message", model: "claude-sonnet-5", input_tokens: 1000, output_tokens: 200 },
+        ],
+      },
+    });
+    expect(parts.map((p) => p.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5"]);
+  });
+
+  it("sans détail, facture le modèle de la réponse", () => {
+    expect(billedUsages({ model: "claude-sonnet-5-5", usage: { input_tokens: 5, output_tokens: 1 } })).toEqual([
+      { model: "claude-sonnet-5-5", usage: { input_tokens: 5, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+    ]);
+  });
+
+  it("un modèle inconnu est chiffré au tarif le plus cher et signalé", () => {
+    const [p] = billedUsages({ model: "claude-futur-9", usage: { input_tokens: 5, output_tokens: 1 } });
+    expect(p).toMatchObject({ model: "claude-opus-4-8", unknownModel: "claude-futur-9" });
   });
 });

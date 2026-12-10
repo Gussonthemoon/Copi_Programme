@@ -1,4 +1,9 @@
 import { Studio, type StudioView } from "./app/studio";
+import { createTransport, storeApiKey, storedApiKey } from "./claude/client";
+import { VOICE_CANCEL_WINDOW_MS } from "./config/defaults";
+import { normalizeSpeech } from "./input/localCommands";
+import { StylusInput } from "./input/stylus";
+import { VoiceInput, type Utterance } from "./input/voice";
 import { KernelClient } from "./kernel/kernelClient";
 import { ProjectStore } from "./project/store";
 import { chooseFolder, ensurePermission, LocalFolderStore, rememberedFolder } from "./storage/localFolder";
@@ -9,19 +14,22 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 async function main(): Promise<void> {
   const message = $("message");
-  if (!("showDirectoryPicker" in window) || !("gpu" in navigator)) {
-    message.textContent = "Studio NURBS nécessite Chrome ou Edge récent (WebGPU et accès aux dossiers locaux).";
+  const transcript = $("transcription");
+  if (!("showDirectoryPicker" in window)) {
+    message.textContent = "Studio NURBS nécessite Chrome ou Edge récent (accès aux dossiers locaux).";
     return;
   }
 
   const kernel = new KernelClient();
-  const viewport = new Viewport($<HTMLCanvasElement>("vue"));
+  const canvas = $<HTMLCanvasElement>("vue");
+  const viewport = new Viewport(canvas);
   await viewport.init();
 
   const folder = await openFolder();
   const { store, report } = await ProjectStore.open(new LocalFolderStore(folder));
 
   let studio: Studio;
+  let stylus: StylusInput;
   const view: StudioView = {
     showMessage: (t) => (message.textContent = t),
     showBudget: (s) => renderBudget($("budget"), s),
@@ -33,23 +41,105 @@ async function main(): Promise<void> {
     setView: (v) => viewport.setView(v),
     setDisplay: (mode, on) =>
       (message.textContent = `Affichage « ${mode} » ${on ? "activé" : "désactivé"} (analyse zébra à venir).`),
+    capture: (width, v) => viewport.capture(width, v),
+    clearInk: () => stylus.clearInk(),
+    removeLastInk: () => stylus.removeLastInk(),
+    speak: (text) => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "fr-FR";
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    },
   };
 
   message.textContent = "Chargement du noyau géométrique…";
   await kernel.ready;
-  studio = new Studio(store, kernel, view);
+  studio = new Studio({
+    store,
+    kernel,
+    view,
+    transportFor: createTransport,
+    apiKey: { get: storedApiKey, set: storeApiKey },
+  });
   await studio.rebuild();
+  viewport.setView("trois-quarts avant"); // cadrage sur la maquette chargée
   message.textContent =
-    report.skippedLines > 0
-      ? "Projet rouvert ; une écriture interrompue a été ignorée."
-      : `Projet ouvert (${store.state.history.length} étapes).`;
+    report.skippedLines > 0 ? "Projet rouvert ; une écriture interrompue a été ignorée." : `Projet ouvert (${store.state.history.length} étapes).`;
 
+  /** Toute erreur (écriture du dossier, noyau…) est affichée, jamais avalée. */
+  const request = (text: string, words?: Utterance["words"]) =>
+    studio.handleRequest(text, words).catch((e: unknown) => {
+      message.textContent = `Erreur : ${e instanceof Error ? e.message : String(e)}`;
+    });
+
+  // ---------------------------------------------------------------- voix
+  const voice = new VoiceInput((p) => (transcript.textContent = p));
+  let pending: { utterance: Utterance; timer: number } | undefined;
+
+  const send = (u: Utterance) => {
+    transcript.textContent = "";
+    request(u.text, u.words);
+  };
+  const talk = async (active: boolean) => {
+    try {
+      if (active) {
+        transcript.textContent = "J'écoute…";
+        await voice.start();
+        return;
+      }
+      transcript.textContent = "Transcription…";
+      const u = await voice.stop();
+      if (!u || !u.text) {
+        transcript.textContent = "";
+        return;
+      }
+      // « annule » dit juste après une demande l'empêche de partir.
+      if (pending && normalizeSpeech(u.text) === "annule") {
+        clearTimeout(pending.timer);
+        pending = undefined;
+        transcript.textContent = "Demande annulée.";
+        return;
+      }
+      if (pending) {
+        clearTimeout(pending.timer);
+        send(pending.utterance);
+      }
+      transcript.textContent = `« ${u.text} »`;
+      const timer = window.setTimeout(() => {
+        pending = undefined;
+        send(u);
+      }, VOICE_CANCEL_WINDOW_MS);
+      pending = { utterance: u, timer };
+    } catch (e) {
+      transcript.textContent = `Micro ou transcription indisponible : ${e instanceof Error ? e.message : String(e)}`;
+    }
+  };
+
+  // ---------------------------------------------------------------- stylet
+  stylus = new StylusInput(canvas, viewport, {
+    onStroke: (s) => studio.addStroke(s),
+    onErase: () => studio.eraseLastStroke(),
+    onTalk: (active) => void talk(active),
+    onUndo: () => void studio.undoLast(),
+  });
+
+  // ---------------------------------------------------------------- clavier
   const line = $<HTMLInputElement>("ligne");
   line.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;
     const text = line.value;
     line.value = "";
-    void studio.handleRequest(text);
+    request(text);
+  });
+  // Espace maintenu hors de la ligne de texte = appuyer pour parler.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.code === "Space" && document.activeElement !== line && !ev.repeat) {
+      ev.preventDefault();
+      void talk(true);
+    }
+  });
+  window.addEventListener("keyup", (ev) => {
+    if (ev.code === "Space" && document.activeElement !== line) void talk(false);
   });
   addEventListener("beforeunload", () => void store.flush());
 }

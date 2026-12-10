@@ -50,3 +50,12 @@ export const DEFAULT_TOLERANCES: Tolerances = {
 
 /** Nombre d'étapes entre deux instantanés complets. */
 export const SNAPSHOT_EVERY_STEPS = 20;
+
+/**
+ * Modèle de reconnaissance vocale (Whisper multilingue, exécuté dans le navigateur
+ * sur WebGPU). Les poids sont téléchargés une fois puis mis en cache par le
+ * navigateur ; l'audio ne quitte jamais l'ordinateur.
+ */
+export const SPEECH_MODEL = "onnx-community/whisper-small";
+/** Délai pendant lequel « annule » prononcé juste après une demande l'empêche de partir (ms). */
+export const VOICE_CANCEL_WINDOW_MS = 1500;

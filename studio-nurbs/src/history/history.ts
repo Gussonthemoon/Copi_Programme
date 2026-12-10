@@ -15,6 +15,9 @@ export interface Step {
   costEur: number;
 }
 
+/** Champs modifiables d'une étape après sa création (intervention en cours, vignette, coût). */
+export type StepPatch = Partial<Pick<Step, "summary" | "thumbnail" | "costEur" | "commands">>;
+
 export interface NamedVersion {
   name: string;
   /** Dernière étape active au moment du marquage (null = projet vide). */
@@ -74,10 +77,10 @@ export class History {
   }
 
   /** Met à jour une étape existante (vignette, résumé, coût). */
-  patchStep(id: string, patch: Partial<Pick<Step, "summary" | "thumbnail" | "costEur">>): void {
+  patchStep(id: string, patch: StepPatch): void {
     const step = this.data.steps.find((s) => s.id === id);
     if (!step) throw new Error(`Étape inconnue : ${id}`);
-    Object.assign(step, patch);
+    Object.assign(step, structuredClone(patch));
   }
 
   /** « annule » : retire toute la dernière intervention. Renvoie l'étape annulée. */

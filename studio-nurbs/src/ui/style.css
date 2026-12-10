@@ -44,3 +44,4 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #e9ebee; }
 #accueil[hidden] { display: none; }
 #accueil h1 { font-weight: 500; letter-spacing: 0.02em; }
 .petit { font-size: 13px; color: #5a6570; }
+#encre { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }

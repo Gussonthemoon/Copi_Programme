@@ -160,6 +160,7 @@ export class OcctKernel implements Kernel {
   }
 
   private curveFromStroke(p: CommandParams["fit_curve_to_stroke"], ctx: Ctx) {
+    if (!p.samples) throw new KernelError(`Geste ${p.stroke ?? ""} introuvable : échantillons absents.`);
     const pts = dedupe(p.samples.map((s) => s.p));
     if (pts.length < 2) throw new KernelError("Trait trop court.");
     const maxDeg = Math.min(p.max_degree ?? 5, pts.length - 1);

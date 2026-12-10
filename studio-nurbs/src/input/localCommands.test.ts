@@ -15,6 +15,12 @@ describe("commandes locales", () => {
     ["vue de profil", { kind: "vue", view: "profil" }],
     ["vue trois-quarts avant", { kind: "vue", view: "trois-quarts avant" }],
     ["Vue 3/4 arrière", { kind: "vue", view: "trois-quarts arriere" }],
+    ["monte le plafond journalier à 10 €", { kind: "plafond", scope: "jour", eur: 10 }],
+    ["plafond mensuel 80,5 euros", { kind: "plafond", scope: "mois", eur: 80.5 }],
+    ["exporte en STEP", { kind: "export_step" }],
+    ["exporte les dépenses", { kind: "export_depenses" }],
+    ["parle-moi", { kind: "voix_parlee", on: true }],
+    ["tais-toi", { kind: "voix_parlee", on: false }],
   ])("« %s »", (text, expected) => {
     expect(parseLocalCommand(text)).toEqual(expected);
   });

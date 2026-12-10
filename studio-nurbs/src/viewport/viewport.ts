@@ -24,6 +24,8 @@ export class Viewport {
   readonly camera = new THREE.PerspectiveCamera(30, 1, 1, 200_000);
   readonly controls: OrbitControls;
   private readonly content = new THREE.Group();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
   private readonly paint = new THREE.MeshPhysicalNodeMaterial({
     color: 0x9aa3ad,
     metalness: 0.1,
@@ -36,7 +38,9 @@ export class Viewport {
   private readonly edgeMaterial = new THREE.LineBasicNodeMaterial({ color: 0x20262e });
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
+    // `?webgl` force le rendu WebGL2 (machines sans WebGPU, tests automatisés).
+    const forceWebGL = new URLSearchParams(location.search).has("webgl");
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -97,15 +101,42 @@ export class Viewport {
     this.camera.lookAt(center);
   }
 
-  /** Capture basse résolution (PNG base64) pour la boucle de vérification visuelle. */
-  async capture(width = 512): Promise<string> {
+  /**
+   * Projette un point écran dans la scène : sur la surface visée si le rayon en
+   * touche une, sinon sur le plan passant par le centre de vue, face à la caméra.
+   */
+  project(clientX: number, clientY: number): { p: [number, number, number]; entityId?: string } {
+    const r = this.canvas.getBoundingClientRect();
+    this.pointer.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const meshes = this.content.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh === true);
+    const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    if (hit) return { p: hit.point.toArray() as [number, number, number], entityId: hit.object.name };
+    const normal = this.camera.getWorldDirection(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, this.controls.target);
+    const out = new THREE.Vector3();
+    return { p: (this.raycaster.ray.intersectPlane(plane, out) ?? this.controls.target.clone()).toArray() as [number, number, number] };
+  }
+
+  /**
+   * Capture JPEG basse résolution pour Claude (vérification visuelle) ou pour
+   * une vignette. Avec `view`, la caméra est déplacée le temps de la capture.
+   */
+  async capture(width: number, view?: ViewName): Promise<{ label: string; base64: string }> {
+    const saved = { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    if (view) this.setView(view);
     await this.renderer.renderAsync(this.scene, this.camera);
-    const ratio = this.canvas.height / this.canvas.width || 1;
+    const ratio = this.canvas.height / this.canvas.width || 0.75;
     const out = document.createElement("canvas");
     out.width = width;
     out.height = Math.round(width * ratio);
     out.getContext("2d")!.drawImage(this.canvas, 0, 0, out.width, out.height);
-    return out.toDataURL("image/png").split(",")[1]!;
+    if (view) {
+      this.camera.position.copy(saved.pos);
+      this.controls.target.copy(saved.target);
+      this.camera.lookAt(saved.target);
+    }
+    return { label: view ?? "vue courante", base64: out.toDataURL("image/jpeg", 0.8).split(",")[1]! };
   }
 
   private resize(): void {
