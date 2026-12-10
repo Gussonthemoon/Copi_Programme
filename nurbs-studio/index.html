@@ -2086,7 +2086,7 @@ function refresh(o, force, pass) {
   contDirty = true;
   unbatch(o.id); dispSig.delete(o.id); const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
   groundDirty = true;
-  if (!o || !inScene(o) || !shown(o)) { req(); return; }
+  if (!o || !inScene(o) || !shown(o)) { if (o && inScene(o)) dispSig.set(o.id, ''); req(); return; } // drawn as nothing: known to refreshSome
   const g = new T.Group(), sel = isSel(o.id), lk = locked(o), col = lk ? '#5d6269' : dcol(o), body = new T.Group(); g.add(body); g.userData.oid = o.id;
   const put = (x, ...ls) => { x.layers.disableAll(); ls.forEach(l => x.layers.enable(l)); x.userData.oid = o.id; body.add(x); return x; };
   const segs = (P, mat, ...ls) => { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); return put(new T.LineSegments(geo, mat), ...ls); };
@@ -2156,7 +2156,21 @@ function verifyShapes() { clearTimeout(verifyJob); let i = 0; const L = objs;
   verifyJob = setTimeout(step, 200); }
 const refreshAll = () => { contDirty = true; setTessH(objs); for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
   for (const id of [...disp.keys()]) if (!byId(id)) { unbatch(id); const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
-  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(o => refresh(o, true)); ui(); req(); };
+  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(o => refresh(o, true)); dsync = {a: objs, n: objs.length, v: objs.ver}; ui(); req(); };
+/* After an edit: update only what changed. Objects removed from the list lose their display and batch ranges, objects added
+   (no display state yet) are drawn, the objects in L (changed in place: hidden, locked, re-linked, recoloured layer…) are
+   redrawn, and the selection is restyled. The scene is not rebuilt and the tessellation size stays as set at open. */
+let dsync = {a: null, n: -1, v: -1};
+function refreshSome(L) { contDirty = true;
+  if (dsync.a !== objs || dsync.n !== objs.length || dsync.v !== objs.ver) { const ix = idIndex();
+    for (const id of [...combOn]) if (!ix.has(id)) combOn.delete(id);
+    for (const [id, g] of disp) if (!ix.has(id)) { unbatch(id); world.remove(g); dispose(g); disp.delete(id); dispSel.delete(id); dispPts.delete(id); }
+    for (const id of dispSig.keys()) if (!ix.has(id)) { dispSig.delete(id); gsumDrawn.delete(id); }
+    for (const id of tcache.keys()) if (!ix.has(id)) tcache.delete(id);
+    for (const o of objs) if (!dispSig.has(o.id)) refresh(o, true);
+    dsync = {a: objs, n: objs.length, v: objs.ver}; groundDirty = true; }
+  for (const o of L || []) if (inScene(o)) refresh(o, true);
+  restyle(); ui(); req(); }
 
 /* Batch: in a scene of many objects (a STEP of thousands of faces) the idle ones are drawn from a few merged meshes, one
    per display layer and look, instead of several draw calls each in every view. An object leaves the batch as soon as it
@@ -2282,77 +2296,139 @@ async function toSTEPw(schema, zUp) { if (objs.length > 200) try { return await 
 /* =================== HISTORY / STORAGE =================== */
 let hist = [], hi = -1;
 const SKEY = 'atelier-nurbs-scene-v2'; // v2: Z up (v1 scenes were Y up)
-/* Undo steps: each step keeps one JSON text per object (and one for the layers, notes and counters). A step shares the
-   texts of the objects that did not change with the step before, so recording a change serialises only the objects
-   touched since (redrawn, selected, created or deleted), and undo rebuilds and redraws only the objects that differ.
-   A step reads as the whole scene JSON when turned into a string (String(hist[hi])). */
-class SceneState { constructor(ids, S, meta) { this.ids = ids; this.S = S; this.meta = meta; }
-  json() { return '{"v":3,"objs":[' + this.ids.map(id => this.S.get(id)).join(',') + '],' + this.meta.slice(1); }
-  toString() { return this.json(); } }
-const touchedIds = new Set(); // objects redrawn since the last recorded step (an edit always redraws what it changes)
+/* Undo steps hold only what changed. rec is the recorded scene (one JSON text per object, the object order, and one text for
+   the layers, notes and counters); each step lists its changed objects as [id, text before, text after, index before, index
+   after] (null text: absent), the order of the list when it changed otherwise than by additions and removals, and the
+   meta text before and after. Recording a change serialises only the candidates (objects redrawn, selected, added or
+   removed, and those an idle check finds changed); undo rebuilds and redraws only the objects of the step. A step reads as
+   the whole scene JSON when turned into a string (String(hist[hi])). */
+class Step { constructor(ch, o) { this.ch = ch; Object.assign(this, o); } toString() { return stateJSON(hist.indexOf(this)); } }
+let rec = null, rsync = {a: null, n: -1, v: -1}, recBytes = 0;
+const touchedIds = new Set(); // objects redrawn (or found changed) since the last recorded step
 const markTouched = o => { if (o) touchedIds.add(o.id); };
-// Fields other than the shape (name, colour, layer, flags, history…) may change without a redraw: a light signature of them
-// per object tells, at each step, which of the other objects need a new text
-const LIGHT_SKIP = new Set(['cv', 'ku', 'kv', 'trims']), lightSigs = new Map();
-const lightSig = o => { let r = ''; for (const k in o) if (!LIGHT_SKIP.has(k)) { const v = o[k]; r += k + ':' + (v && typeof v === 'object' ? JSON.stringify(v) : v) + '|'; } return r; };
+// What a step's text cannot miss: every field but the shape (cv, knots, trims: a shape edit redraws the object) is kept per
+// object as a flat list of keys and values (objects by reference); the idle check compares objects against it
+const SHAPE_KEYS = new Set(['cv', 'ku', 'kv', 'trims']), shal = new Map();
+const shallow = o => { const r = []; for (const k in o) if (!SHAPE_KEYS.has(k)) r.push(k, o[k]); return r; };
+const sameShallow = (o, r) => { if (!r) return false; let i = 0; for (const k in o) { if (SHAPE_KEYS.has(k)) continue; if (r[i] !== k || r[i + 1] !== o[k]) return false; i += 2; } return i === r.length; };
 const metaJSON = () => JSON.stringify({nextId, layers, curLayer, notes});
-function captureState(prev) { const S = new Map(), ids = [];
-  for (const o of objs) { if (o.tmpEdge) continue; ids.push(o.id);
-    const old = prev && prev.S.get(o.id), ls = lightSig(o);
-    if (old !== undefined && !touchedIds.has(o.id) && !isSel(o.id) && lightSigs.get(o.id) === ls) S.set(o.id, old); else { S.set(o.id, JSON.stringify(o)); lightSigs.set(o.id, ls); } }
-  const st = new SceneState(ids, S, metaJSON());
-  if (prev) for (const id of ids) { const a = prev.S.get(id), b = S.get(id); if (a !== undefined && a === b) S.set(id, a); } // share the unchanged texts
-  return st; }
-const sameState = (a, b) => !!a && !!b && a.meta === b.meta && a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i] && a.S.get(id) === b.S.get(id));
 const yToZ = q => [q[0], -q[2], q[1], q[3]];
 function migrateYup(list) { for (const o of list) o.cv = o.type === 'curve' ? o.cv.map(yToZ) : o.cv.map(r => r.map(yToZ)); return list; }
+const listMoved = () => rsync.a !== objs || rsync.n !== objs.length || rsync.v !== objs.ver;
+// The object order after (or before, back) a step, from the order on the other side; has(id): the id is on that side
+function orderOf(ids, st, back, has) { if (st.ordB) return back ? st.ordB : st.ordA; if (!st.mv) return ids;
+  const rm = new Set(), ins = [];
+  for (const c of st.ch) { const t = back ? c[1] : c[2], h = has(c[0]); if (t === null && h) rm.add(c[0]); else if (t !== null && !h) ins.push([back ? c[3] : c[4], c[0]]); }
+  const L = rm.size ? ids.filter(id => !rm.has(id)) : ids; if (!ins.length) return L === ids ? ids.slice() : L;
+  ins.sort((a, b) => a[0] - b[0]); const out = []; let k = 0;
+  for (const [ix, id] of ins) { while (out.length < ix && k < L.length) out.push(L[k++]); out.push(id); } while (k < L.length) out.push(L[k++]); return out; }
+function applyTo(R, st, back) { R.ids = orderOf(R.ids, st, back, id => R.S.has(id));
+  for (const c of st.ch) { const t = back ? c[1] : c[2]; if (t === null) R.S.delete(c[0]); else R.S.set(c[0], t); }
+  const m = back ? st.mb : st.ma; if (m !== undefined) R.meta = m; }
+// Step i as the whole scene JSON (the format saved before): the recorded scene walked back or forward to step i
+function stateJSON(i) { if (!rec || i < 0) return ''; const R = {S: i === hi ? rec.S : new Map(rec.S), ids: rec.ids, meta: rec.meta};
+  for (let j = hi; j > i; j--) applyTo(R, hist[j], true); for (let j = hi + 1; j <= i; j++) applyTo(R, hist[j], false);
+  return '{"v":3,"objs":[' + R.ids.map(id => R.S.get(id)).join(',') + '],' + R.meta.slice(1); }
+// The changes from rec to the scene, for the candidate ids C (the list itself is compared only when it changed)
+function diffNow(C, keepList) { const ix = idIndex(), d = {ch: [], ids: rec.ids, mv: false, posB: null, posA: null};
+  if (!keepList && listMoved()) { const ids = []; for (const o of objs) if (!o.tmpEdge) ids.push(o.id);
+    const now = new Set(ids), rs = new Set(), as = new Set(); for (const id of rec.ids) if (!now.has(id)) rs.add(id); for (const id of ids) if (!rec.S.has(id)) as.add(id);
+    let i = 0, j = 0, same = true; for (;;) { while (i < rec.ids.length && rs.has(rec.ids[i])) i++; while (j < ids.length && as.has(ids[j])) j++;
+      if (i >= rec.ids.length || j >= ids.length) { same = i >= rec.ids.length && j >= ids.length; break; } if (rec.ids[i++] !== ids[j++]) { same = false; break; } }
+    for (const id of rs) C.add(id); for (const id of as) C.add(id); d.ids = ids;
+    if (!same) { d.ordB = rec.ids; d.ordA = ids; } else if (rs.size || as.size) { d.mv = true; d.posB = new Map(); d.posA = new Map();
+      rec.ids.forEach((id, k) => { if (rs.has(id)) d.posB.set(id, k); }); ids.forEach((id, k) => { if (as.has(id)) d.posA.set(id, k); }); } }
+  for (const id of C) { const o = ix.get(id), old = rec.S.get(id);
+    if (!o || o.tmpEdge) { if (old !== undefined && !keepList) d.ch.push([id, old, null, d.posB?.get(id) ?? -1, -1]); continue; }
+    if (keepList && old === undefined) continue;
+    const t = JSON.stringify(o); shal.set(id, shallow(o)); if (t !== old) d.ch.push([id, old ?? null, t, -1, old === undefined ? d.posA?.get(id) ?? -1 : -1]); }
+  d.meta = keepList ? rec.meta : metaJSON(); return d; }
+function commit(d) { for (const c of d.ch) { if (c[2] === null) { rec.S.delete(c[0]); shal.delete(c[0]); } else rec.S.set(c[0], c[2]); recBytes += (c[2] ? c[2].length : 0) - (c[1] ? c[1].length : 0); saveIds.add(c[0]); }
+  rec.ids = d.ids; rec.meta = d.meta; if (!d.keep) rsync = {a: objs, n: objs.length, v: objs.ver}; }
+const stepBytes = st => st.ch.reduce((s, c) => s + (c[1] ? c[1].length : 0) + (c[2] ? c[2].length : 0), 0) + (st.ordB ? 8 * (st.ordB.length + st.ordA.length) : 0);
+const HIST_STEPS = 80, HIST_BYTES = 300e6; // undo memory: at most 80 steps and about 300 MB of object texts (the oldest steps go first)
+function baseState() { const S = new Map(), ids = []; recBytes = 0; shal.clear();
+  for (const o of objs) { if (o.tmpEdge) continue; const t = JSON.stringify(o); ids.push(o.id); S.set(o.id, t); shal.set(o.id, shallow(o)); recBytes += t.length; }
+  rec = {S, ids, meta: metaJSON()}; rsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); hist = [new Step([], {bytes: 0})]; hi = 0; saveAll = true; }
 function record(msg) {
-  const st = captureState(hist[hi]); touchedIds.clear();
-  if (!sameState(st, hist[hi])) { hist = hist.slice(0, hi + 1); hist.push(st); if (hist.length > 80) hist.shift(); hi = hist.length - 1; } // an unchanged scene adds no step, so every Ctrl+Z shows a change
+  if (!rec || hi < 0) baseState();
+  else { scanRest(); const C = new Set(touchedIds); for (const id of selObjs) C.add(id); for (const id of foundIds) C.add(id); const d = diffNow(C); touchedIds.clear(); foundIds.clear();
+    if (d.ch.length || d.ordB || d.meta !== rec.meta) { // an unchanged scene adds no step, so every Ctrl+Z shows a change
+      const st = new Step(d.ch, {mv: d.mv, ordB: d.ordB, ordA: d.ordA, mb: d.meta !== rec.meta ? rec.meta : undefined, ma: d.meta !== rec.meta ? d.meta : undefined});
+      st.bytes = stepBytes(st); if (d.meta !== rec.meta) saveMeta = true; commit(d);
+      hist.length = hi + 1; hist.push(st); hi = hist.length - 1;
+      let tot = 0; for (const s of hist) tot += s.bytes; while (hist.length > 2 && (hist.length > HIST_STEPS + 1 || tot > HIST_BYTES)) { tot -= hist[1].bytes; hist.shift(); hist[0] = new Step([], {bytes: 0}); hi--; } } }
   persist(); if (msg) hint(msg, 'ok'); ui(); verifyShapes(); verifyState();
 }
-// Idle check of the recorded step: an object changed without being redrawn or selected (a renamed layer of objects, a
-// flag set by a command) gets its text updated in the current step, by chunks in idle time
-let stateJob = 0, stateRun = null;
-function verifyState() { clearTimeout(stateJob); const st = hist[hi]; stateRun = null; if (!st) return; let i = 0;
-  const run = (budget) => { if (st !== hist[hi]) return true; const t = performance.now(); let changed = false;
-    while (i < objs.length && performance.now() - t < budget) { const o = objs[i++]; if (o.tmpEdge || !st.S.has(o.id) || touchedIds.has(o.id)) continue; // a redrawn object is taken at the next step
-      const j = JSON.stringify(o); if (j !== st.S.get(o.id)) { st.S.set(o.id, j); changed = true; } }
-    if (changed) saveDirty = true; return i >= objs.length; };
-  stateRun = () => { clearTimeout(stateJob); run(Infinity); stateRun = null; };
-  const step = () => { if (!run(8)) stateJob = setTimeout(step, 30); else stateRun = null; };
+// Changes made since the last step (an object changed without a redraw, found by the idle check, or a step being left by
+// undo) join the current step, as if recorded with it
+function amend(found) { if (!rec) return; let C;
+  if (found) { C = foundIds; foundIds = new Set(); if (!C.size) return; } // the idle check: only the objects it found, in place (an edit in progress waits for its step)
+  else { scanRest(); C = new Set(touchedIds); for (const id of selObjs) C.add(id); for (const id of foundIds) C.add(id); touchedIds.clear(); foundIds.clear(); if (!C.size && !listMoved()) return; }
+  const d = diffNow(C, !!found), st = hist[hi]; d.keep = !!found; if (!d.ch.length && !d.ordB && !d.mv && d.meta === rec.meta) { commit(d); return; }
+  if (st && hi > 0) {
+    if (d.mv || d.ordB) { if (!st.ordB) { st.ordB = orderOf(rec.ids, st, true, id => rec.S.has(id)); } st.ordA = d.ids; st.mv = false; }
+    const at = new Map(st.ch.map((c, k) => [c[0], k]));
+    for (const c of d.ch) { const k = at.get(c[0]); if (k === undefined) st.ch.push(c); else st.ch[k][2] = c[2]; }
+    st.ch = st.ch.filter(c => c[1] !== c[2]);
+    if (d.meta !== rec.meta) { if (st.mb === undefined) st.mb = rec.meta; st.ma = d.meta; }
+    st.bytes = stepBytes(st); }
+  if (d.meta !== rec.meta) saveMeta = true; commit(d); persist(); }
+// Idle check of the recorded step: an object whose fields changed without a redraw (a rename, a flag set by a command) is
+// found by chunks in idle time and joins the current step; record() and undo finish the check first
+let stateJob = 0, scanL = null, scanI = 0, foundIds = new Set();
+function scanStep(budget) { if (scanL !== objs) { scanL = objs; scanI = 0; } const t = performance.now(), L = scanL;
+  while (scanI < L.length) { const o = L[scanI++]; if (!o.tmpEdge && !sameShallow(o, shal.get(o.id))) foundIds.add(o.id); if ((scanI & 255) === 0 && performance.now() - t > budget) return false; }
+  scanL = null; return true; }
+function scanRest() { if (scanL) scanStep(Infinity); }
+function verifyState() { clearTimeout(stateJob); scanL = objs; scanI = 0;
+  const step = () => { if (!scanL) return; if (scanStep(8)) { if (foundIds.size) amend(true); } else stateJob = setTimeout(step, 30); };
   stateJob = setTimeout(step, 400); }
-const finishVerify = () => { if (stateRun) stateRun(); };
-/* Autosave: the scene goes to IndexedDB (no size limit, unlike localStorage), 2 s after the last change and right away when
-   the page is hidden or closed; the save itself runs in idle time. Older autosaves in localStorage are still read. */
-const IDB = {db: null, open() { return this.db || (this.db = new Promise((res, rej) => { try { const r = indexedDB.open('atelier-nurbs', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); },
+/* Autosave: each object goes to IndexedDB as its own record (store 'o', keyed by id) and only the objects changed since the
+   last save are written, 2 s after the last change and right away when the page is hidden; the order and the layers go with
+   them in one record. localStorage keeps a marker 'idb2'; on page close a small scene goes straight to localStorage (a
+   synchronous write that cannot be cut short), so clearing localStorage still starts a fresh scene. Older autosaves (a whole
+   scene in localStorage, or under the marker 'idb') are still read. */
+const IDB = {db: null, open() { return this.db || (this.db = new Promise((res, rej) => { try { const r = indexedDB.open('atelier-nurbs', 2);
+  r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('o')) db.createObjectStore('o'); };
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); },
   async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => rej(q.error); }); },
-  async put(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); } };
-// localStorage keeps a marker 'idb' once the scene is in IndexedDB; on page close the scene goes straight to localStorage
-// when it fits (a synchronous write that cannot be cut short), so clearing localStorage still starts a fresh scene.
-let saveTimer = 0, saveDirty = false, saveSeq = 0;
+  async write(all, puts, dels, meta) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction(['kv', 'o'], 'readwrite'), os = t.objectStore('o'), kv = t.objectStore('kv');
+    if (all) { os.clear(); kv.delete(SKEY); } for (const [id, txt] of puts) os.put(txt, id); for (const id of dels) os.delete(id); kv.put(meta, SKEY + '#m');
+    t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
+  async load() { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction(['kv', 'o']), m = t.objectStore('kv').get(SKEY + '#m'), K = t.objectStore('o').getAllKeys(), V = t.objectStore('o').getAll();
+    t.oncomplete = () => { if (!m.result) return res(null); const M = new Map(); K.result.forEach((k, i) => M.set(k, V.result[i])); res({m: m.result, M}); }; t.onerror = t.onabort = () => rej(t.error); }); } };
+let saveTimer = 0, saveDirty = false, saveSeq = 0, saveIds = new Set(), saveAll = true, saveMeta = true;
 function persist() { saveDirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 2000); } // the autosave follows undo and redo too
-function flushSave() { clearTimeout(saveTimer); if (!saveDirty || !hist[hi]) return Promise.resolve(); saveDirty = false; finishVerify(); const t = hist[hi].json(), my = ++saveSeq;
-  return IDB.put(SKEY, t).then(() => { if (my === saveSeq) try { localStorage.setItem(SKEY, 'idb'); } catch (e) {} }).catch(() => { try { localStorage.setItem(SKEY, t); } catch (e) {} }); }
-function saveNow() { if (!saveDirty || !hist[hi]) return; clearTimeout(saveTimer); finishVerify(); const t = hist[hi].json(); ++saveSeq;
-  try { localStorage.setItem(SKEY, t); saveDirty = false; } catch (e) { flushSave(); } }
+function flushSave() { clearTimeout(saveTimer); if (!saveDirty || !rec) return Promise.resolve(); saveDirty = false;
+  const all = saveAll, ids = saveIds, puts = [], dels = []; saveAll = false; saveIds = new Set(); saveMeta = false;
+  for (const id of all ? rec.ids : ids) { const t = rec.S.get(id); if (t === undefined) dels.push(id); else puts.push([id, t]); }
+  const meta = JSON.stringify({ids: rec.ids, meta: rec.meta}), my = ++saveSeq;
+  return IDB.write(all, puts, dels, meta).then(() => { if (my === saveSeq) try { localStorage.setItem(SKEY, 'idb2'); } catch (e) {} })
+    .catch(() => { if (all) saveAll = true; else for (const id of ids) saveIds.add(id); saveMeta = true; try { if (recBytes < 4e6) localStorage.setItem(SKEY, stateJSON(hi)); } catch (e) {} }); }
+function saveNow() { if (!saveDirty || !rec) return; clearTimeout(saveTimer);
+  if (recBytes < 4e6) { ++saveSeq; try { localStorage.setItem(SKEY, stateJSON(hi)); saveDirty = false; saveAll = true; return; } catch (e) {} } flushSave(); }
 addEventListener('pagehide', saveNow); document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
-// Go to another step: only the objects whose text differs from the step being left are rebuilt and redrawn
-function restore(st, cur) { cur = cur || captureState(hist[hi]);
-  const keep = new Map(); for (const o of objs) if (!o.tmpEdge && st.S.has(o.id) && cur.S.get(o.id) === st.S.get(o.id)) keep.set(o.id, o);
-  const changed = [], L = st.ids.map(id => { const o = keep.get(id); if (o) return o; const n = JSON.parse(st.S.get(id)); changed.push(n); return n; });
-  const m = JSON.parse(st.meta), layersSame = JSON.stringify(layers) === JSON.stringify(m.layers || []), gone = objs.filter(o => !keep.has(o.id));
-  objs = asList(L); nextId = m.nextId; notes = Array.isArray(m.notes) ? m.notes : []; drawNotes(); layers = m.layers || []; curLayer = m.curLayer ?? curLayer;
-  adoptLayers(layersSame ? changed : objs); selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id);
-  const tq = tessH; setTessH(objs);
-  if (!layersSame || tessH !== tq) { refreshAll(); touchedIds.clear(); return; } // layer looks or tessellation size changed: every object may look different
+// Go one step back (or forward): only the objects of the step are rebuilt and redrawn
+function applyScene(st, back) { const ix = idIndex(), cs = new Set(st.ch.map(c => c[0])), gone = [];
+  for (const id of cs) { const o = ix.get(id); if (o) gone.push(o); } for (const o of objs) if (o.tmpEdge) gone.push(o);
+  applyTo(rec, st, back); for (const c of st.ch) saveIds.add(c[0]); if (st.mb !== undefined) saveMeta = true;
+  const changed = [], L = rec.ids.map(id => { if (!cs.has(id)) { const o = ix.get(id); if (o) return o; } const n = JSON.parse(rec.S.get(id)); changed.push(n); return n; });
+  const m = JSON.parse(rec.meta), nl = m.layers || [];
+  // layers whose look changed (visibility, lock, colour, material, parent, or added / removed): their objects are redrawn
+  const lj = new Map(layers.map(l => [l.id, JSON.stringify(l)])), dl = new Set(); for (const l of nl) { if (lj.get(l.id) !== JSON.stringify(l)) dl.add(l.id); lj.delete(l.id); } for (const id of lj.keys()) dl.add(id);
+  const oldCur = curLayer;
+  objs = asList(L); nextId = m.nextId; notes = Array.isArray(m.notes) ? m.notes : []; drawNotes(); layers = nl; curLayer = m.curLayer ?? curLayer;
+  if (curLayer !== oldCur) dl.add(oldCur).add(curLayer); // objects on a missing layer are shown on the current one
+  adoptLayers(dl.size ? objs : changed); for (const o of changed) shal.set(o.id, shallow(o));
+  selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id);
+  const look = dl.size ? objs.filter(o => dl.has(o.layer) || layerChain(layerOf(o)).some(x => dl.has(x.id))) : [];
   contDirty = true; for (const id of [...combOn]) if (!byId(id)) combOn.delete(id);
-  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSig.delete(o.id); tcache.delete(o.id); }
-  for (const o of changed) refresh(o, true);
-  touchedIds.clear(); restyle(); ui(); req(); }
-function undo() { if (hi > 0) { gzOff.key = ''; finishVerify(); const cur = captureState(hist[hi]); restore(hist[--hi], cur); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
-function redo() { if (hi < hist.length - 1) { gzOff.key = ''; finishVerify(); const cur = captureState(hist[hi]); restore(hist[++hi], cur); persist(); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
+  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSel.delete(o.id); dispPts.delete(o.id); dispSig.delete(o.id); gsumDrawn.delete(o.id); tcache.delete(o.id); }
+  for (const o of changed) refresh(o, true); const ch = new Set(changed); for (const o of look) if (!ch.has(o)) refresh(o, true);
+  rsync = dsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); restyle(); ui(); req(); verifyShapes(); verifyState(); }
+function undo() { if (hi > 0) { gzOff.key = ''; amend(); applyScene(hist[hi--], true); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
+function redo() { if (hi < hist.length - 1) { gzOff.key = ''; amend(); applyScene(hist[++hi], false); persist(); hint('Rétabli.'); } else hint('Rien à rétablir.', 'err'); }
 
 /* =================== GEOMETRY BUILDERS =================== */
 const SQ = Math.SQRT1_2;
@@ -3315,7 +3391,7 @@ function dropTmpEdges() { const L = objs.filter(o => o.tmpEdge); if (!L.length) 
   objs = objs.filter(o => !o.tmpEdge); selObjs = selObjs.filter(i => !ids.has(i)); L.forEach(refresh); markEdges([]);
   let k = 0; for (const o of objs) if (o.hist && o.hist.ids.some(i => ids.has(i))) { delete o.hist; markTouched(o); k++; } // built on an edge: no live history
   if (k) hint($('#hint').textContent.replace(/ ?\(historique[^)]*\)/, '') + ' Construit sur un bord de surface : sans historique.', 'ok');
-  if (hist[hi]) { hist[hi] = captureState(hist[hi]); touchedIds.clear(); } persist(); ui(); }
+  amend(); ui(); }
 function selMenu(e, items) { return new Promise(res => { const m = document.createElement('div'); m.className = 'selmenu'; m.setAttribute('role', 'menu');
   m.innerHTML = '<div class="smt">Menu de sélection</div>' + items.map((it, i) => `<button type="button" role="menuitem" data-i="${i}">${esc(it.t)}</button>`).join('');
   document.body.appendChild(m); const W = m.offsetWidth, H = m.offsetHeight;
@@ -3362,7 +3438,7 @@ defCmd('Project', ['Projeter', 'ProjectCrv', 'ProjeterCourbe'], 'Projette des co
 defCmd('Unlink', ['Délier', 'Delier'], 'Retire les raccords vivants des surfaces sélectionnées (leur forme reste)', async () => {
   const L = await selectObjs(isSrf, 'les surfaces à délier'); if (!L) return; let n = 0;
   for (const f of objs) if (f.links) { const k = f.links.length; f.links = f.links.filter(l => !L.includes(f) && !L.some(o => o.id === l.ref)); n += k - f.links.length; if (!f.links.length) delete f.links; }
-  if (!n) return hint('Unlink : ces surfaces n’ont pas de raccord vivant.', 'err'); refreshAll(); record(`${n} raccord(s) retiré(s) ; la forme est conservée.`); });
+  if (!n) return hint('Unlink : ces surfaces n’ont pas de raccord vivant.', 'err'); refreshSome(L); record(`${n} raccord(s) retiré(s) ; la forme est conservée.`); });
 defCmd('MatchSrf', ['Match'], 'Raccord ponctuel (G0/G1/G2) du bord le plus proche, sans le maintenir ensuite', async () => {
   const ss = await selectObjs(isSrf, 'la surface à modifier puis la surface de référence', 2); if (!ss) return;
   card('MatchSrf', `« ${esc(ss[0].name)} » est modifiée pour rejoindre « ${esc(ss[1].name)} » sur le bord le plus proche, une seule fois (Raccorder garde le raccord).`, [['g1', 'Continuité', 'sel', LINK_G]], () => {
@@ -3536,7 +3612,7 @@ const shrinkMsg = R => { const f = R.filter(r => r && r.fit), b = R.filter(r => 
 defCmd('ShrinkTrimmedSrf', ['Réduire', 'RéduireDécoupe', 'ShrinkTrimmedSurface'], 'Ramène les points de contrôle d’une surface découpée sur la partie restante', async () => {
   const L = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!L) return;
   const R = L.map(o => { const r = shrinkTrimmed(o); refresh(o); return r; }); if (!R.some(Boolean)) return hint('Rien à réduire : la partie restante couvre déjà presque toute la surface.', 'err');
-  refreshAll(); record(shrinkMsg(R) + '.'); });
+  refreshSome([]); record(shrinkMsg(R) + '.'); });
 defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe des courbes ou une surface avec des courbes (cliquez la partie à supprimer) ; les courbes de coupe se coupent aussi entre elles', async () => {
   const cut = await selectObjs(isGeoCrv, 'les courbes de coupe'); if (!cut) return; let n = 0;
   for (;;) {
@@ -3546,7 +3622,7 @@ defCmd('Trim', ['Ajuster', 'Découper'], 'Découpe des courbes ou une surface av
     for (const c of cut) { const P = trimPolys(o, c, dir); if (!P) continue; done++;
       const t = P.closed ? (inPoly(h.uv, P.A) ? {uv: P.A} : {uv: P.A, keep: 'in'}) : {uv: inPoly(h.uv, P.A) ? P.A : P.B}; o.trims = (o.trims || []).concat([t]); }
     if (!done) { hint('Les courbes ne se projettent pas sur cette surface dans la direction de cette vue.', 'err'); continue; }
-    const r = shrinkTrimmed(o); n++; refresh(o); refreshAll(); record(r ? 'Surface ajustée : ' + shrinkMsg([r]) + ' (Ctrl+Z pour revenir).' : 'Surface ajustée (Untrim pour revenir).'); } });
+    const r = shrinkTrimmed(o); n++; refresh(o); refreshSome([]); record(r ? 'Surface ajustée : ' + shrinkMsg([r]) + ' (Ctrl+Z pour revenir).' : 'Surface ajustée (Untrim pour revenir).'); } });
 // Trim a curve: cut where the cutting curves cross it (in space, else seen along dir), the piece under t (0..1) removed;
 // the curve keeps its first remaining piece, a second one (a middle piece removed) becomes a new curve
 function trimCrv(o, t, cutters, dir) {
@@ -3620,7 +3696,7 @@ defCmd('Split', ['Diviser'], 'Divise des surfaces ou des courbes avec des courbe
     objs = objs.filter(x => x !== o); nCrv++;
     parts.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer, sym: o.sym}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); made.push(n.id); }); }
   if (!made.length) return hint('Diviser : ' + msg.join(' ; ') + '.', 'err');
-  selObjs = made; refreshAll(); ui();
+  selObjs = made; refreshSome([]);
   record(`Divisé : ${made.length} morceau(x)` + (nCrv ? ` (${nCrv} courbe(s) coupée(s) aux intersections)` : '') + (shrunk.some(Boolean) ? ' · ' + shrinkMsg(shrunk) : '') + (msg.length ? ' · ' + msg.join(' ; ') : '') + '.'); });
 defCmd('Untrim', ['AnnulerDécoupe'], 'Retire les découpes des surfaces', async () => {
   const ss = await selectObjs(o => isSrf(o) && o.trims && o.trims.length, 'les surfaces découpées'); if (!ss) return;
@@ -3635,7 +3711,7 @@ defCmd('Join', ['Joindre'], 'Joint des courbes bout à bout (surfaces : groupée
     msg.push(`${r.n} courbes jointes` + (r.approx ? ' (degrés différents : reconstruites, forme approchée)' : ' (exact)')); }
   if (ss.length >= 2) { const g = nextGroup(); ss.forEach(o => o.group = g); selObjs.push(...ss.map(o => o.id)); msg.push(`${ss.length} surfaces groupées (pas de polysurface dans l’atelier)`); }
   if (!msg.length) return hint('Join : sélectionnez au moins 2 courbes (ou 2 surfaces).', 'err');
-  refreshAll(); record(msg.join(' ; ') + '.'); });
+  refreshSome([]); record(msg.join(' ; ') + '.'); });
 // Explode (Rhino): a curve is cut where it has a kink, i.e. at interior knots of multiplicity >= degree (joined curves,
 // polyline segments); joined surfaces (kept as a group here) are released.
 function explodeCrv(c) {
@@ -3663,7 +3739,7 @@ defCmd('Explode', ['Exploser', 'Éclater'], 'Sépare en éléments indépendants
       P.forEach((c, i) => { const n = mkCurve(c, `${o.name} ${i + 1}`); Object.assign(n, {color: o.color, colorBy: o.colorBy, layer: o.layer}); if (o.rmat) n.rmat = {...o.rmat}; objs.push(n); out.push(n.id); }); }
     else { if (o.group) { delete o.group; ns++; } out.push(o.id); } }
   if (!nc && !ns && !nm && !nl) return hint('Explode : rien à exploser. Ces objets sont déjà indépendants (courbe sans angle, surface ni jointe ni en symétrie live).', 'err');
-  selObjs = out; refreshAll(); ui();
+  selObjs = out; refreshSome(parts);
   record([nm && `${nm} moitié(s) miroir devenue(s) indépendante(s)`, nc && `${nc} courbe(s) explosée(s) en ${np} morceaux`, ns && `${ns} surface(s) libérée(s)`, nl && `${nl} raccord(s) vivant(s) retiré(s)`].filter(Boolean).join(' ; ') + ' : chaque élément se déplace seul.'); });
 // Rebuild a curve (Rhino's Rebuild): n control points, degree p, uniform knots, least squares on the curve, its ends kept with
 // continuity g (0 position … 4 G4): the first and last g + 1 points carry the original's derivatives up to g, so a rebuilt edge
@@ -3725,7 +3801,7 @@ defCmd('Refine', ['Densifier', 'Multiplier', 'MultiplierPoints', 'Subdiviser'], 
   card('Refine', 'Ajoute des rangées de points de contrôle au milieu des intervalles existants : la forme ne bouge pas, vous avez plus de points pour retoucher localement.',
     [['refDir', 'Direction (surfaces)', 'sel', [['uv', 'U et V'], ['u', 'U seulement'], ['v', 'V seulement']]], ['refN', 'Chaque intervalle en', 'sel', [['2', '2 parties'], ['3', '3 parties'], ['4', '4 parties']]]], () => {
     const n = clamp(+prefs.refN || 2, 2, 4), dirs = prefs.refDir === 'uv' ? ['u', 'v'] : [prefs.refDir], before = L.map(o => isCrv(o) ? o.cv.length : o.cv.length + ' × ' + o.cv[0].length);
-    for (const o of L) { refineObj(o, dirs, n); refresh(o); } selCV.clear(); closeCard(); refreshAll();
+    for (const o of L) { refineObj(o, dirs, n); refresh(o); } selCV.clear(); closeCard(); refreshSome([]);
     const after = L.map(o => isCrv(o) ? o.cv.length : o.cv.length + ' × ' + o.cv[0].length);
     record(L.length === 1 ? `Points de contrôle : ${before[0]} → ${after[0]}, forme inchangée.` : `${L.length} objets densifiés, forme inchangée.`); }, 'Densifier'); });
 defCmd('InsertKnot', ['Isoparme', 'InsérerNœud'], 'Insère un nœud (rangée de points) sans changer la forme', async () => {
@@ -3850,40 +3926,40 @@ defCmd('SelNone', ['Désélectionner'], 'Désélectionne tout', () => { selObjs 
 defCmd('SelCrv', [], 'Sélectionne toutes les courbes', () => selWhere(isCrv), {norepeat: true});
 defCmd('SelSrf', [], 'Sélectionne toutes les surfaces', () => selWhere(isSrf), {norepeat: true});
 defCmd('Hide', ['Masquer'], 'Masque les objets sélectionnés (Ctrl+H)', async () => { const L = await selectObjs(() => true, 'les objets à masquer'); if (!L) return;
-  L.forEach(o => { o.vis = false; pointsOn.delete(o.id); }); selObjs = []; selCV.clear(); refreshAll(); record(`${L.length} objet(s) masqué(s) (Ctrl+Alt+H pour afficher).`); });
-defCmd('Show', ['Afficher'], 'Affiche les objets masqués (Ctrl+Alt+H)', () => { const L = objs.filter(o => !o.vis); L.forEach(o => o.vis = true); selObjs = L.map(o => o.id); refreshAll(); record(`${L.length} objet(s) affiché(s).`); });
+  L.forEach(o => { o.vis = false; pointsOn.delete(o.id); }); selObjs = []; selCV.clear(); refreshSome(L); record(`${L.length} objet(s) masqué(s) (Ctrl+Alt+H pour afficher).`); });
+defCmd('Show', ['Afficher'], 'Affiche les objets masqués (Ctrl+Alt+H)', () => { const L = objs.filter(o => !o.vis); L.forEach(o => o.vis = true); selObjs = L.map(o => o.id); refreshSome(L); record(`${L.length} objet(s) affiché(s).`); });
 defCmd('Lock', ['Verrouiller'], 'Verrouille les objets sélectionnés (Ctrl+L)', async () => { const L = await selectObjs(() => true, 'les objets à verrouiller'); if (!L) return;
-  L.forEach(o => { o.lock = true; pointsOn.delete(o.id); }); selObjs = []; selCV.clear(); refreshAll(); record(`${L.length} objet(s) verrouillé(s) (Ctrl+Alt+L pour déverrouiller).`); });
-defCmd('Unlock', ['Déverrouiller'], 'Déverrouille tous les objets (Ctrl+Alt+L)', () => { const L = objs.filter(o => o.lock); L.forEach(o => delete o.lock); refreshAll(); record(`${L.length} objet(s) déverrouillé(s).`); });
+  L.forEach(o => { o.lock = true; pointsOn.delete(o.id); }); selObjs = []; selCV.clear(); refreshSome(L); record(`${L.length} objet(s) verrouillé(s) (Ctrl+Alt+L pour déverrouiller).`); });
+defCmd('Unlock', ['Déverrouiller'], 'Déverrouille tous les objets (Ctrl+Alt+L)', () => { const L = objs.filter(o => o.lock); L.forEach(o => delete o.lock); refreshSome(L); record(`${L.length} objet(s) déverrouillé(s).`); });
 // Pick among hidden (or locked) objects: they are shown (or unlocked) for the time of the pick only, then the ones not
 // picked go back as they were. Escape leaves everything unchanged.
 async function pickAmong(L, set, what) {
   if (!L.length) return null; const ids = new Set(L.map(o => o.id)); L.forEach(o => set(o, false));
-  selObjs = []; selCV.clear(); refreshAll(); let P = null;
+  selObjs = []; selCV.clear(); refreshSome(L); let P = null;
   try { P = await selectObjs(o => ids.has(o.id), what); }
-  finally { const keep = new Set((P || []).map(o => o.id)); L.forEach(o => { if (!keep.has(o.id)) set(o, true); }); refreshAll(); }
+  finally { const keep = new Set((P || []).map(o => o.id)); L.forEach(o => { if (!keep.has(o.id)) set(o, true); }); refreshSome(L); }
   return P; }
 const hideSet = (o, on) => { o.vis = !on; if (on) pointsOn.delete(o.id); }, lockSet = (o, on) => { if (on) { o.lock = true; pointsOn.delete(o.id); } else delete o.lock; };
 defCmd('ShowSelected', ['AfficherSél', 'AfficherSelection'], 'Fait réapparaître les objets masqués que vous choisissez', async () => {
   const H = objs.filter(o => !o.vis && layerShown(layerOf(o))); if (!H.length) return hint('Aucun objet masqué.', 'err');
   const P = await pickAmong(H, hideSet, 'les objets masqués à faire réapparaître (ils sont montrés le temps du choix), puis Entrée'); if (!P) return;
-  selObjs = P.map(o => o.id); refreshAll(); record(`${P.length} objet(s) réaffiché(s).`); });
+  selObjs = P.map(o => o.id); refreshSome(P); record(`${P.length} objet(s) réaffiché(s).`); });
 defCmd('HideUnselected', ['Isoler', 'Isolate', 'MasquerReste'], 'Isole la sélection : masque tous les autres objets (Show pour tout revoir)', async () => {
   const L = await selectObjs(() => true, 'les objets à garder visibles'); if (!L) return; const keep = new Set(L.map(o => o.id));
-  const H = objs.filter(o => o.vis && !keep.has(o.id)); H.forEach(o => hideSet(o, true)); refreshAll(); record(`${H.length} autre(s) objet(s) masqué(s) (Show pour tout revoir).`); });
+  const H = objs.filter(o => o.vis && !keep.has(o.id)); H.forEach(o => hideSet(o, true)); refreshSome(H); record(`${H.length} autre(s) objet(s) masqué(s) (Show pour tout revoir).`); });
 defCmd('HideSwap', ['InverserMasqués'], 'Inverse : les objets visibles sont masqués, les objets masqués réapparaissent', () => {
   const V = objs.filter(o => o.vis), H = objs.filter(o => !o.vis); if (!H.length) return hint('Aucun objet masqué à échanger.', 'err');
-  V.forEach(o => hideSet(o, true)); H.forEach(o => hideSet(o, false)); selObjs = []; selCV.clear(); refreshAll(); record(`${H.length} affiché(s), ${V.length} masqué(s).`); });
+  V.forEach(o => hideSet(o, true)); H.forEach(o => hideSet(o, false)); selObjs = []; selCV.clear(); refreshSome(V.concat(H)); record(`${H.length} affiché(s), ${V.length} masqué(s).`); });
 defCmd('UnlockSelected', ['DéverrouillerSél', 'DeverrouillerSel'], 'Déverrouille les objets verrouillés que vous choisissez', async () => {
   const K = objs.filter(o => o.lock && shown(o)); if (!K.length) return hint('Aucun objet verrouillé visible.', 'err');
   const P = await pickAmong(K, lockSet, 'les objets verrouillés à libérer, puis Entrée'); if (!P) return;
-  selObjs = P.map(o => o.id); refreshAll(); record(`${P.length} objet(s) déverrouillé(s).`); });
+  selObjs = P.map(o => o.id); refreshSome(P); record(`${P.length} objet(s) déverrouillé(s).`); });
 defCmd('LockUnselected', ['VerrouillerReste', 'IsolateLock'], 'Verrouille tous les objets sauf la sélection, pour travailler sur elle sans toucher au reste', async () => {
   const L = await selectObjs(() => true, 'les objets à laisser libres'); if (!L) return; const keep = new Set(L.map(o => o.id));
-  const K = objs.filter(o => !o.lock && !keep.has(o.id)); K.forEach(o => lockSet(o, true)); refreshAll(); record(`${K.length} autre(s) objet(s) verrouillé(s) (Unlock pour tout libérer).`); });
+  const K = objs.filter(o => !o.lock && !keep.has(o.id)); K.forEach(o => lockSet(o, true)); refreshSome(K); record(`${K.length} autre(s) objet(s) verrouillé(s) (Unlock pour tout libérer).`); });
 defCmd('LockSwap', ['InverserVerrous'], 'Inverse : les objets libres sont verrouillés, les objets verrouillés sont libérés', () => {
   const F = objs.filter(o => !o.lock), K = objs.filter(o => o.lock); if (!K.length) return hint('Aucun objet verrouillé à échanger.', 'err');
-  F.forEach(o => lockSet(o, true)); K.forEach(o => lockSet(o, false)); selObjs = []; selCV.clear(); refreshAll(); record(`${K.length} libéré(s), ${F.length} verrouillé(s).`); });
+  F.forEach(o => lockSet(o, true)); K.forEach(o => lockSet(o, false)); selObjs = []; selCV.clear(); refreshSome(F.concat(K)); record(`${K.length} libéré(s), ${F.length} verrouillé(s).`); });
 defCmd('Group', ['Grouper'], 'Groupe les objets sélectionnés (Ctrl+G)', async () => { const L = await selectObjs(() => true, 'les objets à grouper', 2); if (!L) return;
   const g = nextGroup(); L.forEach(o => o.group = g); ui(); record(`${L.length} objets groupés.`); });
 defCmd('Ungroup', ['Dégrouper'], 'Dégroupe les objets sélectionnés (Ctrl+Maj+G)', async () => { const L = await selectObjs(o => o.group, 'les groupes'); if (!L) return;
@@ -4283,7 +4359,7 @@ function filletArc(c1, c2, r) { const {t1, t2, e1, e2, s1, s2, d1, d2} = crvCorn
 function finishFillet(o1, o2, k1, k2, arc, J, A, msg, name = 'Congé') {
   if (A) { Object.assign(o1, {p: k1.p, k: k1.k, cv: k1.cv}); Object.assign(o2, {p: k2.p, k: k2.k, cv: k2.cv}); }
   if (J && A) { const r = joinCurves([k1, arc, k2].filter(Boolean), 1e-5); if (r) { const j = mkCurve(r.c, o1.name); for (const f of ['layer', 'color', 'colorBy']) if (o1[f] !== undefined) j[f] = o1[f];
-      objs = objs.filter(o => o !== o1 && o !== o2); refreshAll(); return add1(j, msg + ', courbes jointes.'); } }
+      objs = objs.filter(o => o !== o1 && o !== o2); refreshSome([]); return add1(j, msg + ', courbes jointes.'); } }
   if (A) [o1, o2].forEach(o => refresh(o, true)); if (arc) return add1(mkCurve(arc, name), msg + '.'); record(msg + '.'); }
 
 // Derivatives 0..nd of a (rational) curve at the normalised parameter t, with respect to t (The NURBS Book A4.2)
@@ -4477,7 +4553,7 @@ defCmd('MatchCrv', ['RaccorderCourbe', 'AccorderCourbe', 'MatchCurve', 'Accorder
   prefs.matchG1 = S.gA; prefs.matchG = S.gB; prefs.matchJoin = S.join ? 'oui' : 'non'; prefs.blComb = S.comb ? 'oui' : 'non';
   const c = make(), kA = keepPart(a.o, S.tA, S.sA > 0 ? 0 : 1), msg = `Courbe raccordée ${G_LBL[S.gA]} / ${G_LBL[S.gB]}`;
   if (S.join) { const parts = [kA, c, ...(S.tB === 0 || S.tB === 1 ? [b.o] : [])], j = joinCurves(parts, 1e-6);
-    if (j) { const o = copyLook(mkCurve(j.c, a.o.name), a.o); objs = objs.filter(x => x !== a.o && (parts.length < 3 || x !== b.o)); refreshAll(); return add1(o, msg + ', courbes jointes.'); } }
+    if (j) { const o = copyLook(mkCurve(j.c, a.o.name), a.o); objs = objs.filter(x => x !== a.o && (parts.length < 3 || x !== b.o)); refreshSome([]); return add1(o, msg + ', courbes jointes.'); } }
   Object.assign(a.o, {p: kA.p, k: kA.k, cv: kA.cv}); refresh(a.o, true); add1(copyLook(mkCurve(c, 'Raccord de ' + a.o.name), a.o), msg + (S.join ? ' (jointure impossible).' : '.')); });
 // The end of A (endA: 0 start, 1 end) moved onto B at tB, its derivatives up to g those of B continued past that point
 // (into B when tB is an end, along B's direction otherwise; inv flips it), the speed of A at that end kept.
@@ -5084,7 +5160,7 @@ defCmd('MergeSrf', ['FusionnerSurfaces', 'Fusionner', 'UnirSurfaces'], 'Fusionne
   else { const [au0] = srfDom(A), [, bu1] = srfDom(B), la = au1 - au0, lb = bu1 - bu0, wA = dist(srfPt(A, au0, (av0 + av1) / 2), srfPt(A, au1, (av0 + av1) / 2)), wB = dist(srfPt(B, bu0, (bv0 + bv1) / 2), srfPt(B, bu1, (bv0 + bv1) / 2)), fa = wA / (wA + wB || 1);
     const F = (x, y) => x <= fa ? srfPt(A, au0 + la * x / fa, av0 + (av1 - av0) * y) : srfPt(B, bu0 + lb * (x - fa) / (1 - fa), bv0 + (bv1 - bv0) * y), f = fitSrfTol(F, Math.max(A.pu, B.pu), Math.max(A.pv, B.pv), 1e-4 * sz, A.cv.length + B.cv.length);
     S = f.s; how = `lissée, écart ${fmtLen(f.dev)} mm`; }
-  objs = objs.filter(o => o !== b.o); pointsOn.delete(b.o.id); selObjs = selObjs.filter(id => id !== b.o.id); Object.assign(a.o, {pu: S.pu, pv: S.pv, ku: S.ku, kv: S.kv, cv: S.cv}); refreshAll(); record(`Surfaces fusionnées (${how}).`); });
+  objs = objs.filter(o => o !== b.o); pointsOn.delete(b.o.id); selObjs = selObjs.filter(id => id !== b.o.id); Object.assign(a.o, {pu: S.pu, pv: S.pv, ku: S.ku, kv: S.kv, cv: S.cv}); refreshSome([a.o]); record(`Surfaces fusionnées (${how}).`); });
 defCmd('ExtrudeSrf', ['ExtruderSurface', 'ExtrusionSurface', 'Épaissir'], 'Extrude une surface en solide fermé (dessous, dessus et côtés groupés)', async () => {
   const L = await selectObjs(o => isSrf(o) && !o.dim, 'les surfaces'); if (!L) return; const F = cpFrame(), c = srfPt(L[0], ...srfDom(L[0]).filter((_, i) => i % 2 === 0));
   const h = await heightFrom(c, F.n, prefs.extDist); if (h === null || !need(Math.abs(h) > 1e-9, 'Distance nulle.')) return; prefs.extDist = h; const D = mul(F.n, h), out = [];
@@ -5458,7 +5534,7 @@ defCmd('Sketch', ['TraitJuste', 'Croquis', 'DessinLibre', 'Repasser'], 'Trait ju
   let st = null, clus = null; const ghosts = [];
   const view = () => penShow(ghosts.map(P => ({P, c: '#8a8f98', w: 2})));
   const tool = {erase: 'touchez un trait pour l’effacer', prompt: 'Dessinez · repassez sur un trait pour le corriger · appui léger : trait de construction · Entrée pour terminer', view,
-    down(p, s) { if (s.eraser) { const c = crvPickAt(p, s, 12); if (c && byId(c.o.id)) { objs = objs.filter(o => o !== c.o); selObjs = selObjs.filter(id => id !== c.o.id); refreshAll(); record('Trait effacé à la gomme.'); } else if (ghosts.length) { ghosts.pop(); view(); } return true; }
+    down(p, s) { if (s.eraser) { const c = crvPickAt(p, s, 12); if (c && byId(c.o.id)) { objs = objs.filter(o => o !== c.o); selObjs = selObjs.filter(id => id !== c.o.id); refreshSome([]); record('Trait effacé à la gomme.'); } else if (ghosts.length) { ghosts.pop(); view(); } return true; }
       st = strokeStart(p, s); return !!st; },
     move(p, s) { if (!st) return; strokeAdd(st, p, s); strokeSVG(p, st.P, st.pen && st.pr.reduce((a, b) => a + b, 0) / st.pr.length < .25 ? '#a0a6b0' : '#ffd27a'); },
     up(p) { if (!st) return; const S = st; st = null; penSVG(p, ''); const px = strokePx(S); if (S.P.length < 4 || px < 8) return;
@@ -5616,7 +5692,7 @@ defCmd('Gestures', ['Gestes', 'Geste'], 'Gestes au stylet : entourer (sélection
       const onCrv = (x, y, d = 16) => { const c = crvPickAt(p, clientOf(p, x, y), d); return c && isGeoCrv(c.o) ? c : null; };
       if (g.closed && g.rev < 3) { const inside = (x, y) => { let c = false; for (let i = 0, j = S.length - 1; i < S.length; j = i++) { const a = S[i], b = S[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
         const ids = vis.filter(o => { const Q = objScrPts(p, o).filter(q => q[2] < 1); return Q.length && Q.filter(q => inside(q[0], q[1])).length / Q.length >= .6; }).map(o => o.id);
-        selectIds(ids, {shiftKey: s0.shift, ctrlKey: s0.ctrl}); refreshAll(); ui(); return hint(ids.length ? `Geste « entourer » : ${ids.length} objet(s) sélectionné(s).` : 'Geste « entourer » : rien dedans.', ids.length ? 'ok' : 'err'); }
+        selectIds(ids, {shiftKey: s0.shift, ctrlKey: s0.ctrl}); refreshSome([]); return hint(ids.length ? `Geste « entourer » : ${ids.length} objet(s) sélectionné(s).` : 'Geste « entourer » : rien dedans.', ids.length ? 'ok' : 'err'); }
       if (g.rev >= 3) { const zig = g.prog > .6 && g.px < 4 * g.diag, under = vis.filter(o => { const Q = objScrPts(p, o); for (let i = 0; i + 1 < Q.length; i++) if (Q[i][2] < 1 && d2poly(Q[i][0], Q[i][1], S) < 10) return true; return isCrv(o) ? false : S.some(q => srfUnder(p, clientOf(p, ...q), o.id)); });
         if (zig) { const L = [...new Map(S.map(q => onCrv(...q)).filter(Boolean).map(c => [c.o.id, c.o])).values()].filter(o => o.p >= 2);
           if (!L.length) return hint('Zigzag : passez le long d’une courbe pour l’adoucir.', 'err'); L.forEach(o => { fairCrv(o, .004 * crvLength(o)); refresh(o, true); }); return record(`Geste « zigzag » : ${L.length} courbe(s) adoucie(s).`); }
@@ -6248,10 +6324,10 @@ function arrowView(k) { // plain arrows: rotate Perspective, pan the parallel vi
 function deleteSel() {
   if (selCV.size) return hint('Suppr agit sur les objets : utilisez Rebuild pour réduire les points.', 'err');
   const n = selObjs.length; if (!n) return;
-  objs = objs.filter(o => !isSel(o.id)); selObjs.forEach(id => pointsOn.delete(id)); selObjs = []; refreshAll(); record(`${n} objet(s) supprimé(s).`);
+  objs = objs.filter(o => !isSel(o.id)); selObjs.forEach(id => pointsOn.delete(id)); selObjs = []; refreshSome([]); record(`${n} objet(s) supprimé(s).`);
 }
 function copySel(cut) { const L = selObjs.map(byId).filter(Boolean); if (!L.length) return hint('Rien de sélectionné.', 'err');
-  clip = JSON.stringify(L); if (cut) { objs = objs.filter(o => !L.includes(o)); L.forEach(o => pointsOn.delete(o.id)); selObjs = []; selCV.clear(); refreshAll(); record(`${L.length} objet(s) coupé(s).`); }
+  clip = JSON.stringify(L); if (cut) { objs = objs.filter(o => !L.includes(o)); L.forEach(o => pointsOn.delete(o.id)); selObjs = []; selCV.clear(); refreshSome([]); record(`${L.length} objet(s) coupé(s).`); }
   else hint(`${L.length} objet(s) copié(s) (Ctrl+V colle en place).`); }
 function paste() { if (!clip) return hint('Le presse-papiers de l’atelier est vide.', 'err'); const L = cloneObjs(JSON.parse(clip)); adoptLayers(L); addMany(L, `${L.length} objet(s) collé(s) en place.`); }
 function frame(selOnly) { // ZoomExtents frames everything, ZoomSelected the selection
@@ -6426,13 +6502,15 @@ function layersPanel() {
   <div class="row"><button type="button" class="b" id="lySelO" title="SelLayer : sélectionne les objets de ce calque">Sélectionner</button><button type="button" class="b" id="lyMove" title="ChangeLayer : place les objets sélectionnés sur ce calque">Y placer la sélection</button></div>`;
   const touch = () => objs.filter(o => layerChain(layerOf(o)).includes(l)).forEach(refresh);
   $('#lyName').onchange = e => { const v = e.target.value.trim().replace(/::/g, ':'); if (v) { l.name = v; record(`Calque renommé : ${v}.`); } else ui(); };
-  $('#lyPar').onchange = e => { l.parent = e.target.value ? +e.target.value : null; layerChanged(); record(`${l.name} est maintenant ${l.parent ? 'sous-calque de ' + layerById(l.parent).name : 'un calque principal'}.`); };
+  $('#lyPar').onchange = e => { l.parent = e.target.value ? +e.target.value : null; layerChanged(layerObjs(l)); record(`${l.name} est maintenant ${l.parent ? 'sous-calque de ' + layerById(l.parent).name : 'un calque principal'}.`); };
   $('#lyMat').onchange = e => { l.mat = {...l.mat, type: e.target.value}; touch(); record(`Matériau du calque ${l.name} : ${RMATS[l.mat.type]}.`); };
   $('#lyRcol').onchange = e => { l.mat = {...l.mat, color: e.target.value}; touch(); record(`Couleur de rendu du calque ${l.name} modifiée.`); };
   $('#lySelO').onclick = () => selLayer(l.id);
   $('#lyMove').onclick = () => { const L = selObjs.map(byId).filter(Boolean); if (!L.length) return hint('Sélectionnez d’abord des objets.', 'err'); moveToLayer(L, l.id); };
 }
-function layerChanged() { selObjs = selObjs.filter(id => { const o = byId(id); return o && shown(o) && !locked(o); }); refreshAll(); }
+// A layer's visibility, lock or parent changed: its objects (and those of its sub-layers) are redrawn, not the whole scene
+const layerObjs = l => objs.filter(o => layerChain(layerOf(o)).includes(l));
+function layerChanged(L) { selObjs = selObjs.filter(id => { const o = byId(id); return o && shown(o) && !locked(o); }); refreshSome(L); }
 const curBlocks = l => layerChain(layerById(curLayer)).includes(l);
 $('#lyrs').addEventListener('click', e => {
   const row = e.target.closest('.ly'); if (!row) return; const l = layerById(+row.dataset.ly); if (!l) return;
@@ -6440,9 +6518,9 @@ $('#lyrs').addEventListener('click', e => {
   if (e.target.closest('[data-lcur]')) { if (!layerShown(l) || layerLocked(l)) return hint('Un calque masqué ou verrouillé ne peut pas devenir le calque courant.', 'err');
     curLayer = lySel = l.id; return record(`Calque courant : ${l.name}.`); }
   if (e.target.closest('[data-lvis]')) { if (l.vis && curBlocks(l)) return hint('Impossible de masquer le calque courant (ou son parent) : rendez d’abord un autre calque courant.', 'err');
-    l.vis = !l.vis; layerChanged(); return record(`Calque ${l.name} ${l.vis ? 'affiché' : 'masqué'}.`); }
+    l.vis = !l.vis; layerChanged(layerObjs(l)); return record(`Calque ${l.name} ${l.vis ? 'affiché' : 'masqué'}.`); }
   if (e.target.closest('[data-llock]')) { if (!l.lock && curBlocks(l)) return hint('Impossible de verrouiller le calque courant (ou son parent) : rendez d’abord un autre calque courant.', 'err');
-    l.lock = !l.lock; layerChanged(); return record(`Calque ${l.name} ${l.lock ? 'verrouillé' : 'déverrouillé'}.`); }
+    l.lock = !l.lock; layerChanged(layerObjs(l)); return record(`Calque ${l.name} ${l.lock ? 'verrouillé' : 'déverrouillé'}.`); }
   lySel = l.id; ui();
 });
 $('#lyrs').addEventListener('dblclick', e => { const row = e.target.closest('.ly'); if (row && !e.target.closest('button,input')) { const l = layerById(+row.dataset.ly); if (l && l.id !== curLayer && layerShown(l) && !layerLocked(l)) { curLayer = lySel = l.id; record(`Calque courant : ${l.name}.`); } $('#lyName')?.select(); } });
@@ -6456,7 +6534,7 @@ $('#lyDel').onclick = () => { // objects of a deleted layer are kept and moved t
   const l = layerById(lySel); if (!l) return; if (layers.length < 2) return hint('Il faut garder au moins un calque.', 'err');
   const gone = layers.filter(x => layerChain(x).includes(l)); if (gone.some(x => x.id === curLayer)) return hint('Le calque courant (ou un de ses sous-calques) ne peut pas être supprimé : rendez d’abord un autre calque courant.', 'err');
   const moved = objs.filter(o => gone.some(x => x.id === o.layer)); moved.forEach(o => o.layer = curLayer);
-  layers = layers.filter(x => !gone.includes(x)); lySel = curLayer; layerChanged();
+  layers = layers.filter(x => !gone.includes(x)); lySel = curLayer; layerChanged(moved);
   record(`Calque ${l.name} supprimé${gone.length > 1 ? ` avec ${gone.length - 1} sous-calque(s)` : ''}${moved.length ? ` ; ${moved.length} objet(s) placé(s) sur le calque courant ${layerById(curLayer).name}` : ''} (Ctrl+Z pour revenir).`); };
 function cvPanel() {
   const el = $('#cvbox'); if (!selCV.size) { el.innerHTML = ''; return; }
@@ -7520,19 +7598,22 @@ $('#cw').value = view.curveW; $('#gt').value = view.ghost;
 $('#cw').oninput = e => { view.curveW = fatW.value = +e.target.value; req(); }; $('#cw').onchange = saveView;
 $('#gt').oninput = e => { view.ghost = +e.target.value; world.traverse(x => { if (x.userData.ghostMat) x.material.opacity = view.ghost; }); req(); }; $('#gt').onchange = saveView;
 $('#iso').onchange = e => { showIso = e.target.checked; objs.forEach(refresh); };
-$('#tq').onchange = e => { tessQ = +e.target.value; objs.forEach(refresh); };
+$('#tq').onchange = e => { tessQ = +e.target.value; setTessH(objs); objs.forEach(refresh); }; // the one explicit change of the mesh size
 
 // The autosaved scene: in localStorage, or in IndexedDB when localStorage holds the marker 'idb' (read before the first frame)
 function boot(saved, migrated) {
-  if (saved) { try { const d = JSON.parse(saved); objs = asList(d.objs); nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; } catch (e) { saved = null; } }
+  if (saved) { try { const d = typeof saved === 'string' ? JSON.parse(saved) : saved; objs = asList(d.objs); nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; } catch (e) { saved = null; } }
   if (!saved) { layers = []; adoptLayers([]); objs = asList(carTemplate()); }
   adoptLayers(objs); lySel = curLayer; Object.values(panes).forEach(applyDM); syncDM();
-  resize(); objs.forEach(refresh); drawNotes(); hist = []; hi = -1; record(); clearTimeout(saveTimer); saveDirty = migrated; frame(); setPrompt(); status(); // the scene just read needs no save
+  resize(); setTessH(objs); objs.forEach(refresh); dsync = {a: objs, n: objs.length, v: objs.ver}; drawNotes(); hist = []; hi = -1; record(); clearTimeout(saveTimer); saveDirty = migrated; saveAll = !saved || !saved.idb2; frame(); setPrompt(); status(); // the scene just read needs no save
   hint(migrated ? 'Scène précédente restaurée et convertie en Z vers le haut.' : saved ? 'Scène précédente restaurée.' : 'Exemple : base de voiture en NURBS, Z vers le haut. Tapez une commande Rhino (PointsOn, Loft, Trim…) ou cliquez un outil.'); }
 { let saved = null, migrated = false;
   try { saved = localStorage.getItem(SKEY);
     if (!saved) { const old = localStorage.getItem('atelier-nurbs-scene-v1'); if (old) { const d = JSON.parse(old); migrateYup(d.objs); saved = JSON.stringify(d); migrated = true; } } } catch (e) { saved = null; }
-  if (saved === 'idb') IDB.get(SKEY).catch(() => null).then(t => boot(t, false)); else boot(saved, migrated); }
+  if (saved === 'idb2') IDB.load().catch(() => null).then(r => { let d = null; // one record per object, in the saved order
+    if (r) try { const {ids, meta} = JSON.parse(r.m); d = JSON.parse(meta); d.objs = ids.filter(id => r.M.has(id)).map(id => JSON.parse(r.M.get(id))); d.idb2 = true; } catch (e) { d = null; }
+    boot(d, false); });
+  else if (saved === 'idb') IDB.get(SKEY).catch(() => null).then(t => boot(t, false)); else boot(saved, migrated); }
 loop();
 }
 </script>
