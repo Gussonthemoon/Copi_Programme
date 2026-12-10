@@ -1,0 +1,46 @@
+:root {
+  font-family: system-ui, "Segoe UI", sans-serif;
+  color: #1d232a;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: #e9ebee; }
+#vue { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+
+#budget {
+  position: fixed; top: 12px; right: 16px;
+  padding: 6px 10px; border-radius: 8px;
+  background: rgb(255 255 255 / 0.75); backdrop-filter: blur(6px);
+  font-size: 13px; font-variant-numeric: tabular-nums; line-height: 1.4;
+}
+#budget.alerte { background: #ffe3b0; }
+#budget.bloque { background: #ffc2c2; font-weight: 600; }
+
+#bas {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+  width: min(900px, 92vw); display: flex; flex-direction: column; gap: 6px;
+}
+#message, #transcription {
+  min-height: 1.3em; font-size: 15px; text-align: center;
+  text-shadow: 0 0 6px #fff;
+}
+#transcription { color: #5a6570; font-style: italic; }
+#ligne {
+  font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 10px;
+  border: 1px solid rgb(0 0 0 / 0.12); background: rgb(255 255 255 / 0.85);
+  backdrop-filter: blur(6px); outline: none;
+}
+#ligne:focus { border-color: #3c7bd6; }
+#frise { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; min-height: 12px; }
+#frise button {
+  width: 12px; height: 12px; padding: 0; border-radius: 50%;
+  border: 1px solid #3c4a58; background: #fff; cursor: pointer;
+}
+#frise button.actif { background: #3c4a58; }
+#frise button.courant { outline: 2px solid #3c7bd6; outline-offset: 1px; }
+
+#accueil {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: rgb(233 235 238 / 0.92); text-align: center; cursor: pointer;
+}
+#accueil[hidden] { display: none; }
+#accueil h1 { font-weight: 500; letter-spacing: 0.02em; }
+.petit { font-size: 13px; color: #5a6570; }

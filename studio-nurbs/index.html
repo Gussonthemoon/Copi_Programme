@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Studio NURBS</title>
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="vue"></canvas>
+    <div id="budget" class="ok" aria-live="polite"></div>
+    <div id="bas">
+      <div id="message" aria-live="polite"></div>
+      <div id="transcription"></div>
+      <input id="ligne" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Écrivez une valeur, un nom ou une demande — ex. « toit -20 mm »" />
+      <div id="frise"></div>
+    </div>
+    <div id="accueil" hidden>
+      <div>
+        <h1>Studio NURBS</h1>
+        <p id="accueil-texte">Touchez l'écran pour choisir le dossier du projet sur cet ordinateur.</p>
+        <p class="petit">Le projet, l'historique et les sauvegardes restent uniquement dans ce dossier.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

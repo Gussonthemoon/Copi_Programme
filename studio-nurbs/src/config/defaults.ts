@@ -1,0 +1,52 @@
+/** Réglages par défaut d'un projet. Tous modifiables par l'utilisateur. */
+
+export interface BudgetSettings {
+  /** Plafond journalier en euros. */
+  dailyCapEur: number;
+  /** Plafond mensuel en euros. */
+  monthlyCapEur: number;
+  /** Au-delà de ce coût estimé, une requête attend l'accord de l'utilisateur. */
+  perRequestApprovalEur: number;
+  /** Seuil d'alerte (fraction du plafond). */
+  alertRatio: number;
+  /** Taux de conversion USD → EUR. */
+  usdToEur: number;
+}
+
+export const DEFAULT_BUDGET: BudgetSettings = {
+  dailyCapEur: 5,
+  monthlyCapEur: 60,
+  perRequestApprovalEur: 0.5,
+  alertRatio: 0.8,
+  usdToEur: 0.92,
+};
+
+export interface Tolerances {
+  /** Écart de position G0 (mm). */
+  g0Mm: number;
+  /** Écart angulaire G1 (degrés). */
+  g1Deg: number;
+  /** Écart relatif de courbure G2 (fraction). */
+  g2Ratio: number;
+  /** Écart relatif de variation de courbure G3 (fraction). */
+  g3Ratio: number;
+  /** Tolérance sur le jeu (± mm). */
+  gapMm: number;
+  /** Tolérance sur l'affleurement (± mm). */
+  flushMm: number;
+  /** Fraction de la tolérance au-delà de laquelle on passe en orange. */
+  borderlineRatio: number;
+}
+
+export const DEFAULT_TOLERANCES: Tolerances = {
+  g0Mm: 0.01,
+  g1Deg: 0.1,
+  g2Ratio: 0.05,
+  g3Ratio: 0.1,
+  gapMm: 0.5,
+  flushMm: 0.5,
+  borderlineRatio: 0.8,
+};
+
+/** Nombre d'étapes entre deux instantanés complets. */
+export const SNAPSHOT_EVERY_STEPS = 20;
