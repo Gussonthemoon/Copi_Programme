@@ -1,7 +1,7 @@
 // Big-scene benchmark: opens a scene file through the real file picker, then times select (click), delete (Suppr),
 // hide (Ctrl+H), undo (Ctrl+Z), orbit frame rate (right-drag in Perspective) and memory (JS heap + all browser processes).
 // For each action: wall time, time spent in the event handlers (UI blocked), and JS render time.
-// Usage: node bigbench.js <scene file> [label] [dbg.html path]   (prints one JSON line; a failure is reported, not thrown)
+// Usage (5th argument nowasm: without the Wasm core): node bigbench.js <scene file> [label] [dbg.html path]   (prints one JSON line; a failure is reported, not thrown)
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),{execSync}=require('child_process');
 const file=path.resolve(process.argv[2]),lab=process.argv[3]||'',page=process.argv[4]||path.join(__dirname,'..','dbg.html');
 const out={lab,file:path.basename(file),MB:+(fs.statSync(file).size/1e6).toFixed(1)};const done=()=>{console.log(JSON.stringify(out));process.exit(0);};
@@ -10,6 +10,8 @@ const rss=()=>{try{return Math.round(execSync("ps -eo rss,args --no-headers").to
 const pg=await (await b.newContext({viewport:{width:1440,height:860}})).newPage();const errs=[];pg.on('pageerror',e=>errs.push(e.message));pg.on('crash',()=>{out.crash=true;});
 await pg.route('**/*',r=>r.request().url().startsWith('file:')?r.continue():r.abort());
 await pg.goto('file://'+page);await pg.evaluate(()=>localStorage.clear());await pg.reload();await pg.waitForTimeout(1500);
+if(process.argv[5]==='nowasm')await pg.evaluate(()=>{__t.ev('WASM_USE').on=false;}); // the JavaScript only, to compare with the Wasm core
+out.wasm=await pg.evaluate(()=>!!__t.ev('WASM')&&__t.ev('WASM_USE').on).catch(()=>null);
 const ev=(f,a)=>pg.evaluate(f,a),W=t=>pg.waitForTimeout(t);
 await ev(()=>{window.__h=[];let t0=null,ty='';for(const k of ['pointerdown','pointerup','pointermove','keydown','keyup']){addEventListener(k,()=>{t0=performance.now();ty=k;},true);addEventListener(k,()=>{if(t0!==null){__h.push({n:ty,s:t0,p:performance.now()-t0});t0=null;}},false);}
   const r=__t.renderer,o=r.render.bind(r);window.__fr=[];r.render=(...a)=>{const t=performance.now();o(...a);__fr.push({s:t,p:performance.now()-t});};});
@@ -21,7 +23,7 @@ let cdp=null;const mem=async()=>{try{if(!cdp)cdp=await pg.context().newCDPSessio
   return {heapMB:Math.round(h.usedSize/1e6),buffersMB:Math.round(h.backingStorageSize/1e6),processMB:rss()};}catch(e){return {heapMB:null,processMB:rss()};}}; // JS heap and ArrayBuffers after a GC; process: every browser process (GPU memory of the software renderer included)
 // open: until the scene is in (objects drawn) or a failure message; first display = first frame with drawn objects
 const t0=Date.now();let firstMs=null;
-try{await ev(()=>{window.__first=null;const r=__t.renderer,o=r.render;r.render=(...a)=>{if(__first===null&&__t.disp.size>0)__first=performance.now();return o(...a);};window.__open0=performance.now();});
+try{await ev(()=>{window.__first=null;const r=__t.renderer,o=r.render;r.render=(...a)=>{if(__first===null&&(__t.disp.size>0||(__t.P.lite&&__t.P.lite.size>0)))__first=performance.now();return o(...a);};window.__open0=performance.now();});
   await pg.setInputFiles('#fileIn',file);
   let st;for(;;){await W(500);if(out.crash)break;st=await ev(()=>({n:__t.objs.length,d:__t.disp.size,hint:document.querySelector('#hint').textContent,err:document.querySelector('#hint').classList.contains('err'),first:__first&&__first-__open0})).catch(e=>({fail:String(e)}));
     if(st.fail||st.err)break;if(/ouverte|restaur|ouvert/i.test(st.hint)&&st.n>1000)break;if(Date.now()-t0>900e3){st.timeout=true;break;}}

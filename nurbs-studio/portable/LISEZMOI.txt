@@ -11,3 +11,15 @@ Atelier NURBS - version locale
 Si le .cmd est bloque sur votre PC : double-cliquez directement sur atelier-nurbs.html.
 Au premier lancement, Edge peut afficher un message de synchronisation du compte : cliquez OK.
 Mise a jour : remplacez seulement atelier-nurbs.html (gardez le dossier "profil").
+
+Grosses scenes (plusieurs centaines de Mo)
+------------------------------------------
+- Ouvrez-les avec Open : un gros .json est lu par morceaux, la barre en haut montre
+  l'avancement, et l'on peut deja selectionner et tourner les vues pendant la lecture.
+  Les commandes qui modifient la scene attendent la fin.
+- Enregistrer une grosse scene produit un fichier .anurbs : format binaire compresse
+  (environ 6 fois plus petit que le .json), qui s'ouvre plus vite et s'affiche des le
+  premier bloc. Enregistrer sous... avec un nom en .anurbs le force pour toute scene.
+  Les .json restent lus et ecrits comme avant.
+- Aide > Moteur indique ce que le navigateur offre (coeur de calcul WebAssembly,
+  workers, ecriture directe des fichiers).

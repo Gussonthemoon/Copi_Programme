@@ -311,7 +311,7 @@ header .mb{font-weight:600}header .mb[aria-expanded=true]{background:var(--acc2)
   <div id="mk" class="keys" hidden></div>
   <div class="acts"><button class="b" id="mcopy">Copier</button><button class="b" id="mdl">Télécharger</button><button class="b pri" id="mclose">Fermer</button></div>
 </div></div>
-<input type="file" id="fileIn" accept=".json,.step,.stp,.STEP,.STP,.3dm,.3DM,application/json" hidden>
+<input type="file" id="fileIn" accept=".json,.anurbs,.step,.stp,.STEP,.STP,.3dm,.3DM,application/json" hidden>
 
 <script>/* three.js r147, licence MIT, https://threejs.org (intégré pour fonctionner hors ligne) */
 /**
@@ -1861,9 +1861,11 @@ function resize() {
 }
 new ResizeObserver(resize).observe(vp);
 function loop() {
-  requestAnimationFrame(loop);
+  requestAnimationFrame(loop); lodTick();
+  if (loading?.pend) { const t = performance.now(); loading.pend = false; loading.rd = t - loading.r0; loading.r = t; } // the last picture's cost, shown (software drawing can take seconds)
   if (contDirty && view.cont) { if (performance.now() - contT > 150) buildCont(); } else if (contJob) stepCont(); // the loop runs every frame: no redraw needed to wait or to go on measuring
-  if (!needs) return; needs = false; gzUpdate();
+  if (!needs) return; if (loading) { const t = performance.now(); if (t - loading.r < Math.max(1000, 3 * (loading.rd || 0))) return; } // while a big scene loads: a picture a second at most, and most of the time left to loading
+  needs = false; if (loading) loading.r0 = performance.now(); gzUpdate();
   const R = canvas.getBoundingClientRect(); renderer.setScissorTest(true);
   for (const p of Object.values(panes)) {
     const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
@@ -1875,6 +1877,7 @@ function loop() {
     renderer.setViewport(x, y, b.width, b.height); renderer.setScissor(x, y, b.width, b.height);
     gzPane(p, b); renderer.clear(); renderer.render(scene, p.cam); if (p.cube) drawCube(p); drawTriad(p);
   }
+  if (loading) loading.pend = true;
 }
 
 /* =================== DISPLAY =================== */
@@ -1933,12 +1936,16 @@ function renderMat(o) {
 }
 // Tessellation is cached per object and only redone when its geometry or the display quality changes (selection only restyles)
 const tcache = new Map();
-function surfData(o, wantK) {
-  const k = tessKey(o, wantK); let c = tcache.get(o.id);
-  if (!c || c.k !== k) { c = {k, ...tessEntry(o, wantK)}; tcache.set(o.id, c); }
+// lod 1: the coarse mesh of a big scene's far cells (kept apart, so the full mesh of a near cell and its coarse one both stay)
+const tcacheC = new Map(), tmap = lod => lod ? tcacheC : tcache;
+function surfData(o, wantK, lod = 0) {
+  const k = tessKey(o, wantK, lod), M = tmap(lod); let c = M.get(o.id);
+  if (!c || c.k !== k) { c = {k, ...tessEntry(o, wantK, lod)}; M.set(o.id, c); }
   return c; }
-const tessKey = (o, wantK) => [geomSum(o), tessQ, wantK].join('|');
-function tessEntry(o, wantK) { const t = tessSurface(o, wantK), E = []; // the mesh, its trimmed border as segments, and the isocurves
+const tessKey = (o, wantK, lod = 0) => [geomSum(o), tessQ, wantK, lod].join('|');
+// the coarse mesh: rows three times as far apart, fewer rows at least (tessC); the same code otherwise
+function tessEntry(o, wantK, lod) { if (lod && tessH > 0) { const h = tessH; tessH = h * 3; tessC = 1; try { return tessEntry(o, wantK, 0); } finally { tessH = h; tessC = 0; } }
+  const t = tessSurface(o, wantK), E = []; // the mesh, its trimmed border as segments, and the isocurves
   if (t.bnd) t.bnd.forEach(([a, b]) => E.push(t.pos[3 * a], t.pos[3 * a + 1], t.pos[3 * a + 2], t.pos[3 * b], t.pos[3 * b + 1], t.pos[3 * b + 2]));
   // kept as typed arrays (a few bytes a number, sent from a worker without a copy); positions and borders in full precision
   t.pos = Float64Array.from(t.pos); t.nor = Float32Array.from(t.nor); t.uv = Float32Array.from(t.uv); t.kv = Float32Array.from(t.kv); t.idx = Uint32Array.from(t.idx); delete t.bnd;
@@ -1946,10 +1953,13 @@ function tessEntry(o, wantK) { const t = tessSurface(o, wantK), E = []; // the m
 function resFor(n, p) { return p === 1 ? clamp((n - 1) * 2, 2, 220) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
 // Mesh spacing for the whole scene (its size / 400): a small face (a fillet among thousands in a STEP) gets few rows, a
 // large panel keeps its full resolution. Set before tessellating a batch; 0 = no limit from size.
-let tessH = 0;
+let tessH = 0, tessC = 0;
 function setTessH(L) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const o of L) if (isSrf(o)) for (const row of o.cv) for (const q of row) for (let i = 0; i < 3; i++) { if (q[i] < lo[i]) lo[i] = q[i]; if (q[i] > hi[i]) hi[i] = q[i]; }
-  tessH = isFinite(lo[0]) ? dist(lo, hi) / (400 * tessQ) : 0; if (isFinite(lo[0]) && typeof setChunks === 'function') setChunks(lo, hi, L.length); }
+  setTessBox(lo, hi, L.length); }
+function setTessBox(lo, hi, n) { tessH = isFinite(lo[0]) ? dist(lo, hi) / (400 * tessQ) : 0; if (isFinite(lo[0]) && typeof setChunks === 'function') setChunks(lo, hi, n); }
+// Math.min / Math.max of a list of any length (a spread is limited by the call stack: a whole big scene's points overflow it)
+const amin = (A, m = Infinity) => A.reduce((r, x) => Math.min(r, x), m), amax = (A, m = -Infinity) => A.reduce((r, x) => Math.max(r, x), m);
 const polyLen = P => P.reduce((s, q, i) => i ? s + dist(q, P[i - 1]) : 0, 0);
 
 // Trim loops live in the surface parameter space (u, v). Each loop's edges are filed in horizontal bands, so the
@@ -1968,15 +1978,45 @@ function trimKeep(loops, u, v) {
     if (inside !== L.keepIn) return false; }
   return true;
 }
+/* The Wasm core (Rust, wasm/src/lib.rs, embedded below compressed): the tessellation grid and surface points, computed
+   with the JavaScript's own arithmetic (bit for bit the same meshes, see tests/t112.js). One instance on the page and one
+   in each worker; without WebAssembly, or for a degree above 15, the JavaScript does it. WASM_USE.on: off to compare. */
+const WASM_Z = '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';
+let WASM = null; const WASM_USE = {on: true};
+function wasmIn(o, extra) { const X = WASM; if (!X || !WASM_USE.on || !Array.isArray(o.cv?.[0]?.[0])) return null; const nu = o.cv.length, nv = o.cv[0].length;
+  for (const r of o.cv) { if (r.length !== nv) return null; for (const q of r) if (q.length !== 4) return null; }
+  const nb = 8 * (o.ku.length + o.kv.length + 4 * nu * nv + extra), p = X.alloc(nb); if (!p) return null;
+  const F = new Float64Array(X.memory.buffer, p, nb / 8); let q = 0; F.set(o.ku, q); q += o.ku.length; F.set(o.kv, q); q += o.kv.length;
+  for (const r of o.cv) for (const P of r) { F[q++] = P[0]; F[q++] = P[1]; F[q++] = P[2]; F[q++] = P[3]; }
+  return {X, p, nb, F, q, nu, nv, a: [o.pu, o.pv, nu, nv, p, o.ku.length, p + 8 * o.ku.length, o.kv.length, p + 8 * (o.ku.length + o.kv.length)]}; }
+function wasmGrid(o, wantK, u0, u1, RU, v0, v1, RV) { const N = (RU + 1) * (RV + 1), m = wasmIn(o, 7 * N); if (!m) return null; const {X, p, nb, q} = m;
+  try { const pp = p + 8 * q; if (X.grid(...m.a, u0, u1, RU, v0, v1, RV, wantK === 'gauss' ? 1 : wantK ? 2 : 0, pp, pp + 24 * N, pp + 48 * N)) return null;
+    const F = new Float64Array(X.memory.buffer, pp, 7 * N); return {pos: F.slice(0, 3 * N), nor: F.slice(3 * N, 6 * N), kv: F.slice(6 * N)}; } finally { X.dealloc(p, nb); } }
+function wasmPts(o, UV) { const n = UV.length / 2, m = wasmIn(o, 5 * n); if (!m) return null; const {X, p, nb, q} = m;
+  try { m.F.set(UV, q); const pp = p + 8 * q; if (X.pts(...m.a, pp, n, pp + 16 * n)) return null; return Array.from(new Float64Array(X.memory.buffer, pp + 16 * n, 3 * n)); } finally { X.dealloc(p, nb); } }
+async function wasmInit() { try { if (typeof WebAssembly !== 'object' || typeof DecompressionStream !== 'function') return null;
+    const z = Uint8Array.from(atob(WASM_Z), c => c.charCodeAt(0)), b = await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    const mod = await WebAssembly.compile(b); WASM = (await WebAssembly.instantiate(mod)).exports; wasmMod = mod; for (const w of wk.pool || []) w.postMessage({wasm: mod}); return mod; }
+  catch (e) { console.warn('Wasm core unavailable', e); WASM = null; return null; } }
+let wasmMod = null;
+// What this browser offers, found at run time (each has its fallback): shown in Help
+function engineInfo() { const n = (wk.pool || []).length;
+  return [WASM ? `cœur Wasm (Rust) sur la page${n ? ` et dans ${n} worker(s)` : ''}` : 'calcul en JavaScript (WebAssembly indisponible)',
+    n ? `${n} worker(s) de calcul` : 'pas de worker : calcul sur la page',
+    self.crossOriginIsolated ? 'isolation cross-origin : oui (SharedArrayBuffer disponible)' : 'isolation cross-origin : non (servie sans en-têtes COOP/COEP : transferts sans copie seulement)',
+    typeof showSaveFilePicker === 'function' ? 'écriture directe des fichiers .anurbs : oui' : 'écriture directe des fichiers : non (téléchargement)'].join(' · '); }
 function tessSurface(o, wantK, noTrim) {
   const nu = o.cv.length, nv = o.cv[0].length, [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-  const trimmed = !noTrim && o.trims && o.trims.length;
+  const trimmed = !noTrim && o.trims && o.trims.length, lo0 = tessC ? 4 : 8, lo1 = tessC ? 8 : 12;
   let RU = trimmed ? Math.max(60, Math.round(resFor(nu, o.pu) * 1.6)) : resFor(nu, o.pu), RV = trimmed ? Math.max(60, Math.round(resFor(nv, o.pv) * 1.6)) : resFor(nv, o.pv);
-  if (tessH > 0) { const rows = [0, nv >> 1, nv - 1], cols = [0, nu >> 1, nu - 1], lo = trimmed ? 12 : Math.min(8, RU);
+  if (tessH > 0) { const rows = [0, nv >> 1, nv - 1], cols = [0, nu >> 1, nu - 1], lo = trimmed ? lo1 : Math.min(lo0, RU);
     const Lu = Math.max(...rows.map(j => polyLen(o.cv.map(r => r[j])))), Lv = Math.max(...cols.map(i => polyLen(o.cv[i])));
-    RU = clamp(Math.ceil(Lu / tessH), Math.min(lo, RU), RU); RV = clamp(Math.ceil(Lv / tessH), Math.min(trimmed ? 12 : Math.min(8, RV), RV), RV); }
+    RU = clamp(Math.ceil(Lu / tessH), Math.min(lo, RU), RU); RV = clamp(Math.ceil(Lv / tessH), Math.min(trimmed ? lo1 : Math.min(lo0, RV), RV), RV); }
   if (RU * RV > 40000) { const f = Math.sqrt(40000 / (RU * RV)); RU = Math.max(2, Math.round(RU * f)); RV = Math.max(2, Math.round(RV * f)); } // a ceiling per face
-  const pos = [], nor = [], kv = [], uv = [], idx = [];
+  let pos = [], nor = [], kv = [], uv = []; const idx = [];
+  const W = wasmGrid(o, wantK, u0, u1, RU, v0, v1, RV); // the Wasm core: the very same numbers, faster
+  if (W) { for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) uv.push(u0 + (u1 - u0) * i / RU, v0 + (v1 - v0) * j / RV);
+    if (trimmed) { pos = Array.from(W.pos); nor = Array.from(W.nor); if (wantK) kv = Array.from(W.kv); } else { pos = W.pos; nor = W.nor; if (wantK) kv = W.kv; } }
   const vert = (u, v) => {
     const r = srfD(o, u, v, wantK ? 2 : 1); let n = cross(r.Su, r.Sv);
     if (len(n) < 1e-10) { const uu = u + (u < (u0 + u1) / 2 ? 1 : -1) * 2e-3 * (u1 - u0), vv = v + (v < (v0 + v1) / 2 ? 1 : -1) * 2e-3 * (v1 - v0), r2 = srfD(o, uu, vv, 1); n = cross(r2.Su, r2.Sv); }
@@ -1985,7 +2025,7 @@ function tessSurface(o, wantK, noTrim) {
       kv.push(wantK === 'gauss' ? (L * N - M * M) / den : (E * N - 2 * F * M + G * L) / (2 * den)); }
     return pos.length / 3 - 1;
   };
-  for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) vert(u0 + (u1 - u0) * i / RU, v0 + (v1 - v0) * j / RV);
+  if (!W) for (let i = 0; i <= RU; i++) for (let j = 0; j <= RV; j++) vert(u0 + (u1 - u0) * i / RU, v0 + (v1 - v0) * j / RV);
   if (!trimmed) {
     for (let i = 0; i < RU; i++) for (let j = 0; j < RV; j++) { const a = i * (RV + 1) + j, b = a + RV + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     return {pos, nor, kv, uv, idx, RU, RV};
@@ -2065,8 +2105,11 @@ function isoLines(o) {
     SU = clamp(Math.ceil(Lu / tessH), 6, 48); SV = clamp(Math.ceil(Lv / tessH), 6, 48); }
   // a single span shows its middle isocurve as well, as Rhino does, so a plain patch is never just its outline
   if (uk.length === 2) uk.push((u0 + u1) / 2); if (vk.length === 2) vk.push((v0 + v1) / 2);
-  for (const u of uk) for (let j = 0; j < SV; j++) { const va = v0 + (v1 - v0) * j / SV, vb = v0 + (v1 - v0) * (j + 1) / SV; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
-  for (const v of vk) for (let i = 0; i < SU; i++) { const ua = u0 + (u1 - u0) * i / SU, ub = u0 + (u1 - u0) * (i + 1) / SU; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
+  const UV = []; // the (u, v) of every segment end, evaluated at once (by the Wasm core when there is one)
+  for (const u of uk) for (let j = 0; j < SV; j++) { const va = v0 + (v1 - v0) * j / SV, vb = v0 + (v1 - v0) * (j + 1) / SV; if (keep(u, (va + vb) / 2)) UV.push(u, va, u, vb); }
+  for (const v of vk) for (let i = 0; i < SU; i++) { const ua = u0 + (u1 - u0) * i / SU, ub = u0 + (u1 - u0) * (i + 1) / SU; if (keep((ua + ub) / 2, v)) UV.push(ua, v, ub, v); }
+  const W = wasmPts(o, UV); if (W) return W;
+  for (let i = 0; i < UV.length; i += 2) P.push(...srfPt(o, UV[i], UV[i + 1]));
   return P;
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
@@ -2107,7 +2150,7 @@ function drawGroup(o) {
   const segs = (P, mat, ...ls) => { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); return put(new T.LineSegments(geo, mat), ...ls); };
   const lm = (color, o2) => new T.LineBasicMaterial({color, ...o2});
   if (o.type === 'surface') {
-    const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, {t, iso, E, nbF} = surfData(o, wantK);
+    const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, lod = lodOf(o), {t, iso, E, nbF} = surfData(o, wantK, lod); if (LOD.on) g.userData.lod = lod;
     const geo = new T.BufferGeometry(), off = {side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6};
     geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.BufferAttribute(t.uv, 2)); geo.setIndex(new T.BufferAttribute(t.idx, 1));
     let mat; // Shaded (and X-ray): the modelling look, or the active surface analysis
@@ -2170,18 +2213,21 @@ function verifyShapes() { clearTimeout(verifyJob); let i = 0; const L = objs;
 const refreshAll = () => { contDirty = true; setTessH(objs); for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
   for (const id of [...disp.keys()]) if (!byId(id)) { unbatch(id); const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
   for (const id of [...lite]) if (!byId(id)) { unbatch(id); dropLite(id); }
-  for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(o => refresh(o, true)); dsync = {a: objs, n: objs.length, v: objs.ver}; ui(); req(); };
+  for (const M of [tcache, tcacheC]) for (const id of [...M.keys()]) if (!byId(id)) M.delete(id); objs.forEach(o => refresh(o, true)); dsync = {a: objs, n: objs.length, v: objs.ver}; ui(); req(); };
 /* After an edit: update only what changed. Objects removed from the list lose their display and batch ranges, objects added
    (no display state yet) are drawn, the objects in L (changed in place: hidden, locked, re-linked, recoloured layer…) are
    redrawn, and the selection is restyled. The scene is not rebuilt and the tessellation size stays as set at open. */
 let dsync = {a: null, n: -1, v: -1};
-function refreshSome(L) { contDirty = true;
-  if (dsync.a !== objs || dsync.n !== objs.length || dsync.v !== objs.ver) { const ix = idIndex();
+function dropDrawn(id) { unbatch(id); dropLite(id); const g = disp.get(id); if (g) { world.remove(g); dispose(g); disp.delete(id); } dispSel.delete(id); dispPts.delete(id); dispSig.delete(id); gsumDrawn.delete(id);
+  tcache.delete(id); tcacheC.delete(id); combOn.delete(id); CHUNK.forget(id); }
+function refreshSome(L, gone) { contDirty = true;
+  if (gone && dsync.n === objs.length + gone.length && !loading) { for (const o of gone) dropDrawn(o.id); dsync = {a: objs, n: objs.length, v: objs.ver}; groundDirty = true; } // the removed objects known: no pass over the scene
+  if (!loading && (dsync.a !== objs || dsync.n !== objs.length || dsync.v !== objs.ver)) { const ix = idIndex();
     for (const id of [...combOn]) if (!ix.has(id)) combOn.delete(id);
     for (const [id, g] of disp) if (!ix.has(id)) { unbatch(id); world.remove(g); dispose(g); disp.delete(id); dispSel.delete(id); dispPts.delete(id); }
     for (const id of [...lite]) if (!ix.has(id)) { unbatch(id); dropLite(id); }
     for (const id of dispSig.keys()) if (!ix.has(id)) { dispSig.delete(id); gsumDrawn.delete(id); }
-    for (const id of tcache.keys()) if (!ix.has(id)) tcache.delete(id);
+    for (const M of [tcache, tcacheC]) for (const id of M.keys()) if (!ix.has(id)) M.delete(id);
     for (const o of objs) if (!dispSig.has(o.id)) refresh(o, true);
     dsync = {a: objs, n: objs.length, v: objs.ver}; groundDirty = true; }
   for (const o of L || []) if (inScene(o)) refresh(o, true);
@@ -2200,18 +2246,65 @@ function refreshSome(L) { contDirty = true;
 const LITE = {min: 3000}, lite = new Set(), liteBox = new Map(), pickCache = new Map();
 function dropLite(id) { lite.delete(id); liteBox.delete(id); const g = pickCache.get(id); if (g) { dispose(g); pickCache.delete(id); } }
 function pickGroup(id) { let g = pickCache.get(id); if (g) { pickCache.delete(id); pickCache.set(id, g); return g; } // most recent last
-  const o = byId(id); if (!o || !shown(o)) return null; g = drawGroup(o); pickCache.set(id, g);
+  const o = byId(id); if (!o || !shown(o)) return null; g = drawGroup(o); pickCache.set(id, g); if (lite.has(id)) { tcache.delete(id); tcacheC.delete(id); }
   if (pickCache.size > 96) { const [k, old] = pickCache.entries().next().value; dispose(old); pickCache.delete(k); } return g; }
 /* Chunks of a big scene: from LITE.min objects, the batch is split by cells of space (about 400 objects each), each with
    the bounding sphere of its objects, so a view draws only the cells it sees (frustum culling). The cell size is set with
    the mesh size (open, import, New). A smaller scene keeps one batch for the whole scene. */
-const CHUNK = {s: 0, box: new Map(), geos: new Map()}, chunkV = new T.Vector3();
-function setChunks(lo, hi, n) { if (n < LITE.min) { CHUNK.s = 0; return; } const d = [0, 1, 2].map(i => Math.max(hi[i] - lo[i], 1e-6)).sort((a, b) => b - a);
-  CHUNK.s = Math.sqrt(d[0] * d[1] / Math.max(1, n / 400)); }
-function chunkKey(o, grown) { if (!CHUNK.s) return ''; const b = hitBox(o); if (!b) return ''; b.getCenter(chunkV); const s = CHUNK.s;
-  const k = s + ':' + Math.floor(chunkV.x / s) + ',' + Math.floor(chunkV.y / s) + ',' + Math.floor(chunkV.z / s); let B = CHUNK.box.get(k);
+const CHUNK = {s: 0, box: new Map(), geos: new Map(), mem: new Map(), of: new Map(), lv: new Map(), fv: new Map(), job: null,
+  forget(id) { const k = this.of.get(id); if (k !== undefined) { this.mem.get(k)?.delete(id); this.of.delete(id); } } }, chunkV = new T.Vector3();
+function setChunks(lo, hi, n) { const s0 = CHUNK.s; LOD.on = false; if (n < LITE.min) { CHUNK.s = 0; return; } const d = [0, 1, 2].map(i => Math.max(hi[i] - lo[i], 1e-6)).sort((a, b) => b - a);
+  CHUNK.s = Math.sqrt(d[0] * d[1] / Math.max(1, n / 400)); LOD.on = n >= LOD.min && tessH > 0; LOD.sig = '';
+  if (CHUNK.s !== s0) { CHUNK.mem.clear(); CHUNK.of.clear(); CHUNK.lv.clear(); CHUNK.fv.clear(); } }
+const cellOf = (o, b = hitBox(o)) => { if (!b) return ''; b.getCenter(chunkV); const s = CHUNK.s; return s + ':' + Math.floor(chunkV.x / s) + ',' + Math.floor(chunkV.y / s) + ',' + Math.floor(chunkV.z / s); };
+function chunkKey(o, grown) { if (!CHUNK.s) return ''; const b = hitBox(o); if (!b) return ''; const k = cellOf(o, b); let B = CHUNK.box.get(k);
   if (!B) CHUNK.box.set(k, B = b.clone()); else if (!B.containsBox(b)) B.union(b); else return k; grown.add(k); return k; }
-function chunkPart(k, G) { if (!k) return; let S = CHUNK.geos.get(k); if (!S) CHUNK.geos.set(k, S = new Set()); S.add(G); G.boundingSphere = CHUNK.box.get(k).getBoundingSphere(new T.Sphere()); }
+function chunkPart(k, G) { if (!k) return; let S = CHUNK.geos.get(k); if (!S) CHUNK.geos.set(k, S = new Set()); S.add(G); G.boundingSphere = CHUNK.box.get(k.split('@')[0]).getBoundingSphere(new T.Sphere()); }
+/* Level of detail of a big scene (from LOD.min objects): the surfaces of a cell are drawn with a coarse mesh (lod 1), and
+   with the full one (lod 0) when the cell is near enough that the full mesh spacing shows as more than a few pixels in a
+   view. The full meshes are computed in the workers, a cell at a time, the nearest first, within a vertex budget (GPU
+   memory); a cell that goes back to coarse frees its full meshes. Its surfaces are drawn again in slices, then merged into
+   the cell's parts for that level (key cell@lod), and the parts of the old level, all collapsed by then, are dropped.
+   What is computed from meshes (areas, sections, exports) always takes the full mesh. */
+const LOD = {min: 3000, on: false, budget: 4e6, perObj: 1500, sig: '', t: 0, fineAt: 4, coarseAt: 3};
+function lodOf(o) { if (!LOD.on || !CHUNK.s) return 0; const k = CHUNK.of.get(o.id) ?? cellOf(o); return CHUNK.lv.get(k) === 0 ? 0 : 1; }
+function dropParts(cl) { const S = CHUNK.geos.get(cl); if (!S) return; CHUNK.geos.delete(cl); const seen = new Set();
+  batch.parts = batch.parts.filter(m => { if (!S.has(m.geometry)) return true; batch.g.remove(m);
+    if (!seen.has(m.geometry)) { seen.add(m.geometry); batch.dead -= m.userData.fat ? m.userData.n : m.geometry.userData.nI; m.geometry.dispose(); }
+    if (!SHARED.has(m.material)) m.material.dispose(); return false; });
+  for (const [k, m] of batch.byKey) if (S.has(m.geometry)) batch.byKey.delete(k); batch.dead = Math.max(0, batch.dead);
+  for (const id of CHUNK.mem.get(cl.split('@')[0]) || []) { const R = batch.of.get(id); if (R && R.some(([m]) => S.has(m.geometry))) batch.of.set(id, R.filter(([m]) => !S.has(m.geometry))); } }
+// an object drawn again at its cell's level (only the display changes: no history, no links)
+function lodRedraw(o) { const id = o.id; if (!inScene(o) || !shown(o) || (!disp.has(id) && !lite.has(id))) return;
+  unbatch(id); dropLite(id); const old = disp.get(id); if (old) { world.remove(old); dispose(old); disp.delete(id); }
+  const g = drawGroup(o); disp.set(id, g); world.add(g); batch.queue.add(id); }
+const lodM = new T.Matrix4(), lodS = new T.Sphere();
+function lodTick() { if (!LOD.on || CHUNK.job || loading || !CHUNK.box.size) return; const now = performance.now(); if (now - LOD.t < 200) return; LOD.t = now;
+  const V = []; for (const p of Object.values(panes)) { const b = p.el.getBoundingClientRect(); if (!b.width || !b.height || p.el.offsetParent === null) continue;
+    p.cam.updateMatrixWorld(); lodM.multiplyMatrices(p.cam.projectionMatrix, p.cam.matrixWorldInverse); V.push({c: p.cam, h: b.height, fr: new T.Frustum().setFromProjectionMatrix(lodM)}); }
+  const sig = V.map(v => v.c.matrixWorld.elements.join() + v.c.projectionMatrix.elements.join() + v.h).join('|') + CHUNK.box.size; if (sig === LOD.sig) return;
+  const want = [];
+  for (const [k, B] of CHUNK.box) { if (!CHUNK.mem.get(k)?.size) continue; B.getBoundingSphere(lodS); let px = 0;
+    for (const {c, h, fr} of V) { if (!fr.intersectsSphere(lodS)) continue;
+      const ppu = c.isPerspectiveCamera ? h / (2 * Math.max(c.position.distanceTo(lodS.center) - lodS.radius, c.near) * Math.tan(c.fov * Math.PI / 360)) : h * c.zoom / (c.top - c.bottom);
+      px = Math.max(px, ppu * tessH); }
+    const cur = CHUNK.lv.get(k) === 0 ? 0 : 1; want.push({k, px, cur, fine: px > (cur ? LOD.fineAt : LOD.coarseAt)}); }
+  want.sort((a, b) => b.px - a.px); let used = 0;
+  for (const w of want) if (w.fine) { const v = CHUNK.fv.get(w.k) ?? CHUNK.mem.get(w.k).size * LOD.perObj; if (used + v > LOD.budget) w.fine = false; else used += v; }
+  const job = want.find(w => w.cur === 0 && !w.fine) || want.find(w => w.cur === 1 && w.fine); // free first, then the nearest
+  if (!job) { LOD.sig = sig; return; }
+  CHUNK.job = lodJob(job.k, job.fine ? 0 : 1).catch(e => console.warn(e)).finally(() => { CHUNK.job = null; LOD.sig = ''; req(); }); }
+async function lodJob(k, lv) { const from = lv ? 0 : 1, wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false;
+  const S = [...CHUNK.mem.get(k) || []].map(byId).filter(o => o && isSrf(o) && inScene(o) && shown(o));
+  await pretess(S, wantK, null, () => lv);
+  if (!LOD.on || CHUNK.s === 0 || !CHUNK.box.has(k)) return;
+  CHUNK.lv.set(k, lv);
+  for (let i = 0; i < S.length;) { const t0 = performance.now(); // in slices: the views keep turning
+    while (i < S.length && performance.now() - t0 < 12) { const o = S[i++]; if (byId(o.id) === o && lodOf(o) === lv) lodRedraw(o); }
+    if (i < S.length) await new Promise(r => setTimeout(r, 0)); }
+  if (!lv) { let n = 0; for (const o of S) n += (tcache.get(o.id)?.t.pos.length || 0) / 3; CHUNK.fv.set(k, n); if (S.length) LOD.perObj = 0.8 * LOD.perObj + 0.2 * n / S.length; } // its full vertices (the GPU budget)
+  flushBatch(); dropParts(k + '@' + from); closeParts();
+  if (lv) for (const o of S) tcache.delete(o.id); } // back to coarse: its full meshes go
 const noRay = () => {}; // a batch part is never picked (a function made here: one made in flushBatch would keep that call's lists alive)
 const BATCH_MIN = 150, batch = {g: new T.Group(), parts: [], byKey: new Map(), of: new Map(), hid: new Map(), timer: 0, queue: new Set(), live: 0, dead: 0}; world.add(batch.g);
 const MAT_KEYS = ['color', 'emissive', 'opacity', 'transparent', 'depthTest', 'depthWrite', 'vertexColors', 'metalness', 'roughness', 'clearcoat', 'clearcoatRoughness',
@@ -2226,17 +2319,18 @@ function unbatch(id) { const R = batch.of.get(id); if (!R) return; batch.of.dele
     if (part.userData.fat) for (const n of ['iA', 'iB']) { G.attributes[n].array.fill(NaN, 3 * a, 3 * b); touchAttr(G.attributes[n], a, b); } // its segments vanish
     else { G.index.array.fill(G.index.array[a], a, b); touchAttr(G.index, a, b); } } }
 function clearBatch() { for (const m of batch.parts) { batch.g.remove(m); m.geometry.dispose(); if (!SHARED.has(m.material)) m.material.dispose(); }
-  for (const L of batch.hid.values()) for (const x of L) x.visible = true; batch.parts = []; batch.byKey.clear(); batch.hid.clear(); batch.of.clear(); batch.live = batch.dead = 0;
+  for (const L of batch.hid.values()) for (const x of L) x.visible = true; batch.parts = []; batch.byKey.clear(); CHUNK.geos.clear(); batch.hid.clear(); batch.of.clear(); batch.live = batch.dead = 0;
   const back = [...lite]; for (const id of back) dropLite(id); for (const id of back) { const o = byId(id); if (o) refresh(o, true); } }
 // everything again (after a scene is opened, or when the parts are mostly collapsed ranges)
-function rebuildBatch() { clearBatch(); batch.queue = new Set(objs.map(o => o.id)); flushBatch(); }
+function rebuildBatch() { clearBatch(); batch.queue = new Set(objs.map(o => o.id)); flushBatch(); closeParts(); }
 function flushBatch() { clearTimeout(batch.timer);
   if (objs.length < BATCH_MIN) { batch.queue.clear(); clearBatch(); return req(); }
   if (batch.dead > 2e5 && batch.dead > batch.live) return rebuildBatch();
   const Q = batch.queue; batch.queue = new Set(); const B = new Map(), F = new Map(), per = new Map(), PICK = 1 << L_PICK | 1 << L_PICKSRF;
   const grown = new Set(), ckOf = new Map();
   for (const id of Q) { const o = byId(id), g = disp.get(id); if (!o || !g || batch.of.has(id) || !shown(o) || isSel(o.id) || pointsOn.has(o.id) || combOn.has(o.id)) continue;
-    g.updateMatrixWorld(true); const ck = chunkKey(o, grown); ckOf.set(o, ck);
+    g.updateMatrixWorld(true); const ck0 = chunkKey(o, grown), ck = ck0 && g.userData.lod !== undefined ? ck0 + '@' + g.userData.lod : ck0; ckOf.set(o, ck);
+    if (ck0 && CHUNK.of.get(id) !== ck0) { CHUNK.forget(id); CHUNK.of.set(id, ck0); let M = CHUNK.mem.get(ck0); if (!M) CHUNK.mem.set(ck0, M = new Set()); M.add(id); }
     g.traverse(x => { if (!x.geometry || !x.visible || !(x.layers.mask & ~PICK)) return;
       if (x.geometry.isInstancedBufferGeometry && x.geometry.attributes.iA) { const k = [ck, 'fat', x.layers.mask, x.material.uniforms.color.value.getHex(), x.renderOrder, x.material.uniforms.width === fatW].join('#');
         let b = F.get(k); if (!b) F.set(k, b = {src: x, items: [], ck}); b.items.push({x, o}); return; } // curves: fat lines
@@ -2248,7 +2342,8 @@ function flushBatch() { clearTimeout(batch.timer);
   const own = (x, o, part, a, b) => { x.visible = false; let H = batch.hid.get(o.id); if (!H) batch.hid.set(o.id, H = []); H.push(x);
     let R = batch.of.get(o.id); if (!R) batch.of.set(o.id, R = []); R.push([part, a, b]); batch.live += b - a; };
   const nm = new T.Matrix3(), v = new T.Vector3();
-  for (const [key, {srcs, items, ck}] of B) { let part = batch.byKey.get(key); if (!part && items.length < 2) continue; const src = srcs[0];
+  for (const [key, {srcs, items, ck}] of B) { let part = batch.byKey.get(key); const was = part; if (part && part.geometry.userData.closed) part = null; // a closed part takes no more
+    if (!part && items.length < 2 && !was) continue; const src = srcs[0];
     const names = Object.keys(src.geometry.attributes); let nV = 0, nI = 0;
     for (const {xs: [x]} of items) { const gg = x.geometry; nV += gg.attributes.position.count; nI += gg.index ? gg.index.count : gg.attributes.position.count; }
     if (!part) { const G = new T.BufferGeometry(); G.userData = {nV: 0, nI: 0};
@@ -2285,11 +2380,20 @@ function flushBatch() { clearTimeout(batch.timer);
       if (!x.matrixWorld.equals(I4)) for (const W of [A, Bb]) for (let i = i0; i < i0 + m; i++) { v.fromArray(W, 3 * i).applyMatrix4(x.matrixWorld).toArray(W, 3 * i); } // the mirrored half of a symmetric curve
       own(x, o, part, i0, i0 + m); i0 += m; }
     U.n = i0; G.instanceCount = i0; touchAttr(G.attributes.iA, N0, i0); touchAttr(G.attributes.iB, N0, i0); }
-  for (const k of grown) for (const G of CHUNK.geos.get(k) || []) G.boundingSphere = CHUNK.box.get(k).getBoundingSphere(new T.Sphere()); // a cell grew: its parts' spheres follow
+  for (const k0 of grown) for (const k of [k0, k0 + '@0', k0 + '@1']) for (const G of CHUNK.geos.get(k) || []) G.boundingSphere = CHUNK.box.get(k0).getBoundingSphere(new T.Sphere()); // a cell grew: its parts' spheres follow
   if (objs.length >= LITE.min) for (const id of Q) { const g = disp.get(id); if (!g || !batch.of.has(id)) continue; let all = true; // all it shows is in the batch: its own meshes go
     g.traverse(x => { if (x.geometry && x.visible && (x.layers.mask & ~PICK)) all = false; }); if (!all) continue;
-    world.remove(g); dispose(g); disp.delete(id); batch.hid.delete(id); lite.add(id); }
+    world.remove(g); dispose(g); disp.delete(id); batch.hid.delete(id); lite.add(id); tcache.delete(id); tcacheC.delete(id); } // its meshes live in the batch: the cache is made again when needed
+  if (Q.size >= 2000 && objs.length >= LITE.min) closeParts();
   req(); }
+/* A part filled at open is closed: its buffers cut to what they hold, and once on the GPU its vertex data leaves the
+   page's memory (only the index stays, to collapse a range). What is merged later goes to a new part. */
+function closeParts() { if (objs.length < LITE.min) return; const seen = new Set();
+  for (const m of batch.parts) { const G = m.geometry, U = G.userData; if (seen.has(G) || m.userData.fat || U.closed || !G.index) continue; seen.add(G); U.closed = true;
+    for (const [n, at] of Object.entries(G.attributes)) { const sz = at.itemSize, A = at.array.length === U.nV * sz ? at.array : at.array.slice(0, U.nV * sz), B = new T.BufferAttribute(A, sz);
+      B.onUpload(function () { this.array = EMPTY32; }); G.setAttribute(n, B); }
+    if (G.index.array.length > U.nI) G.setIndex(new T.BufferAttribute(G.index.array.slice(0, U.nI), 1)); } }
+const EMPTY32 = new Float32Array(0);
 
 /* =================== WORKERS =================== */
 /* Surface tessellation and STEP reading and writing run in Web Workers, so a big file never freezes the page. A worker
@@ -2297,13 +2401,13 @@ function flushBatch() { clearTimeout(batch.timer);
    when workers cannot start or one fails, the same code runs on the page instead. */
 const WK_FN = () => ({tessEntry, tessSurface, isoLines, fromSTEP, toSTEP, stepOut, expandSym, trimLoops, hexRGB, dcol, layerPath, layerOf, shown, symHalf, layerChain, layerById,
   layerShown, dom, resFor, polyLen, clamp, srfD, cross, len, norm, dot, loopsOf, trimKeep, span, srfPt, parseStep, stepIn, sub, mul, knotsClamped, crvPt, crvClosest, add,
-  lerp, dist, mkSurf, projectClosest, pushOut, mkCurve, ders, crvD, edgePt, keptOnEdge, uvOnEdge, natBordersOf});
+  lerp, dist, mkSurf, projectClosest, pushOut, mkCurve, ders, crvD, edgePt, keptOnEdge, uvOnEdge, natBordersOf, wasmIn, wasmGrid, wasmPts});
 const wk = {pool: null, failed: false, seq: 0, jobs: new Map()};
 function wkStart() { if (wk.pool || wk.failed) return wk.pool;
-  try { const F = WK_FN(), src = `let tessQ = 1, tessH = 0, nextId = 1, curLayer = 1, objs = [], layers = [];\n` +
+  try { const F = WK_FN(), src = `let WASM = null, WASM_USE = {on: true}, tessQ = 1, tessH = 0, tessC = 0, nextId = 1, curLayer = 1, objs = [], layers = [];\n` +
       Object.entries(F).map(([n, f]) => `const ${n} = ${f};`).join('\n') +
-      `\nself.onmessage = async e => { const {id, op, st, a} = e.data; ({tessQ, tessH, nextId, curLayer} = st); try { let r;
-  if (op === 'tess') r = a.map(([o, wantK]) => tessEntry(o, wantK));
+      `\nself.onmessage = async e => { if (e.data.wasm) { try { WASM = new WebAssembly.Instance(e.data.wasm).exports; } catch (err) {} return; } const {id, op, st, a} = e.data; WASM_USE.on = st.wasm !== false; ({tessQ, tessH, nextId, curLayer} = st); try { let r;
+  if (op === 'tess') r = a.map(([o, wantK, lod]) => tessEntry(o, wantK, lod)); else if (op === 'core') r = !!WASM;
   else if (op === 'fromSTEP') { r = await fromSTEP(a.text, a.zUp, (i, n) => postMessage({id, prog: [i, n]})); r.nextId = nextId; }
   else if (op === 'toSTEP') { objs = a.objs; layers = a.layers; r = toSTEP(a.schema, a.zUp); objs = []; layers = []; }
   const X = []; if (op === 'tess') for (const e of r) X.push(e.t.pos.buffer, e.t.nor.buffer, e.t.uv.buffer, e.t.kv.buffer, e.t.idx.buffer, e.iso.buffer, e.E.buffer, ...e.nbF.map(F => F.buffer)); // the meshes move, not copied
@@ -2312,23 +2416,25 @@ function wkStart() { if (wk.pool || wk.failed) return wk.pool;
     wk.pool = Array.from({length: n}, () => { const w = new Worker(url); w.busy = 0;
       w.onmessage = e => { const J = wk.jobs.get(e.data.id); if (!J) return; if (e.data.prog) return J.prog?.(...e.data.prog);
         wk.jobs.delete(e.data.id); w.busy--; if (e.data.err !== undefined) J.no(new Error(e.data.err)); else J.ok(e.data.r); };
-      w.onerror = e => { e.preventDefault(); wk.failed = true; for (const [id, J] of wk.jobs) if (J.w === w) { wk.jobs.delete(id); J.no(new Error('worker')); } }; return w; });
+      w.onerror = e => { e.preventDefault(); wk.failed = true; for (const [id, J] of wk.jobs) if (J.w === w) { wk.jobs.delete(id); J.no(new Error('worker')); } };
+      if (wasmMod) w.postMessage({wasm: wasmMod}); return w; }); // its own Wasm instance (the module compiled once, on the page)
   } catch (e) { wk.failed = true; wk.pool = null; }
   return wk.pool; }
 // One job on the least busy worker; rejects when no worker can run it (the caller then runs the same code here)
 function wkRun(op, a, prog) { const P = wkStart(); if (!P || wk.failed) return Promise.reject(new Error('no worker'));
   const w = P.reduce((b, x) => x.busy < b.busy ? x : b), id = ++wk.seq; w.busy++;
-  return new Promise((ok, no) => { wk.jobs.set(id, {ok, no, prog, w}); w.postMessage({id, op, st: {tessQ, tessH, nextId, curLayer}, a}); }); }
+  return new Promise((ok, no) => { wk.jobs.set(id, {ok, no, prog, w}); w.postMessage({id, op, st: {tessQ, tessH, nextId, curLayer, wasm: WASM_USE.on}, a}); }); }
 const plainSrf = o => ({id: o.id, pu: o.pu, pv: o.pv, ku: o.ku, kv: o.kv, cv: o.cv, trims: o.trims});
 // Tessellates the surfaces that are not in the cache yet, spread over the workers; the display then reuses the cache.
 // progress(done, total). Without workers: on the page, in slices with pauses so it keeps responding.
-async function pretess(S, wantK, progress) { S = S.filter(o => { const c = tcache.get(o.id); return !c || c.k !== tessKey(o, wantK); }); if (!S.length) return;
-  const keys = new Map(S.map(o => [o, tessKey(o, wantK)])); let done = 0;
+async function pretess(S, wantK, progress, lodAt = lodOf) { const lv = new Map(S.map(o => [o, lodAt(o)]));
+  S = S.filter(o => { const c = tmap(lv.get(o)).get(o.id); return !c || c.k !== tessKey(o, wantK, lv.get(o)); }); if (!S.length) return;
+  const keys = new Map(S.map(o => [o, tessKey(o, wantK, lv.get(o))])); let done = 0;
   try { if (S.length < 40 || !wkStart()) throw 0; const P = wk.pool.length, chunks = [], per = clamp(Math.ceil(S.length / (P * 8)), 4, 64);
     for (let i = 0; i < S.length; i += per) chunks.push(S.slice(i, i + per));
-    await Promise.all(chunks.map(L => wkRun('tess', L.map(o => [plainSrf(o), wantK])).then(R => { R.forEach((r, i) => { const o = L[i]; if (keys.get(o) === tessKey(o, wantK)) tcache.set(o.id, {k: keys.get(o), ...r}); });
+    await Promise.all(chunks.map(L => wkRun('tess', L.map(o => [plainSrf(o), wantK, lv.get(o)])).then(R => { R.forEach((r, i) => { const o = L[i], l = lv.get(o); if (keys.get(o) === tessKey(o, wantK, l)) tmap(l).set(o.id, {k: keys.get(o), ...r}); });
       done += L.length; progress?.(done, S.length); })));
-  } catch (e) { for (let i = 0, t0 = performance.now(); i < S.length; i++) { surfData(S[i], wantK);
+  } catch (e) { for (let i = 0, t0 = performance.now(); i < S.length; i++) { surfData(S[i], wantK, lv.get(S[i]));
       if (performance.now() - t0 > 100) { progress?.(i + 1, S.length); await new Promise(res => setTimeout(res, 0)); t0 = performance.now(); } } } }
 // STEP: read and written in a worker for a big file or scene (a small one is done here at once)
 async function fromSTEPw(text, zUp, progress) { if (text.length > 2e5) try { const r = await wkRun('fromSTEP', {text, zUp}, progress);
@@ -2377,7 +2483,7 @@ function stateJSON(i) { if (!rec || i < 0) return ''; const R = {S: i === hi ? r
 // The changes from rec to the scene, for the candidate ids C (the list itself is compared only when it changed)
 function diffNow(C, keepList) { const ix = idIndex(), d = {ch: [], ids: rec.ids, mv: false, posB: null, posA: null};
   if (!keepList && listMoved()) { const ids = []; for (const o of objs) if (!o.tmpEdge) ids.push(o.id);
-    const now = new Set(ids), rs = new Set(), as = new Set(); for (const id of rec.ids) if (!now.has(id)) rs.add(id); for (const id of ids) if (!rec.S.has(id)) as.add(id);
+    const rs = new Set(), as = new Set(); for (const id of rec.ids) { const o = ix.get(id); if (!o || o.tmpEdge) rs.add(id); } for (const id of ids) if (!rec.S.has(id)) as.add(id); // (the id index: no second set of every id)
     let i = 0, j = 0, same = true; for (;;) { while (i < rec.ids.length && rs.has(rec.ids[i])) i++; while (j < ids.length && as.has(ids[j])) j++;
       if (i >= rec.ids.length || j >= ids.length) { same = i >= rec.ids.length && j >= ids.length; break; } if (rec.ids[i++] !== ids[j++]) { same = false; break; } }
     for (const id of rs) C.add(id); for (const id of as) C.add(id); d.ids = ids;
@@ -2388,14 +2494,14 @@ function diffNow(C, keepList) { const ix = idIndex(), d = {ch: [], ids: rec.ids,
     if (keepList && old === undefined) continue;
     const t = JSON.stringify(o); shal.set(id, shallow(o)); if (t !== old) d.ch.push([id, old ?? null, t, -1, old === undefined ? d.posA?.get(id) ?? -1 : -1]); }
   d.meta = keepList ? rec.meta : metaJSON(); return d; }
-function commit(d) { for (const c of d.ch) { if (c[2] === null) { rec.S.delete(c[0]); shal.delete(c[0]); } else rec.S.set(c[0], c[2]); recBytes += (c[2] ? c[2].length : 0) - (c[1] ? c[1].length : 0); saveIds.add(c[0]); }
+function commit(d) { lyDirty = true; for (const c of d.ch) { if (c[2] === null) { rec.S.delete(c[0]); shal.delete(c[0]); } else rec.S.set(c[0], c[2]); recBytes += (c[2] ? c[2].length : 0) - (c[1] ? c[1].length : 0); saveIds.add(c[0]); }
   rec.ids = d.ids; rec.meta = d.meta; if (!d.keep) rsync = {a: objs, n: objs.length, v: objs.ver}; }
 const stepBytes = st => st.ch.reduce((s, c) => s + (c[1] ? c[1].length : 0) + (c[2] ? c[2].length : 0), 0) + (st.ordB ? 8 * (st.ordB.length + st.ordA.length) : 0);
 const HIST_STEPS = 80, HIST_BYTES = 300e6; // undo memory: at most 80 steps and about 300 MB of object texts (the oldest steps go first)
-function baseState() { const S = new Map(), ids = []; recBytes = 0; shal.clear();
+function baseState() { lyDirty = true; const S = new Map(), ids = []; recBytes = 0; shal.clear();
   for (const o of objs) { if (o.tmpEdge) continue; const t = JSON.stringify(o); ids.push(o.id); S.set(o.id, t); shal.set(o.id, shallow(o)); recBytes += t.length; }
   rec = {S, ids, meta: metaJSON()}; rsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); hist = [new Step([], {bytes: 0})]; hi = 0; saveAll = true; }
-function record(msg) {
+function record(msg) { if (loading) return; // a big scene being opened: its first step is made when it is all read
   if (!rec || hi < 0) baseState();
   else { scanRest(); const C = new Set(touchedIds); for (const id of selObjs) C.add(id); for (const id of foundIds) C.add(id); const d = diffNow(C); touchedIds.clear(); foundIds.clear();
     if (d.ch.length || d.ordB || d.meta !== rec.meta) { // an unchanged scene adds no step, so every Ctrl+Z shows a change
@@ -2438,9 +2544,16 @@ const IDB = {db: null, open() { return this.db || (this.db = new Promise((res, r
   r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('o')) db.createObjectStore('o'); };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); },
   async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => rej(q.error); }); },
-  async write(all, puts, dels, meta) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction(['kv', 'o'], 'readwrite'), os = t.objectStore('o'), kv = t.objectStore('kv');
-    if (all) { os.clear(); kv.delete(SKEY); } for (const [id, txt] of puts) os.put(txt, id); for (const id of dels) os.delete(id); kv.put(meta, SKEY + '#m');
-    t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
+  async write(all, puts, dels, meta) { const db = await this.open();
+    const tx = fn => new Promise((res, rej) => { const t = db.transaction(['kv', 'o'], 'readwrite'); fn(t.objectStore('o'), t.objectStore('kv')); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); });
+    let big = 0; for (const p of puts) big += p[1].length;
+    if (big > OPEN.idbChunk) { // a big scene: by transactions of a few MB, the page breathing in between; the index (meta) is written last
+      const keep = all ? new Set(puts.map(p => p[0])) : null;
+      for (let i = 0; i < puts.length;) { const P = []; let b = 0; while (i < puts.length && (b < 8e6 || !P.length)) { P.push(puts[i]); b += puts[i++][1].length; }
+        await tx(os => { for (const [id, txt] of P) os.put(txt, id); }); await new Promise(r => setTimeout(r, 0)); }
+      const old = all ? await new Promise((res, rej) => { const q = db.transaction('o').objectStore('o').getAllKeys(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }) : [];
+      return tx((os, kv) => { if (all) { kv.delete(SKEY); for (const k of old) if (!keep.has(k)) os.delete(k); } for (const id of dels) os.delete(id); kv.put(meta, SKEY + '#m'); }); }
+    return tx((os, kv) => { if (all) { os.clear(); kv.delete(SKEY); } for (const [id, txt] of puts) os.put(txt, id); for (const id of dels) os.delete(id); kv.put(meta, SKEY + '#m'); }); },
   async load() { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction(['kv', 'o']), m = t.objectStore('kv').get(SKEY + '#m'), K = t.objectStore('o').getAllKeys(), V = t.objectStore('o').getAll();
     t.oncomplete = () => { if (!m.result) return res(null); const M = new Map(); K.result.forEach((k, i) => M.set(k, V.result[i])); res({m: m.result, M}); }; t.onerror = t.onabort = () => rej(t.error); }); } };
 let saveTimer = 0, saveDirty = false, saveSeq = 0, saveIds = new Set(), saveAll = true, saveMeta = true;
@@ -2455,7 +2568,7 @@ function saveNow() { if (!saveDirty || !rec) return; clearTimeout(saveTimer);
   if (recBytes < 4e6) { ++saveSeq; try { localStorage.setItem(SKEY, stateJSON(hi)); saveDirty = false; saveAll = true; return; } catch (e) {} } flushSave(); }
 addEventListener('pagehide', saveNow); document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 // Go one step back (or forward): only the objects of the step are rebuilt and redrawn
-function applyScene(st, back) { const ix = idIndex(), cs = new Set(st.ch.map(c => c[0])), gone = [];
+function applyScene(st, back) { lyDirty = true; const ix = idIndex(), cs = new Set(st.ch.map(c => c[0])), gone = [];
   for (const id of cs) { const o = ix.get(id); if (o) gone.push(o); } for (const o of objs) if (o.tmpEdge) gone.push(o);
   applyTo(rec, st, back); for (const c of st.ch) saveIds.add(c[0]); if (st.mb !== undefined) saveMeta = true;
   const changed = [], L = rec.ids.map(id => { if (!cs.has(id)) { const o = ix.get(id); if (o) return o; } const n = JSON.parse(rec.S.get(id)); changed.push(n); return n; });
@@ -2469,7 +2582,7 @@ function applyScene(st, back) { const ix = idIndex(), cs = new Set(st.ch.map(c =
   selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id);
   const look = dl.size ? objs.filter(o => dl.has(o.layer) || layerChain(layerOf(o)).some(x => dl.has(x.id))) : [];
   contDirty = true; for (const id of [...combOn]) if (!byId(id)) combOn.delete(id);
-  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); dropLite(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSel.delete(o.id); dispPts.delete(o.id); dispSig.delete(o.id); gsumDrawn.delete(o.id); tcache.delete(o.id); }
+  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); dropLite(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSel.delete(o.id); dispPts.delete(o.id); dispSig.delete(o.id); gsumDrawn.delete(o.id); tcache.delete(o.id); tcacheC.delete(o.id); CHUNK.forget(o.id); }
   for (const o of changed) refresh(o, true); const ch = new Set(changed); for (const o of look) if (!ch.has(o)) refresh(o, true);
   rsync = dsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); restyle(); ui(); req(); verifyShapes(); verifyState(); }
 function undo() { if (hi > 0) { gzOff.key = ''; amend(); applyScene(hist[hi--], true); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
@@ -3076,7 +3189,7 @@ let lastIds = [];
 const add1 = (o, msg) => { lastIds = [o.id]; objs.push(o); selObjs = [o.id]; selCV.clear(); refresh(o); record(msg); };
 const addMany = (L, msg) => { lastIds = L.map(o => o.id); objs.push(...L); selObjs = L.map(o => o.id); selCV.clear(); L.forEach(refresh); record(msg); };
 const need = (ok, msg) => { if (!ok) hint(msg, 'err'); return ok; };
-const nextGroup = () => Math.max(0, ...objs.map(o => o.group || 0)) + 1;
+const nextGroup = () => objs.reduce((m, o) => Math.max(m, o.group || 0), 0) + 1; // (no spread: more objects than call arguments)
 function cloneObjs(L) { const g = new Map();
   return L.map(o => { const c = JSON.parse(JSON.stringify(o)); c.id = nextId++; delete c.links; delete c.hist; delete c.proj; if (c.group) { if (!g.has(c.group)) g.set(c.group, nextGroup() + g.size); c.group = g.get(c.group); } return c; }); }
 const withGroups = ids => { const g = new Set(ids.map(byId).filter(o => o && o.group).map(o => o.group));
@@ -3128,6 +3241,7 @@ function defCmd(name, aliases, desc, run, o = {}) { cmds[name.toLowerCase()] = {
 const findCmd = s => { s = s.toLowerCase(); return cmds[s] || Object.values(cmds).find(c => c.aliases.some(a => a.toLowerCase() === s)); };
 async function runCmd(name) {
   const c = findCmd(name); if (!c) return hint(`Commande inconnue : ${name}`, 'err');
+  if (loading && !LOAD_OK.has(c.name)) return hint(`Ouverture en cours (${Math.floor(loading.f * 100)} %) : sélection et vues seulement, ${c.name} attendra la fin.`, 'err');
   if (draw) endDraw(false); cancelCmd(); closeAC();
   if (!c.norepeat) lastCmd = c.name;
   const tok = ++cmdTok; curCmd = c.name; setPrompt(c.name);
@@ -3473,7 +3587,7 @@ defCmd('Project', ['Projeter', 'ProjectCrv', 'ProjeterCourbe'], 'Projette des co
   card('Project', `${cs.length} courbe(s) sur ${ss.length} surface(s). Avec l’historique, bougez la courbe ou un point de contrôle de la surface : la projection suit en temps réel.`,
     [['projDir', 'Direction', 'sel', PROJ_DIRS], ['projHist', 'Historique', 'sel', [['on', 'Enregistrer (la projection suit)'], ['off', 'Non (courbes figées)']]]], () => {
     closeCard(); const D = prefs.projDir, d = D === 'cplane' ? pane.n : D === 'view' ? viewDir(pane) : AX[D.toUpperCase()], made = [], miss = [], waiting = [];
-    let g = Math.max(0, ...objs.map(o => o.proj?.g || 0));
+    let g = objs.reduce((m, o) => Math.max(m, o.proj?.g || 0), 0);
     for (const c of cs) for (const s of ss) { const pieces = projectCrvOnSrf(c, s, d), nm = `${c.name} sur ${s.name}`, P = prefs.projHist === 'on' ? {g: ++g, src: c.id, srf: s.id, d: d.slice(), nm, in: projSig(c, s)} : null;
       if (!pieces.length) { miss.push(`${c.name} → ${s.name}`); // with history, a hidden curve waits: the projection appears when the curve comes over the surface
         if (P) { const o = mkCurve({p: c.p, k: c.k.slice(), cv: c.cv.map(q => q.slice())}, nm); o.proj = {...P, k: 0, idle: true}; waiting.push(o); } continue; }
@@ -4019,7 +4133,7 @@ defCmd('New', ['Nouveau'], 'Nouvelle scène vide (Ctrl+N)', () => { objs = new O
 defCmd('Open', ['Ouvrir'], 'Ouvre une scène .json, un fichier .step ou un fichier Rhino .3dm (Ctrl+O)', () => { fileMode = 'open'; $('#fileIn').click(); }, {norepeat: true});
 defCmd('Import', ['Importer'], 'Ajoute un fichier .step, .3dm (Rhino) ou .json à la scène', () => card('Import', 'Lit les surfaces B-spline (rationnelles ou non) et les plans, les faces découpées et les courbes. Unités converties en mètres.',
   [['stepUp', 'Axe vertical du fichier STEP', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => { closeCard(); fileMode = 'import'; $('#fileIn').click(); }, 'Choisir un fichier…'), {norepeat: true});
-defCmd('Save', ['Enregistrer'], 'Enregistre la scène en JSON (Ctrl+S)', () => modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts, calques, couleurs et matériaux, Z vers le haut), rechargeable avec Open. La scène est aussi sauvegardée automatiquement dans ce navigateur.',
+defCmd('Save', ['Enregistrer'], 'Enregistre la scène en JSON (Ctrl+S)', () => recBytes > OPEN.saveBig ? saveBig((prefs.saveName || 'scene-nurbs') + '.anurbs') : modal('Enregistrer la scène', 'Fichier JSON complet (objets NURBS exacts, calques, couleurs et matériaux, Z vers le haut), rechargeable avec Open. La scène est aussi sauvegardée automatiquement dans ce navigateur.',
   JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer, notes}), 'scene-nurbs.json', 'application/json'), {norepeat: true});
 defCmd('Export', ['Exporter', 'ExportSTEP', 'ExportIGES', 'ExportOBJ'], 'Exporte en STEP AP214/AP203, IGES ou OBJ', () => card('Export', 'STEP : faces B-rep exactes et découpes ; AP214 garde couleurs et calques. IGES : entités 126/128/144, couleurs, calques en niveaux. OBJ : maillage, un groupe par calque. Symétries incluses, unité : mètre.',
   [['expFmt', 'Format', 'sel', [['step214', 'STEP AP214 (automobile)'], ['step203', 'STEP AP203'], ['iges', 'IGES 5.3'], ['obj', 'OBJ (maillage)']]], ['stepUp', 'Axe vertical (STEP)', 'sel', [['Z', 'Z (standard CAO, comme l’atelier)'], ['Y', 'Y']]]], () => {
@@ -4951,7 +5065,7 @@ defCmd('PlaneVertical', ['PlanVertical', 'RectangleVertical'], 'Plan vertical (p
   const h = await getNumber('Hauteur', {def: prefs.cylH, from: b, pointOk: true, measure: q => dot(sub(q, b), cp.n) || dist(q, b)}); if (h === null || !need(Math.abs(h) > 1e-9, 'Hauteur nulle.')) return;
   add1(mkSurf(planeGrid(a, sub(b, a), mul(cp.n, h)), 'Plan vertical'), 'Plan vertical créé.'); });
 function planeOver(P, margin = .05) { const f = planeFit(P), n = dot(f.n, cplane().n) < 0 ? mul(f.n, -1) : f.n, e1 = f.e1, e2 = cross(n, e1), xs = P.map(q => dot(sub(q, f.c), e1)), ys = P.map(q => dot(sub(q, f.c), e2));
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), mx = (x1 - x0) * margin || .1, my = (y1 - y0) * margin || .1;
+  const x0 = amin(xs), x1 = amax(xs), y0 = amin(ys), y1 = amax(ys), mx = (x1 - x0) * margin || .1, my = (y1 - y0) * margin || .1;
   return planeGrid(add(f.c, add(mul(e1, x0 - mx), mul(e2, y0 - my))), mul(e1, x1 - x0 + 2 * mx), mul(e2, y1 - y0 + 2 * my)); }
 defCmd('PlaneThroughPt', ['PlanParPoints', 'PlanMoyen'], 'Plan moyen passant au plus près des courbes ou des points de contrôle sélectionnés', async () => {
   const L = await selectObjs(() => true, 'les objets (courbes, surfaces)'); if (!L) return; const P = L.flatMap(o => isCrv(o) ? samples(o, 64) : o.cv.flat().map(q => q.slice(0, 3)));
@@ -4960,7 +5074,7 @@ defCmd('CutPlane', ['PlanDeCoupe', 'PlanCoupe'], 'Plan de coupe à travers les o
   const sel = selObjs.map(byId).filter(o => o && shown(o)), L = sel.length ? sel : objs.filter(o => shown(o) && !o.dim); if (!need(L.length, 'Rien à couper.')) return;
   const a = await getPoint('Début de la ligne de coupe'); if (!a) return; const pane = pickPane || active, b = await getPoint('Fin de la ligne de coupe', {from: a}); if (!b) return;
   const D = norm(sub(b, a)), V = norm(sub(viewDir(pane), mul(D, dot(viewDir(pane), D)))); if (!need(dist(a, b) > 1e-9 && len(V) > .5, 'Tracez la ligne dans une vue.')) return;
-  const P = L.flatMap(o => isCrv(o) ? o.cv : o.cv.flat()), s = P.map(q => dot(sub(q, a), D)), t = P.map(q => dot(sub(q, a), V)), s0 = Math.min(0, ...s), s1 = Math.max(dist(a, b), ...s), t0 = Math.min(...t), t1 = Math.max(...t), m = .05 * Math.max(s1 - s0, t1 - t0, .1);
+  const P = L.flatMap(o => isCrv(o) ? o.cv : o.cv.flat()), s = P.map(q => dot(sub(q, a), D)), t = P.map(q => dot(sub(q, a), V)), s0 = amin(s, 0), s1 = amax(s, dist(a, b)), t0 = amin(t), t1 = amax(t), m = .05 * Math.max(s1 - s0, t1 - t0, .1);
   add1(mkSurf(planeGrid(add(a, add(mul(D, s0 - m), mul(V, t0 - m))), mul(D, s1 - s0 + 2 * m), mul(V, t1 - t0 + 2 * m)), 'Plan de coupe'), 'Plan de coupe créé.'); });
 
 // Arc-length point of a rail at fraction f
@@ -6374,15 +6488,15 @@ function arrowView(k) { // plain arrows: rotate Perspective, pan the parallel vi
 function deleteSel() {
   if (selCV.size) return hint('Suppr agit sur les objets : utilisez Rebuild pour réduire les points.', 'err');
   const n = selObjs.length; if (!n) return;
-  objs = objs.filter(o => !isSel(o.id)); selObjs.forEach(id => pointsOn.delete(id)); selObjs = []; refreshSome([]); record(`${n} objet(s) supprimé(s).`);
+  const gone = objs.filter(o => isSel(o.id)); objs = objs.filter(o => !isSel(o.id)); selObjs.forEach(id => pointsOn.delete(id)); selObjs = []; refreshSome([], gone); record(`${n} objet(s) supprimé(s).`);
 }
 function copySel(cut) { const L = selObjs.map(byId).filter(Boolean); if (!L.length) return hint('Rien de sélectionné.', 'err');
   clip = JSON.stringify(L); if (cut) { objs = objs.filter(o => !L.includes(o)); L.forEach(o => pointsOn.delete(o.id)); selObjs = []; selCV.clear(); refreshSome([]); record(`${L.length} objet(s) coupé(s).`); }
   else hint(`${L.length} objet(s) copié(s) (Ctrl+V colle en place).`); }
 function paste() { if (!clip) return hint('Le presse-papiers de l’atelier est vide.', 'err'); const L = cloneObjs(JSON.parse(clip)); adoptLayers(L); addMany(L, `${L.length} objet(s) collé(s) en place.`); }
-function frame(selOnly) { // ZoomExtents frames everything, ZoomSelected the selection
-  const list = (selOnly && selObjs.length ? selObjs.map(byId) : objs).filter(o => o && shown(o)); if (!list.length) return;
-  const b = new T.Box3(); list.forEach(o => eachCV(o, q => { b.expandByPoint(new T.Vector3(q[0], q[1], q[2])); if (o.sym) b.expandByPoint(new T.Vector3(q[0], -q[1], q[2])); }));
+function frame(selOnly, box) { // ZoomExtents frames everything, ZoomSelected the selection
+  const list = box ? [] : (selOnly && selObjs.length ? selObjs.map(byId) : objs).filter(o => o && shown(o)); if (!list.length && !box) return;
+  const b = box || new T.Box3(); list.forEach(o => eachCV(o, q => { b.expandByPoint(new T.Vector3(q[0], q[1], q[2])); if (o.sym) b.expandByPoint(new T.Vector3(q[0], -q[1], q[2])); }));
   const c = b.getCenter(new T.Vector3()), s = Math.max(b.getSize(new T.Vector3()).length(), 0.2);
   for (const p of Object.values(panes)) { const off = p.cam.position.clone().sub(p.ctl.target);
     if (p.cam.isPerspectiveCamera) off.setLength(s * 1.5); else p.cam.zoom = 3.2 / (s * 0.62);
@@ -6540,9 +6654,15 @@ function props() {
 let lySel = null;
 const ICON = {bulb: on => `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6a4.4 4.4 0 0 0-2.5 8c.4.3.6.7.6 1.2v1h3.8v-1c0-.5.2-.9.6-1.2A4.4 4.4 0 0 0 8 1.6z" fill="${on ? '#ffd76a' : 'none'}" stroke="currentColor" stroke-width="1.2"/><path d="M6.1 13.6h3.8M6.6 15h2.8" stroke="currentColor" stroke-width="1.2"/></svg>`,
   lock: on => `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.5" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0${on ? 'v2' : ''}" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`};
+// objects per layer, counted again only when the list or a recorded step changes (a selection does not)
+let lyCnt = {a: null};
+function layerCounts() { const k = {a: objs, n: objs.length, v: objs.ver}; // lyDirty: set by every step recorded, undone or opened
+  if (lyCnt.a === k.a && lyCnt.n === k.n && lyCnt.v === k.v && !lyDirty) return lyCnt.m;
+  const m = new Map(); for (const o of objs) m.set(o.layer, (m.get(o.layer) || 0) + 1); lyCnt = {...k, m}; lyDirty = false; return m; }
+let lyDirty = true;
 function layersPanel() {
   if (!layerById(lySel)) lySel = curLayer;
-  const n = new Map(); objs.forEach(o => n.set(o.layer, (n.get(o.layer) || 0) + 1));
+  const n = layerCounts();
   $('#lyrs').innerHTML = layerTree().map(([l, d]) => `<div class="ly${l.id === lySel ? ' sel' : ''}${layerShown(l) ? '' : ' off'}" data-ly="${l.id}" role="listitem" style="padding-left:${2 + d * 14}px">
 <button type="button" class="ck" data-lcur title="Calque courant : les nouveaux objets y vont" aria-label="Rendre ${esc(l.name)} courant" aria-pressed="${l.id === curLayer}">${l.id === curLayer ? '✓' : ''}</button><span class="nm" title="${esc(layerPath(l))}">${esc(l.name)}<em>${n.get(l.id) || ''}</em></span><button type="button" data-lvis class="${l.vis ? 'on' : ''}" title="Afficher / masquer le calque" aria-label="${l.vis ? 'Masquer' : 'Afficher'} ${esc(l.name)}" aria-pressed="${l.vis}">${ICON.bulb(l.vis)}</button><button type="button" data-llock class="${l.lock ? 'on' : ''}" title="Verrouiller / déverrouiller le calque" aria-label="${l.lock ? 'Déverrouiller' : 'Verrouiller'} ${esc(l.name)}" aria-pressed="${l.lock}">${ICON.lock(l.lock)}</button><input type="color" data-lcol value="${esc(l.color)}" title="Couleur du calque" aria-label="Couleur du calque ${esc(l.name)}"></div>`).join('');
   const l = layerById(lySel);
@@ -7024,11 +7144,15 @@ function showHelp() {
     ['Propriétés (F3)', 'Calque, couleur d’affichage « Par calque » ou « Par objet » (pipette), matériau et couleur de rendu'],
     ['Fichiers', 'JSON : tout. STEP AP214 : couleurs et calques. Rhino .3dm (ouverture) : courbes, surfaces, polysurfaces découpées, extrusions, calques et couleurs ; maillages, SubD et blocs ignorés. IGES : couleurs et calques en niveaux numérotés. OBJ : un groupe par calque']])
   + `<h4>Raccourcis réservés par le navigateur</h4><span class="full">Dans un onglet, Chrome, Edge et Firefox gardent Ctrl+N, Ctrl+Tab, Ctrl+F4 et F11 (et Safari Cmd+N, Cmd+H). Tapez plutôt New, NextViewport, Perspective ou PointsOff. Installée comme application, l’atelier reçoit davantage de raccourcis.</span>`
+  + `<h4>Moteur</h4><span class="full">${esc(engineInfo())}</span>`
   + sec('Commandes', Object.values(cmds).map(c => [c.name, c.desc + (c.aliases.length ? ` <em>(${c.aliases.map(esc).join(', ')})</em>` : '')]));
   $('#modal').classList.add('show');
 }
 $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const mode2 = fileMode; fileMode = 'open';
   hint(`Lecture de ${f.name}…`);
+  if (loading) return hint('Une ouverture est déjà en cours.', 'err');
+  if (/\.anurbs$/i.test(f.name)) return mode2 === 'open' ? openBig(f) : hint('Un .anurbs s’ouvre avec Open (pas en import).', 'err');
+  if (mode2 === 'open' && f.size >= OPEN.stream && /\.json$/i.test(f.name)) return openBig(f);
   if (/\.3dm$/i.test(f.name)) return f.arrayBuffer().then(b => loadRhino(f.name, new Uint8Array(b), mode2)); // binary: not kept among the recent files
   f.text().then(t => new Promise(r => setTimeout(() => r(t), 30))).then(t => { recentAdd(f.name, t); return loadSceneText(f.name, t, mode2); }); });
 async function loadRhino(name, bytes, mode2) { try {
@@ -7060,10 +7184,135 @@ async function loadSceneText(name, t, mode2) {
       await addImported(r, f.name, mode2, 'STEP');
     } catch (err) { hint('Import STEP impossible : ' + err.message, 'err'); } return; }
     try { const d = JSON.parse(t); if (!Array.isArray(d.objs)) throw 0; if (!(d.v >= 2)) migrateYup(d.objs);
-      if (mode2 === 'open') { const L = asList(d.objs), wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false; setTessH(L); await pretess(L.filter(o => isSrf(o) && o.cv && o.cv[0]), wantK, (i, n) => hint(`Affichage de ${name} : surface ${i} sur ${n}…`)); objs = L; nextId = d.nextId || Math.max(0, ...objs.map(o => o.id)) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; adoptLayers(objs); selObjs = []; pointsOn.clear(); drawNotes(); }
+      if (mode2 === 'open') { const L = asList(d.objs), wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false; setTessH(L); await pretess(L.filter(o => isSrf(o) && o.cv && o.cv[0]), wantK, (i, n) => hint(`Affichage de ${name} : surface ${i} sur ${n}…`)); objs = L; nextId = d.nextId || objs.reduce((m, o) => Math.max(m, o.id), 0) + 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; adoptLayers(objs); selObjs = []; pointsOn.clear(); drawNotes(); }
       else { const map = mergeLayers(Array.isArray(d.layers) ? d.layers : []), L = cloneObjs(d.objs); L.forEach(o => o.layer = map.get(o.layer) ?? curLayer); adoptLayers(L); objs.push(...L); selObjs = L.map(o => o.id); }
       selCV.clear(); refreshAll(); record(mode2 === 'open' ? 'Scène ouverte.' : 'Scène importée.'); frame(); }
     catch (err) { hint('Fichier non reconnu : attendu un .json enregistré par Atelier NURBS ou un .step.', 'err'); } } }
+
+/* Opening a big scene (a .json from OPEN.stream bytes, or any .anurbs): the file is read in a worker by slices, never as
+   one string (a 500 MB text is about the most a browser holds), and cut into its objects' texts. The page parses them as
+   they come; once the scene's box is known (at once from an .anurbs index, at the end of a .json) the scene is set up
+   (mesh size, cells, view) and its objects are meshed in the workers and drawn by batches, a picture a second, a bar
+   showing the progress. Selecting and the views work meanwhile; a command that changes the scene waits for the end. The
+   objects' texts are the first undo step as they are.
+   .anurbs: 'ANURBS' 0 1, then blocks of about 2000 objects each compressed alone (deflate), then an index (JSON: the
+   scene's settings, its boxes, each block's place), its length and 'ANRB'. A block: the length of its head, the head
+   (the objects as JSON, control points taken out), padding to 8 bytes, then the control points as 64-bit floats. */
+const OPEN = {stream: 32e6, batch: 3000, saveBig: 24e6, fsa: true, idbChunk: 16e6}, LOAD_OK = new Set(['SelAll', 'SelNone', 'SelCrv', 'SelSrf', 'SelLayer', 'SelLast', 'ZoomExtents', 'ZoomSelected', 'MaxViewport', 'NextViewport', '4View', 'Help',
+  'SetDisplayMode', 'Distance', 'Angle', 'Length', 'Radius', 'Area', 'EvaluatePt', 'PieMenu', 'DisplayPie']);
+let loading = null;
+const RD_SRC = `const MAG = [65, 78, 85, 82, 66, 83, 0, 1];
+async function pack(L, out) { // objects -> a compressed block; the boxes grow with them
+  const F = [], head = L.map(o => { const r = {...o}, cv = o.cv; if (!Array.isArray(cv) || !cv.length) return r;
+    const srf = Array.isArray(cv[0][0]), P = srf ? cv.flat() : cv, k = P[0].length; if (!P.every(q => q.length === k && q.every(x => typeof x === 'number'))) return r;
+    r.cv = {$: srf ? [cv.length, cv[0].length, k] : [cv.length, k]}; const B = srf ? out.sbox : null, sym = !!o.sym, vis = o.vis && !(o.proj && o.proj.idle);
+    let lb = vis ? out.lbox[o.layer] || (out.lbox[o.layer] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]) : null;
+    for (const q of P) { for (let i = 0; i < k; i++) F.push(q[i]);
+      for (let i = 0; i < 3; i++) { const v = q[i]; if (B) { if (v < B[i]) B[i] = v; if (v > B[i + 3]) B[i + 3] = v; }
+        if (lb) { const a = i === 1 && sym ? -Math.abs(v) : v, b = i === 1 && sym ? Math.abs(v) : v; if (a < lb[i]) lb[i] = a; if (b > lb[i + 3]) lb[i + 3] = b; } } }
+    return r; });
+  const h = new TextEncoder().encode(JSON.stringify(head)), off = (4 + h.length + 7) & ~7, raw = new Uint8Array(off + 8 * F.length);
+  new DataView(raw.buffer).setUint32(0, h.length, true); raw.set(h, 4); new Float64Array(raw.buffer, off, F.length).set(F);
+  return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); }
+async function unpack(u8) { const raw = new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const hl = new DataView(raw.buffer).getUint32(0, true), L = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl))), off = (4 + hl + 7) & ~7;
+  const F = new Float64Array(raw.buffer.slice(off)); let p = 0;
+  for (const o of L) { const s = o.cv && o.cv.$; if (!s) continue; const k = s[s.length - 1], pt = () => { const q = new Array(k); for (let i = 0; i < k; i++) q[i] = F[p++]; return q; };
+    if (s.length === 3) { const cv = new Array(s[0]); for (let i = 0; i < s[0]; i++) { const r = new Array(s[1]); for (let j = 0; j < s[1]; j++) r[j] = pt(); cv[i] = r; } o.cv = cv; }
+    else { const cv = new Array(s[0]); for (let i = 0; i < s[0]; i++) cv[i] = pt(); o.cv = cv; } }
+  return L; }
+async function readJSON(f) { const CH = 8 << 20, dec = new TextDecoder(); let depth = 0, inS = false, esc = false, mode = 0, meta = '', cur = '', d = 0, B = [], bb = 0;
+  for (let pos = 0; pos < f.size; pos += CH) { const s = dec.decode(new Uint8Array(await f.slice(pos, pos + CH).arrayBuffer()), {stream: pos + CH < f.size}); let a = 0;
+    for (let i = 0, n = s.length; i < n; i++) { const c = s.charCodeAt(i);
+      if (inS) { if (esc) esc = false; else if (c === 92) esc = true; else if (c === 34) inS = false; continue; }
+      if (c === 34) { inS = true; continue; }
+      if (mode === 1) { if (c === 123 || c === 91) { if (d++ === 0) { a = i; cur = ''; } }
+        else if (c === 125 || c === 93) { if (d === 0) { mode = 2; meta += '[]'; a = i + 1; depth--; continue; }
+          if (--d === 0) { const t = cur + s.slice(a, i + 1); cur = ''; B.push(t); bb += t.length; if (bb > 4e6) { postMessage({texts: B, p: (pos + i) / f.size}); B = []; bb = 0; } } }
+        continue; }
+      if (c === 91 && mode === 0 && depth === 1 && /"objs"\\s*:\\s*$/.test(meta + s.slice(a, i))) { meta += s.slice(a, i); mode = 1; d = 0; a = i + 1; depth++; continue; }
+      if (c === 123 || c === 91) depth++; else if (c === 125 || c === 93) depth--; }
+    if (mode === 1) { if (d > 0) cur += s.slice(a); } else meta += s.slice(a); }
+  if (B.length) postMessage({texts: B, p: 1}); postMessage({end: true, meta: JSON.parse(meta)}); }
+async function readA(f) { const tail = new DataView(await f.slice(f.size - 8).arrayBuffer()), mag = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+  if (!MAG.every((x, i) => mag[i] === x) || tail.getUint32(4, true) !== 0x42524e41) throw new Error('fichier .anurbs abîmé ou d’une autre version');
+  const fl = tail.getUint32(0, true), X = JSON.parse(new TextDecoder().decode(await f.slice(f.size - 8 - fl, f.size - 8).arrayBuffer()));
+  postMessage({index: X});
+  for (let i = 0; i < X.blocks.length; i++) { const [off, len] = X.blocks[i], L = await unpack(new Uint8Array(await f.slice(off, off + len).arrayBuffer()));
+    postMessage({texts: L.map(o => JSON.stringify(o)), p: (i + 1) / X.blocks.length}); }
+  postMessage({end: true, meta: X.meta}); }
+async function write({texts, meta, stream}) { const parts = [new Uint8Array(MAG)], out = {sbox: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], lbox: {}}, blocks = []; let off = 8, n = 0;
+  for (let i = 0; i < texts.length;) { const L = []; let b = 0; while (i < texts.length && L.length < 2000 && b < 6e6) { b += texts[i].length; L.push(JSON.parse(texts[i++])); }
+    const u = await pack(L, out); blocks.push([off, u.length, L.length]); off += u.length; n += L.length;
+    if (stream) { if (parts.length) postMessage({block: parts.shift()}); postMessage({block: u, p: i / texts.length}, [u.buffer]); } else { parts.push(u); postMessage({p: i / texts.length}); } }
+  const X = new TextEncoder().encode(JSON.stringify({app: 'atelier-nurbs', v: 1, n, meta, sbox: out.sbox, lbox: out.lbox, blocks})), t = new DataView(new ArrayBuffer(8));
+  t.setUint32(0, X.length, true); t.setUint32(4, 0x42524e41, true); parts.push(X, new Uint8Array(t.buffer));
+  if (stream) { for (const u of parts) postMessage({block: u}); postMessage({end: true}); } else postMessage({end: true, blob: new Blob(parts, {type: 'application/octet-stream'})}); }
+self.onmessage = async e => { try { const {op, a} = e.data; if (op === 'json') await readJSON(a); else if (op === 'anurbs') await readA(a); else await write(a); }
+  catch (err) { postMessage({err: (err && err.message) || String(err)}); } };`;
+function rdRun(op, a, on) { return new Promise((ok, no) => { let w; try { w = new Worker(URL.createObjectURL(new Blob([RD_SRC], {type: 'text/javascript'}))); } catch (e) { return no(e); }
+  w.onmessage = e => { const m = e.data; if (!m.end && m.err === undefined) return on(m); w.terminate(); if (m.err !== undefined) no(new Error(m.err)); else ok(m); };
+  w.onerror = e => { e.preventDefault(); w.terminate(); no(new Error(e.message || 'lecture')); }; w.postMessage({op, a}); }); }
+function loadBar(f) { let b = $('#loadBar'); if (f === null) { b?.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'loadBar'; b.style.cssText = 'position:fixed;left:0;top:0;height:3px;background:var(--acc);z-index:99;transition:width .2s'; document.body.append(b); }
+  b.style.width = (100 * f).toFixed(1) + '%'; }
+const BOX0 = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+async function openBig(f) { const name = f.name, bin = /\.anurbs$/i.test(name), L = new ObjList(), TX = [], FB = [], sb = BOX0(), t0 = performance.now();
+  const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, B = OPEN.batch, PASS = new Set();
+  let ready = false, readDone = false, rp = 0, drawn = 0, first = 0, fb = null;
+  loading = {f: 0, r: 0}; loadBar(0); hint(`Lecture de ${name}…`);
+  const prog = () => { loading.f = ready ? 0.15 + 0.85 * rp * drawn / Math.max(1, L.length) : 0.15 * rp; loadBar(loading.f);
+    hint(ready ? `Affichage de ${name} : ${drawn} objets sur ${readDone ? L.length : '…'} (lu à ${Math.round(100 * rp)} %)…` : `Lecture de ${name} : ${Math.round(100 * rp)} % (${L.length} objets)…`); };
+  const setup = (d, sbox, lbox) => { // the scene, as an open sets it (its objects are drawn as they come)
+    if (draw) endDraw(false); cancelCmd(); for (const id of [...lite]) dropLite(id); clearBatch(); for (const k of ['box', 'geos', 'mem', 'of', 'lv', 'fv']) CHUNK[k].clear();
+    for (const [, g] of disp) { world.remove(g); dispose(g); } disp.clear(); dispSel.clear(); dispPts.clear(); dispSig.clear(); gsumDrawn.clear(); tcache.clear(); tcacheC.clear(); combOn.clear();
+    objs = asList(L); nextId = d.nextId || 1; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : [];
+    adoptLayers(objs); selObjs = []; pointsOn.clear(); selCV.clear(); drawNotes(); setTessBox(sbox.slice(0, 3), sbox.slice(3), d.n ?? L.length); dsync = {a: objs, n: objs.length, v: objs.ver};
+    fb = new T.Box3(); for (const [l, a] of Object.entries(lbox)) { const ly = layerById(+l) || layerById(curLayer) || layers[0]; if (isFinite(a[0]) && (!ly || layerShown(ly))) fb.union(new T.Box3(new T.Vector3(a[0], a[1], a[2]), new T.Vector3(a[3], a[4], a[5]))); }
+    if (!fb.isEmpty()) frame(false, fb); ui(); req(); ready = true; };
+  const drawer = async () => { let pre = null, preEnd = 0;
+    const tess = (a, b) => pretess(L.slice(a, b).filter(o => isSrf(o) && o.cv && o.cv[0]), wantK);
+    for (;;) { const avail = L.length; if (drawn >= avail) { if (readDone) break; await new Promise(r => setTimeout(r, 40)); continue; }
+      const end = Math.min(avail, drawn + B); if (pre && preEnd === end) await pre; else await tess(drawn, end);
+      if (L.length > end) { preEnd = Math.min(L.length, end + B); pre = tess(end, preEnd); } else pre = null;
+      for (let j = drawn; j < end;) { const t1 = performance.now(); while (j < end && performance.now() - t1 < 30) { const o = L[j++]; if (byId(o.id) === o) refresh(o, true, PASS); } flushBatch(); await new Promise(r => setTimeout(r, 0)); } // merged at once: never drawn one by one
+      flushBatch(); drawn = end; if (!first) { first = performance.now() - t0; loading.r = 0; req(); } prog(); } };
+  try { let draws = null;
+    const addBox = o => { const a = BOX0(), sym = !!o.sym, vis = o.vis && !o.proj?.idle; // its box, for the first view (a .anurbs has them in its index)
+        if (o.cv && (isCrv(o) || isSrf(o))) eachCV(o, q => { for (let i = 0; i < 3; i++) { const v = q[i]; if (vis) { const lo = i === 1 && sym ? -Math.abs(v) : v, h = i === 1 && sym ? Math.abs(v) : v; if (lo < a[i]) a[i] = lo; if (h > a[i + 3]) a[i + 3] = h; }
+            if (isSrf(o)) { if (v < sb[i]) sb[i] = v; if (v > sb[i + 3]) sb[i + 3] = v; } } });
+        const l = o.layer, c = FB[l] || (FB[l] = BOX0()); for (let i = 0; i < 3; i++) { if (a[i] < c[i]) c[i] = a[i]; if (a[i + 3] > c[i + 3]) c[i + 3] = a[i + 3]; } };
+    const parse = texts => { for (const t of texts) { const o = JSON.parse(t); L.push(o); TX.push(t); if (!bin) addBox(o); } };
+    const end = await rdRun(bin ? 'anurbs' : 'json', f, m => { if (m.index) { setup({...m.index.meta, n: m.index.n}, m.index.sbox, m.index.lbox); draws = drawer(); return; }
+      parse(m.texts); rp = m.p; prog(); });
+    readDone = true; rp = 1;
+    if (!bin) { const d = end.meta; if (!(d.v >= 2)) { migrateYup(L); TX.length = 0; FB.length = 0; sb.splice(0, 6, ...BOX0()); L.forEach(addBox); } // an old file (y up): boxes and texts again
+      const lb = {}; FB.forEach((a, l) => { if (a) lb[l] = a; }); setup(d, sb, lb); draws = drawer(); }
+    await draws;
+    closeParts();
+    // the first undo step: the file's texts (an object changed meanwhile is written again)
+    loading = null; const S = new Map(), ids = []; let bytes = 0; shal.clear();
+    L.forEach((o, k) => { if (o.tmpEdge || byId(o.id) !== o) return; const t = TX.length && !touchedIds.has(o.id) ? TX[k] : JSON.stringify(o); ids.push(o.id); S.set(o.id, t); shal.set(o.id, shallow(o)); bytes += t.length; });
+    TX.length = 0; { const top = ids.reduce((m, x) => Math.max(m, x), 0); if (!(nextId > top)) nextId = top + 1; } // (no spread: a scene has more objects than call arguments)
+    lyDirty = true; recBytes = bytes; rec = {S, ids, meta: metaJSON()}; rsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); foundIds.clear(); hist = [new Step([], {bytes: 0})]; hi = 0; saveAll = true;
+    persist(); window.__openStats = {ms: performance.now() - t0, first}; hint(`Scène ouverte. (${L.length} objets en ${((performance.now() - t0) / 1000).toFixed(1)} s)`, 'ok'); ui(); req(); }
+  catch (err) { hint(`Ouverture de ${name} impossible : ${err?.message || err}`, 'err'); }
+  finally { loading = null; loadBar(null); req(); } }
+// A big scene is written as .anurbs, in a worker, from the undo texts (the scene as recorded: no single big string). Where
+// the browser lets the page write a file (File System Access: Edge, Chrome), the blocks go to the disk as they are made;
+// otherwise the file is downloaded at the end.
+async function saveBig(name) { if (loading) return hint('Ouverture en cours : enregistrez à la fin.', 'err');
+  let fh = null; if (OPEN.fsa && !dlCap && typeof showSaveFilePicker === 'function') try { // asked first, while the key or click still counts
+    fh = await showSaveFilePicker({suggestedName: name, types: [{description: 'Scène Atelier NURBS', accept: {'application/octet-stream': ['.anurbs']}}]}); }
+  catch (e) { if (e?.name === 'AbortError') return hint('Enregistrement annulé.'); fh = null; }
+  amend(); const texts = rec.ids.map(id => rec.S.get(id)).filter(t => t !== undefined), meta = {app: 'atelier-nurbs', v: 3, nextId, layers, curLayer, notes};
+  hint(`Enregistrement de ${name}…`); loadBar(0);
+  try { const ws = fh && await fh.createWritable(); let q = Promise.resolve();
+    const r = await rdRun('write', {texts, meta, stream: !!ws}, m => { if (m.block) { const u = m.block; q = q.then(() => ws.write(u)); }
+      if (m.p !== undefined) { loadBar(m.p); hint(`Enregistrement de ${name} : ${Math.round(100 * m.p)} %…`); } });
+    if (ws) { await q; await ws.close(); hint(`${fh.name} enregistré.`, 'ok'); }
+    else await saveFile(name, dlCap ? new Uint8Array(await r.blob.arrayBuffer()) : r.blob, 'application/octet-stream'); }
+  catch (e) { hint(`Enregistrement impossible : ${e?.message || e}`, 'err'); } finally { loadBar(null); } }
 
 /* =================== WIRING =================== */
 document.addEventListener('click', e => {
@@ -7432,8 +7681,9 @@ async function recentAdd(name, text) { if (text.length > RECENT_MAX) return; try
     await idbDo(db, ['meta', 'data'], 'readwrite', tx => { tx.objectStore('meta').put({name, t: Date.now(), size: text.length}); tx.objectStore('data').put({name, text}); for (const f of drop) { tx.objectStore('meta').delete(f.name); tx.objectStore('data').delete(f.name); } }); db.close(); } catch (e) {} }
 async function openRecent(name) { try { const db = await recentDB(), d = await idbReq(db.transaction('data').objectStore('data').get(name)); db.close(); if (!d) return hint(`« ${name} » n’est plus dans les fichiers récents.`, 'err');
     hint(`Lecture de ${name}…`); await recentAdd(name, d.text); await loadSceneText(name, d.text, 'open'); } catch (e) { hint('Fichiers récents indisponibles : ' + e.message, 'err'); } }
-defCmd('SaveAs', ['EnregistrerSous'], 'Enregistre la scène en JSON sous le nom de votre choix', async () => {
-  const n = await ask('text', 'Nom du fichier (sans extension)', {def: prefs.saveName || 'scene-nurbs'}); if (!n || typeof n !== 'string') return; prefs.saveName = n.replace(/\.json$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'scene-nurbs';
+defCmd('SaveAs', ['EnregistrerSous'], 'Enregistre la scène en JSON (ou .anurbs, binaire compressé, pour une grosse scène) sous le nom de votre choix', async () => {
+  const n = await ask('text', 'Nom du fichier (sans extension)', {def: prefs.saveName || 'scene-nurbs'}); if (!n || typeof n !== 'string') return; const bin = /\.anurbs$/i.test(n) || recBytes > OPEN.saveBig; prefs.saveName = n.replace(/\.(json|anurbs)$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'scene-nurbs';
+  if (bin) return saveBig(prefs.saveName + '.anurbs'); // a big scene (or asked by its extension): the binary format
   const t = JSON.stringify({app: 'atelier-nurbs', v: 3, objs, nextId, layers, curLayer, notes}); saveFile(prefs.saveName + '.json', t, 'application/json'); recentAdd(prefs.saveName + '.json', t); }, {norepeat: true});
 defCmd('Quit', ['Quitter', 'Exit', 'Fermer'], 'Quitte l’atelier : la scène est sauvegardée automatiquement et revient à la prochaine ouverture', () => { persist(); saveNow(); window.close();
   setTimeout(() => hint('La scène est sauvegardée. Le navigateur n’autorise la fermeture que par vous : fermez l’onglet (Ctrl+W).', 'ok'), 150); }, {norepeat: true});
@@ -7651,6 +7901,7 @@ $('#iso').onchange = e => { showIso = e.target.checked; objs.forEach(refresh); }
 $('#tq').onchange = e => { tessQ = +e.target.value; setTessH(objs); objs.forEach(refresh); }; // the one explicit change of the mesh size
 
 // The autosaved scene: in localStorage, or in IndexedDB when localStorage holds the marker 'idb' (read before the first frame)
+wasmInit(); // the Wasm core compiles meanwhile (the JavaScript does the work until it is ready)
 function boot(saved, migrated) {
   if (saved) { try { const d = typeof saved === 'string' ? JSON.parse(saved) : saved; objs = asList(d.objs); nextId = d.nextId; layers = Array.isArray(d.layers) ? d.layers : []; curLayer = d.curLayer ?? 1; notes = Array.isArray(d.notes) ? d.notes : []; } catch (e) { saved = null; } }
   if (!saved) { layers = []; adoptLayers([]); objs = asList(carTemplate()); }
