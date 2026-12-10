@@ -1906,6 +1906,10 @@ const FAT_FS = `uniform vec3 color;void main(){gl_FragColor=vec4(color,1.);
 }`;
 const QUAD = [0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0];
 function fatLine(P, color, w) { return fatSegs([P], color, w); } // P: flat x,y,z list of a polyline
+// the segments of flat polylines (x, y, z, x, y, z…), as pairs of points for LineSegments
+const polySegs = PL => { let n = 0; for (const F of PL) n += Math.max(0, F.length / 3 - 1); const r = new Float32Array(6 * n); let k = 0;
+  for (const F of PL) for (let i = 3; i < F.length; i += 3) { for (let d = 0; d < 6; d++) r[k++] = F[i - 3 + d]; } return r; };
+const catF32 = (a, b) => { const r = new Float32Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
 function fatSegs(Ps, color, w = fatW) { // several polylines in one draw call (each instance is an independent segment)
   const g = new T.InstancedBufferGeometry(), n = Ps.reduce((s, P) => s + Math.max(0, P.length / 3 - 1), 0), A = new Float32Array(3 * n), B = new Float32Array(3 * n); let i = 0;
   for (const P of Ps) for (let k = 0; k + 1 < P.length / 3; k++, i++) for (let d = 0; d < 3; d++) { A[3 * i + d] = P[3 * k + d]; B[3 * i + d] = P[3 * k + 3 + d]; }
@@ -1936,14 +1940,16 @@ function surfData(o, wantK) {
 const tessKey = (o, wantK) => [geomSum(o), tessQ, wantK].join('|');
 function tessEntry(o, wantK) { const t = tessSurface(o, wantK), E = []; // the mesh, its trimmed border as segments, and the isocurves
   if (t.bnd) t.bnd.forEach(([a, b]) => E.push(t.pos[3 * a], t.pos[3 * a + 1], t.pos[3 * a + 2], t.pos[3 * b], t.pos[3 * b + 1], t.pos[3 * b + 2]));
-  return {t, iso: isoLines(o), E}; }
+  // kept as typed arrays (a few bytes a number, sent from a worker without a copy); positions and borders in full precision
+  t.pos = Float64Array.from(t.pos); t.nor = Float32Array.from(t.nor); t.uv = Float32Array.from(t.uv); t.kv = Float32Array.from(t.kv); t.idx = Uint32Array.from(t.idx); delete t.bnd;
+  return {t, iso: Float32Array.from(isoLines(o)), E: Float64Array.from(E), nbF: E.length ? [] : natBordersOf(o).map(Q => Float64Array.from(Q.flat()))}; } // nbF: the natural borders of an untrimmed surface, as flat polylines // nb: the natural borders of an untrimmed surface (measured with the mesh, in a worker when there is one)
 function resFor(n, p) { return p === 1 ? clamp((n - 1) * 2, 2, 220) : clamp(Math.round((n - p) * 10 * tessQ), 12, 220); }
 // Mesh spacing for the whole scene (its size / 400): a small face (a fillet among thousands in a STEP) gets few rows, a
 // large panel keeps its full resolution. Set before tessellating a batch; 0 = no limit from size.
 let tessH = 0;
 function setTessH(L) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const o of L) if (isSrf(o)) for (const row of o.cv) for (const q of row) for (let i = 0; i < 3; i++) { if (q[i] < lo[i]) lo[i] = q[i]; if (q[i] > hi[i]) hi[i] = q[i]; }
-  tessH = isFinite(lo[0]) ? dist(lo, hi) / (400 * tessQ) : 0; }
+  tessH = isFinite(lo[0]) ? dist(lo, hi) / (400 * tessQ) : 0; if (isFinite(lo[0]) && typeof setChunks === 'function') setChunks(lo, hi, L.length); }
 const polyLen = P => P.reduce((s, q, i) => i ? s + dist(q, P[i - 1]) : 0, 0);
 
 // Trim loops live in the surface parameter space (u, v). Each loop's edges are filed in horizontal bands, so the
@@ -2053,11 +2059,14 @@ const EDGE_C = 0xb4e61e;
 const isoTint = c => { const h = {}; new T.Color(c).getHSL(h); return new T.Color().setHSL(h.h, Math.min(1, h.s * 1.15 + 0.1), h.l > 0.18 ? h.l * 0.5 : Math.min(0.8, h.l * 1.8 + 0.2)); };
 function isoLines(o) {
   const nu = o.cv.length, nv = o.cv[0].length, P = [], [u0, u1] = dom(o.ku, o.pu, nu), [v0, v1] = dom(o.kv, o.pv, nv);
-  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], SEG = 48, L = loopsOf(o), keep = (u, v) => !L.length || trimKeep(L, u, v);
+  const uk = [...new Set(o.ku.slice(o.pu, nu + 1))], vk = [...new Set(o.kv.slice(o.pv, nv + 1))], L = loopsOf(o), keep = (u, v) => !L.length || trimKeep(L, u, v);
+  let SV = 48, SU = 48; // segments along v (isocurves at a constant u) and along u: 48, fewer on a face small in the scene (the mesh spacing tessH)
+  if (tessH > 0) { const Lu = Math.max(...[0, nv >> 1, nv - 1].map(j => polyLen(o.cv.map(r => r[j])))), Lv = Math.max(...[0, nu >> 1, nu - 1].map(i => polyLen(o.cv[i])));
+    SU = clamp(Math.ceil(Lu / tessH), 6, 48); SV = clamp(Math.ceil(Lv / tessH), 6, 48); }
   // a single span shows its middle isocurve as well, as Rhino does, so a plain patch is never just its outline
   if (uk.length === 2) uk.push((u0 + u1) / 2); if (vk.length === 2) vk.push((v0 + v1) / 2);
-  for (const u of uk) for (let j = 0; j < SEG; j++) { const va = v0 + (v1 - v0) * j / SEG, vb = v0 + (v1 - v0) * (j + 1) / SEG; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
-  for (const v of vk) for (let i = 0; i < SEG; i++) { const ua = u0 + (u1 - u0) * i / SEG, ub = u0 + (u1 - u0) * (i + 1) / SEG; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
+  for (const u of uk) for (let j = 0; j < SV; j++) { const va = v0 + (v1 - v0) * j / SV, vb = v0 + (v1 - v0) * (j + 1) / SV; if (keep(u, (va + vb) / 2)) P.push(...srfPt(o, u, va), ...srfPt(o, u, vb)); }
+  for (const v of vk) for (let i = 0; i < SU; i++) { const ua = u0 + (u1 - u0) * i / SU, ub = u0 + (u1 - u0) * (i + 1) / SU; if (keep((ua + ub) / 2, v)) P.push(...srfPt(o, ua, v), ...srfPt(o, ub, v)); }
   return P;
 }
 function dispose(g) { g.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material && !SHARED.has(x.material)) x.material.dispose(); }); }
@@ -2078,23 +2087,29 @@ const drawSig = o => JSON.stringify([gver.get(o) || 0, o.type, shown(o), locked(
 function refresh(o, force, pass) {
   if (o && force !== true && (pass === undefined // a direct call: the shape may have changed
     || (Array.isArray(pass) && gsumDrawn.has(o.id) && gsumDrawn.get(o.id) !== geomSum(o)))) { gver.set(o, (gver.get(o) || 0) + 1); markTouched(o); } // a pass over the scene checks the shape (restyle does not)
-  if (force !== true && o && disp.has(o.id) && inScene(o) && dispSig.get(o.id) === drawSig(o)) return; // forEach(refresh) passes an index: only true forces
+  if (force !== true && o && (disp.has(o.id) || lite.has(o.id)) && inScene(o) && dispSig.get(o.id) === drawSig(o)) return; // forEach(refresh) passes an index: only true forces
   if (o && !(pass instanceof Set)) markTouched(o); // redrawn for a change: the next undo step takes its new text
   if (o && isCrv(o) && inScene(o)) updateHistory(o);
   if (o && inScene(o)) updateProj(o);           // projected curves follow their curve and their surface
   if (o && isSrf(o) && !linking && inScene(o)) propagateLinks(o);
   contDirty = true;
-  unbatch(o.id); dispSig.delete(o.id); const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
+  unbatch(o.id); dropLite(o.id); dispSig.delete(o.id); const old = disp.get(o.id); if (old) { world.remove(old); dispose(old); disp.delete(o.id); }
   groundDirty = true;
   if (!o || !inScene(o) || !shown(o)) { if (o && inScene(o)) dispSig.set(o.id, ''); req(); return; } // drawn as nothing: known to refreshSome
+  const g = drawGroup(o), sel = isSel(o.id);
+  disp.set(o.id, g); dispSig.set(o.id, drawSig(o)); gsumDrawn.set(o.id, geomSum(o)); world.add(g); req(); if (objs.length >= BATCH_MIN || batch.parts.length) scheduleBatch(o.id);
+  if (sel) dispSel.add(o.id); else dispSel.delete(o.id); if (pointsOn.has(o.id)) dispPts.add(o.id); else dispPts.delete(o.id);
+}
+// The drawing of an object in its current state (every display layer, its points, its mirror half): a group not yet in the scene
+function drawGroup(o) {
   const g = new T.Group(), sel = isSel(o.id), lk = locked(o), col = lk ? '#5d6269' : dcol(o), body = new T.Group(); g.add(body); g.userData.oid = o.id;
   const put = (x, ...ls) => { x.layers.disableAll(); ls.forEach(l => x.layers.enable(l)); x.userData.oid = o.id; body.add(x); return x; };
   const segs = (P, mat, ...ls) => { const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); return put(new T.LineSegments(geo, mat), ...ls); };
   const lm = (color, o2) => new T.LineBasicMaterial({color, ...o2});
   if (o.type === 'surface') {
-    const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, {t, iso, E} = surfData(o, wantK);
+    const wantK = analysis === 'gauss' || analysis === 'mean' ? analysis : false, {t, iso, E, nbF} = surfData(o, wantK);
     const geo = new T.BufferGeometry(), off = {side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6};
-    geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(t.uv, 2)); geo.setIndex(t.idx);
+    geo.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); geo.setAttribute('normal', new T.BufferAttribute(t.nor, 3)); geo.setAttribute('uv', new T.BufferAttribute(t.uv, 2)); geo.setIndex(new T.BufferAttribute(t.idx, 1));
     let mat; // Shaded (and X-ray): the modelling look, or the active surface analysis
     if (analysis === 'zebra') mat = zebraMat;
     else if (wantK) { geo.setAttribute('color', new T.Float32BufferAttribute(kColors(t.kv), 3)); mat = new T.MeshLambertMaterial({vertexColors: true, ...off}); }
@@ -2104,16 +2119,16 @@ function refresh(o, force, pass) {
     const gm = put(new T.Mesh(geo, new T.MeshPhongMaterial({color: col, transparent: true, opacity: view.ghost, depthWrite: false, shininess: 30, emissive: sel ? 0x2a0b22 : 0, side: T.DoubleSide})), L_GHOST);
     gm.renderOrder = 1; gm.userData.ghostMat = true;
     put(new T.Mesh(geo, pickSrfMat), L_PICKSRF);
-    const wc = sel ? SELC : readable(col), all = E.length ? iso.concat(E) : iso;
-    segs(iso, lm(wc), L_WIRE); // Wireframe and Ghosted: isocurves thin, borders drawn thicker, in the object colour
-    { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else for (const Q of natBorders(o)) B.push(Q.flat());
+    const wc = sel ? SELC : readable(col), all = E.length ? catF32(iso, E) : iso, isoGeo = new T.BufferGeometry(); isoGeo.setAttribute('position', new T.BufferAttribute(iso, 3)); // one buffer for the isocurves of every layer
+    put(new T.LineSegments(isoGeo, lm(wc)), L_WIRE); // Wireframe and Ghosted: isocurves thin, borders drawn thicker, in the object colour
+    { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else B.push(...nbF);
       if (B.length && !sel) put(fatSegs(B, wc, fatW), L_WIRE).renderOrder = 3; else if (!B.length) segs(E, lm(wc), L_WIRE); }
     // Shaded: the isocurves (one per knot, as in Rhino) in a deeper, saturated tint of the object colour, readable on any
     // colour, and the surface borders in yellow-green
-    if (showIso || sel) segs(iso, lm(sel ? SELC : isoTint(col), {transparent: true, opacity: sel ? 0.45 : 0.9}), L_DARK);
-    segs(E.length ? E : natBorders(o).flatMap(Q => Q.slice(1).flatMap((q, i) => [...Q[i], ...q])), lm(sel ? SELC : EDGE_C), L_DARK);
+    if (showIso || sel) put(new T.LineSegments(isoGeo, lm(sel ? SELC : isoTint(col), {transparent: true, opacity: sel ? 0.45 : 0.9})), L_DARK);
+    segs(E.length ? E : polySegs(nbF), lm(sel ? SELC : EDGE_C), L_DARK);
     segs(all, lm(wc, {depthTest: false, transparent: true, opacity: 0.75}), L_XRAY).renderOrder = 6; // X-ray: wires seen through
-    if (sel) { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else for (const Q of natBorders(o)) B.push(Q.flat()); // the pink outline, in every display mode
+    if (sel) { const B = []; if (E.length) for (let i = 0; i + 5 < E.length; i += 6) B.push(E.slice(i, i + 6)); else B.push(...nbF); // the pink outline, in every display mode
       if (B.length) put(fatSegs(B, SELC, selW), 0).renderOrder = 4; else segs(all, lm(SELC), L_REND); }
   } else if (o.dim) { // dimension, text or leader: lines, arrows and texts in its plane
     const D = dimObjects(o, sel ? SELC : lk ? '#6b7078' : readable(col)); D.out.forEach(x => { put(x, 0).renderOrder = 4; });
@@ -2139,9 +2154,7 @@ function refresh(o, force, pass) {
     const pts = new T.Points(pg, ptsMat), hull = new T.LineSegments(hg, hullMat); pts.renderOrder = 11; hull.renderOrder = 10; g.add(hull, pts);
   }
   g.updateMatrixWorld(true); g.matrixWorldAutoUpdate = false; // a drawing never moves (an edit draws it again): its matrices are set once, not on every frame
-  disp.set(o.id, g); dispSig.set(o.id, drawSig(o)); gsumDrawn.set(o.id, geomSum(o)); world.add(g); req(); if (objs.length >= BATCH_MIN || batch.parts.length) scheduleBatch(o.id);
-  if (sel) dispSel.add(o.id); else dispSel.delete(o.id); if (pointsOn.has(o.id)) dispPts.add(o.id); else dispPts.delete(o.id);
-}
+  return g; }
 // Selection and control points changed: restyle only the objects drawn selected or with their points, and those that
 // now are (instead of checking every object of the scene)
 const dispSel = new Set(), dispPts = new Set();
@@ -2151,11 +2164,12 @@ function restyle() { const C = new Set([...dispSel, ...selObjs, ...pointsOn, ...
 let verifyJob = 0;
 function verifyShapes() { clearTimeout(verifyJob); let i = 0; const L = objs;
   const step = () => { if (L !== objs) return; const t = performance.now();
-    while (i < L.length && performance.now() - t < 8) { const o = L[i++]; if (disp.has(o.id) && gsumDrawn.get(o.id) !== geomSum(o)) refresh(o); }
+    while (i < L.length && performance.now() - t < 8) { const o = L[i++]; if ((disp.has(o.id) || lite.has(o.id)) && gsumDrawn.get(o.id) !== geomSum(o)) refresh(o); }
     if (i < L.length) verifyJob = setTimeout(step, 30); };
   verifyJob = setTimeout(step, 200); }
 const refreshAll = () => { contDirty = true; setTessH(objs); for (const id of [...combOn]) if (!byId(id)) combOn.delete(id); // removed objects take their edge colours and combs with them
   for (const id of [...disp.keys()]) if (!byId(id)) { unbatch(id); const g = disp.get(id); world.remove(g); dispose(g); disp.delete(id); }
+  for (const id of [...lite]) if (!byId(id)) { unbatch(id); dropLite(id); }
   for (const id of [...tcache.keys()]) if (!byId(id)) tcache.delete(id); objs.forEach(o => refresh(o, true)); dsync = {a: objs, n: objs.length, v: objs.ver}; ui(); req(); };
 /* After an edit: update only what changed. Objects removed from the list lose their display and batch ranges, objects added
    (no display state yet) are drawn, the objects in L (changed in place: hidden, locked, re-linked, recoloured layer…) are
@@ -2165,6 +2179,7 @@ function refreshSome(L) { contDirty = true;
   if (dsync.a !== objs || dsync.n !== objs.length || dsync.v !== objs.ver) { const ix = idIndex();
     for (const id of [...combOn]) if (!ix.has(id)) combOn.delete(id);
     for (const [id, g] of disp) if (!ix.has(id)) { unbatch(id); world.remove(g); dispose(g); disp.delete(id); dispSel.delete(id); dispPts.delete(id); }
+    for (const id of [...lite]) if (!ix.has(id)) { unbatch(id); dropLite(id); }
     for (const id of dispSig.keys()) if (!ix.has(id)) { dispSig.delete(id); gsumDrawn.delete(id); }
     for (const id of tcache.keys()) if (!ix.has(id)) tcache.delete(id);
     for (const o of objs) if (!dispSig.has(o.id)) refresh(o, true);
@@ -2179,6 +2194,25 @@ function refreshSome(L) { contDirty = true;
    The batch is kept, not rebuilt: a refreshed object is appended back to the part of its look a moment later (only its
    own range is written and uploaded), parts grow by half when full, and the whole batch is rebuilt only when more than
    half of it is collapsed ranges. */
+/* Light drawing of a big scene: from LITE.min objects, an idle object merged into the batch drops its own meshes (the batch
+   draws it); picking builds its drawing on demand (pickGroup, the last few kept) for the objects whose box the ray crosses.
+   Selecting, editing or showing its points draws it again on its own, as before. */
+const LITE = {min: 3000}, lite = new Set(), liteBox = new Map(), pickCache = new Map();
+function dropLite(id) { lite.delete(id); liteBox.delete(id); const g = pickCache.get(id); if (g) { dispose(g); pickCache.delete(id); } }
+function pickGroup(id) { let g = pickCache.get(id); if (g) { pickCache.delete(id); pickCache.set(id, g); return g; } // most recent last
+  const o = byId(id); if (!o || !shown(o)) return null; g = drawGroup(o); pickCache.set(id, g);
+  if (pickCache.size > 96) { const [k, old] = pickCache.entries().next().value; dispose(old); pickCache.delete(k); } return g; }
+/* Chunks of a big scene: from LITE.min objects, the batch is split by cells of space (about 400 objects each), each with
+   the bounding sphere of its objects, so a view draws only the cells it sees (frustum culling). The cell size is set with
+   the mesh size (open, import, New). A smaller scene keeps one batch for the whole scene. */
+const CHUNK = {s: 0, box: new Map(), geos: new Map()}, chunkV = new T.Vector3();
+function setChunks(lo, hi, n) { if (n < LITE.min) { CHUNK.s = 0; return; } const d = [0, 1, 2].map(i => Math.max(hi[i] - lo[i], 1e-6)).sort((a, b) => b - a);
+  CHUNK.s = Math.sqrt(d[0] * d[1] / Math.max(1, n / 400)); }
+function chunkKey(o, grown) { if (!CHUNK.s) return ''; const b = hitBox(o); if (!b) return ''; b.getCenter(chunkV); const s = CHUNK.s;
+  const k = s + ':' + Math.floor(chunkV.x / s) + ',' + Math.floor(chunkV.y / s) + ',' + Math.floor(chunkV.z / s); let B = CHUNK.box.get(k);
+  if (!B) CHUNK.box.set(k, B = b.clone()); else if (!B.containsBox(b)) B.union(b); else return k; grown.add(k); return k; }
+function chunkPart(k, G) { if (!k) return; let S = CHUNK.geos.get(k); if (!S) CHUNK.geos.set(k, S = new Set()); S.add(G); G.boundingSphere = CHUNK.box.get(k).getBoundingSphere(new T.Sphere()); }
+const noRay = () => {}; // a batch part is never picked (a function made here: one made in flushBatch would keep that call's lists alive)
 const BATCH_MIN = 150, batch = {g: new T.Group(), parts: [], byKey: new Map(), of: new Map(), hid: new Map(), timer: 0, queue: new Set(), live: 0, dead: 0}; world.add(batch.g);
 const MAT_KEYS = ['color', 'emissive', 'opacity', 'transparent', 'depthTest', 'depthWrite', 'vertexColors', 'metalness', 'roughness', 'clearcoat', 'clearcoatRoughness',
   'transmission', 'thickness', 'ior', 'sheen', 'side', 'envMapIntensity', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'shininess', 'specular', 'flatShading'];
@@ -2192,51 +2226,57 @@ function unbatch(id) { const R = batch.of.get(id); if (!R) return; batch.of.dele
     if (part.userData.fat) for (const n of ['iA', 'iB']) { G.attributes[n].array.fill(NaN, 3 * a, 3 * b); touchAttr(G.attributes[n], a, b); } // its segments vanish
     else { G.index.array.fill(G.index.array[a], a, b); touchAttr(G.index, a, b); } } }
 function clearBatch() { for (const m of batch.parts) { batch.g.remove(m); m.geometry.dispose(); if (!SHARED.has(m.material)) m.material.dispose(); }
-  for (const L of batch.hid.values()) for (const x of L) x.visible = true; batch.parts = []; batch.byKey.clear(); batch.hid.clear(); batch.of.clear(); batch.live = batch.dead = 0; }
+  for (const L of batch.hid.values()) for (const x of L) x.visible = true; batch.parts = []; batch.byKey.clear(); batch.hid.clear(); batch.of.clear(); batch.live = batch.dead = 0;
+  const back = [...lite]; for (const id of back) dropLite(id); for (const id of back) { const o = byId(id); if (o) refresh(o, true); } }
 // everything again (after a scene is opened, or when the parts are mostly collapsed ranges)
 function rebuildBatch() { clearBatch(); batch.queue = new Set(objs.map(o => o.id)); flushBatch(); }
 function flushBatch() { clearTimeout(batch.timer);
   if (objs.length < BATCH_MIN) { batch.queue.clear(); clearBatch(); return req(); }
   if (batch.dead > 2e5 && batch.dead > batch.live) return rebuildBatch();
-  const Q = batch.queue; batch.queue = new Set(); const B = new Map(), F = new Map(), PICK = 1 << L_PICK | 1 << L_PICKSRF;
+  const Q = batch.queue; batch.queue = new Set(); const B = new Map(), F = new Map(), per = new Map(), PICK = 1 << L_PICK | 1 << L_PICKSRF;
+  const grown = new Set(), ckOf = new Map();
   for (const id of Q) { const o = byId(id), g = disp.get(id); if (!o || !g || batch.of.has(id) || !shown(o) || isSel(o.id) || pointsOn.has(o.id) || combOn.has(o.id)) continue;
-    g.updateMatrixWorld(true);
+    g.updateMatrixWorld(true); const ck = chunkKey(o, grown); ckOf.set(o, ck);
     g.traverse(x => { if (!x.geometry || !x.visible || !(x.layers.mask & ~PICK)) return;
-      if (x.geometry.isInstancedBufferGeometry && x.geometry.attributes.iA) { const k = ['fat', x.layers.mask, x.material.uniforms.color.value.getHex(), x.renderOrder, x.material.uniforms.width === fatW].join('#');
-        let b = F.get(k); if (!b) F.set(k, b = {src: x, items: []}); b.items.push({x, o}); return; } // curves: fat lines
+      if (x.geometry.isInstancedBufferGeometry && x.geometry.attributes.iA) { const k = [ck, 'fat', x.layers.mask, x.material.uniforms.color.value.getHex(), x.renderOrder, x.material.uniforms.width === fatW].join('#');
+        let b = F.get(k); if (!b) F.set(k, b = {src: x, items: [], ck}); b.items.push({x, o}); return; } // curves: fat lines
       if (!(x.isMesh ? !x.material.isShaderMaterial || x.material === zebraMat : x.isLineSegments && x.material.isLineBasicMaterial)) return;
-      const k = [x.type, x.layers.mask, matSig(x.material), x.renderOrder, x.castShadow, Object.keys(x.geometry.attributes).sort().join()].join('#');
-      let b = B.get(k); if (!b) B.set(k, b = {src: x, items: []}); b.items.push({x, o}); }); }
+      const k = [x.type, x.layers.mask, matSig(x.material), x.renderOrder, x.castShadow, Object.keys(x.geometry.attributes).sort().join()].join('#'), gk = x.geometry.uuid + x.parent.uuid;
+      let e = per.get(gk); if (!e) per.set(gk, e = {xs: [], ks: []}); e.xs.push(x); e.ks.push(k); });
+    // the meshes of one geometry (shaded, rendered, ghosted; isocurves of several modes) share one buffer in the batch, each with its material
+    for (const e of per.values()) { const tk = ck + '§' + e.ks.join('||'); let b = B.get(tk); if (!b) B.set(tk, b = {srcs: e.xs, items: [], ck}); b.items.push({xs: e.xs, o}); } per.clear(); }
   const own = (x, o, part, a, b) => { x.visible = false; let H = batch.hid.get(o.id); if (!H) batch.hid.set(o.id, H = []); H.push(x);
     let R = batch.of.get(o.id); if (!R) batch.of.set(o.id, R = []); R.push([part, a, b]); batch.live += b - a; };
   const nm = new T.Matrix3(), v = new T.Vector3();
-  for (const [key, {src, items}] of B) { let part = batch.byKey.get(key); if (!part && items.length < 2) continue;
+  for (const [key, {srcs, items, ck}] of B) { let part = batch.byKey.get(key); if (!part && items.length < 2) continue; const src = srcs[0];
     const names = Object.keys(src.geometry.attributes); let nV = 0, nI = 0;
-    for (const {x} of items) { const gg = x.geometry; nV += gg.attributes.position.count; nI += gg.index ? gg.index.count : gg.attributes.position.count; }
-    if (!part) { part = src.isMesh ? new T.Mesh(new T.BufferGeometry(), SHARED.has(src.material) ? src.material : src.material.clone()) : new T.LineSegments(new T.BufferGeometry(), src.material.clone());
-      part.layers.mask = src.layers.mask; part.renderOrder = src.renderOrder; part.castShadow = src.castShadow; part.userData = {...src.userData, batch: true, nV: 0, nI: 0}; delete part.userData.oid;
-      part.raycast = () => {}; part.frustumCulled = false; batch.g.add(part); batch.parts.push(part); batch.byKey.set(key, part); }
-    const G = part.geometry, U = part.userData;
+    for (const {xs: [x]} of items) { const gg = x.geometry; nV += gg.attributes.position.count; nI += gg.index ? gg.index.count : gg.attributes.position.count; }
+    if (!part) { const G = new T.BufferGeometry(); G.userData = {nV: 0, nI: 0};
+      for (const sx of srcs) { const m = sx.isMesh ? new T.Mesh(G, SHARED.has(sx.material) ? sx.material : sx.material.clone()) : new T.LineSegments(G, sx.material.clone());
+        m.layers.mask = sx.layers.mask; m.renderOrder = sx.renderOrder; m.castShadow = sx.castShadow; m.userData = {...sx.userData, batch: true}; delete m.userData.oid;
+        m.raycast = noRay; m.frustumCulled = !!ck; batch.g.add(m); batch.parts.push(m); part = part || m; }
+      batch.byKey.set(key, part); chunkPart(ck, G); }
+    const G = part.geometry, U = G.userData;
     if (!G.index || U.nV + nV > G.attributes.position.count || U.nI + nI > G.index.count) { // grow: half again what is needed, the used part copied once
       const cV = Math.ceil((U.nV + nV) * 1.5) + 64, cI = Math.ceil((U.nI + nI) * 1.5) + 192;
       for (const n of names) { const sz = src.geometry.attributes[n].itemSize, A = new Float32Array(cV * sz); if (G.attributes[n]) A.set(G.attributes[n].array.subarray(0, U.nV * sz)); G.setAttribute(n, new T.BufferAttribute(A, sz)); }
       const I = new Uint32Array(cI); if (G.index) I.set(G.index.array.subarray(0, U.nI)); G.setIndex(new T.BufferAttribute(I, 1)); }
     const A = {}; for (const n of names) A[n] = G.attributes[n].array; const I = G.index.array, V0 = U.nV, I0 = U.nI;
     let v0 = U.nV, i0 = U.nI;
-    for (const {x, o} of items) { const gg = x.geometry, n = gg.attributes.position.count, M = x.matrixWorld, flip = M.determinant() < 0; nm.getNormalMatrix(M);
+    for (const {xs, o} of items) { const x = xs[0], gg = x.geometry, n = gg.attributes.position.count, M = x.matrixWorld, flip = M.determinant() < 0; nm.getNormalMatrix(M);
       for (const name of names) { const a = gg.attributes[name], sz = a.itemSize, out = A[name];
         for (let i = 0; i < n; i++) { if (name === 'position' || name === 'normal') { v.fromBufferAttribute(a, i); if (name === 'position') v.applyMatrix4(M); else v.applyMatrix3(nm).normalize(); out[(v0 + i) * 3] = v.x; out[(v0 + i) * 3 + 1] = v.y; out[(v0 + i) * 3 + 2] = v.z; }
           else for (let c = 0; c < sz; c++) out[(v0 + i) * sz + c] = a.array[i * sz + c]; } }
       const src2 = gg.index ? gg.index.array : null, m = src2 ? src2.length : n, a0 = i0;
       for (let i = 0; i < m; i++) I[i0 + i] = v0 + (src2 ? src2[i] : i);
       if (flip && x.isMesh) for (let i = 0; i + 2 < m; i += 3) { const t = I[i0 + i + 1]; I[i0 + i + 1] = I[i0 + i + 2]; I[i0 + i + 2] = t; }
-      i0 += m; v0 += n; own(x, o, part, a0, i0); }
+      i0 += m; v0 += n; own(x, o, part, a0, i0); for (const y of xs.slice(1)) { y.visible = false; batch.hid.get(o.id).push(y); } }
     U.nV = v0; U.nI = i0; for (const n of names) touchAttr(G.attributes[n], V0, v0); touchAttr(G.index, I0, i0); G.setDrawRange(0, i0); }
   const I4 = new T.Matrix4();
-  for (const [key, {src, items}] of F) { let part = batch.byKey.get(key); if (!part && items.length < 2) continue;
+  for (const [key, {src, items, ck}] of F) { let part = batch.byKey.get(key); if (!part && items.length < 2) continue;
     const n = items.reduce((s, {x}) => s + x.geometry.instanceCount, 0);
     if (!part) { part = fatSegs([], src.material.uniforms.color.value); part.material.uniforms.width = src.material.uniforms.width; part.layers.mask = src.layers.mask; part.renderOrder = src.renderOrder;
-      part.userData = {batch: true, fat: true, n: 0}; batch.g.add(part); batch.parts.push(part); batch.byKey.set(key, part); }
+      part.userData = {batch: true, fat: true, n: 0}; batch.g.add(part); batch.parts.push(part); batch.byKey.set(key, part); if (ck) { part.frustumCulled = true; chunkPart(ck, part.geometry); } }
     const G = part.geometry, U = part.userData;
     if (U.n + n > G.attributes.iA.count) { const c = Math.ceil((U.n + n) * 1.5) + 64;
       for (const nmA of ['iA', 'iB']) { const A = new Float32Array(3 * c); A.fill(NaN); A.set(G.attributes[nmA].array.subarray(0, 3 * U.n)); G.setAttribute(nmA, new T.InstancedBufferAttribute(A, 3)); } }
@@ -2245,6 +2285,10 @@ function flushBatch() { clearTimeout(batch.timer);
       if (!x.matrixWorld.equals(I4)) for (const W of [A, Bb]) for (let i = i0; i < i0 + m; i++) { v.fromArray(W, 3 * i).applyMatrix4(x.matrixWorld).toArray(W, 3 * i); } // the mirrored half of a symmetric curve
       own(x, o, part, i0, i0 + m); i0 += m; }
     U.n = i0; G.instanceCount = i0; touchAttr(G.attributes.iA, N0, i0); touchAttr(G.attributes.iB, N0, i0); }
+  for (const k of grown) for (const G of CHUNK.geos.get(k) || []) G.boundingSphere = CHUNK.box.get(k).getBoundingSphere(new T.Sphere()); // a cell grew: its parts' spheres follow
+  if (objs.length >= LITE.min) for (const id of Q) { const g = disp.get(id); if (!g || !batch.of.has(id)) continue; let all = true; // all it shows is in the batch: its own meshes go
+    g.traverse(x => { if (x.geometry && x.visible && (x.layers.mask & ~PICK)) all = false; }); if (!all) continue;
+    world.remove(g); dispose(g); disp.delete(id); batch.hid.delete(id); lite.add(id); }
   req(); }
 
 /* =================== WORKERS =================== */
@@ -2253,7 +2297,7 @@ function flushBatch() { clearTimeout(batch.timer);
    when workers cannot start or one fails, the same code runs on the page instead. */
 const WK_FN = () => ({tessEntry, tessSurface, isoLines, fromSTEP, toSTEP, stepOut, expandSym, trimLoops, hexRGB, dcol, layerPath, layerOf, shown, symHalf, layerChain, layerById,
   layerShown, dom, resFor, polyLen, clamp, srfD, cross, len, norm, dot, loopsOf, trimKeep, span, srfPt, parseStep, stepIn, sub, mul, knotsClamped, crvPt, crvClosest, add,
-  lerp, dist, mkSurf, projectClosest, pushOut, mkCurve, ders, crvD, edgePt, keptOnEdge, uvOnEdge});
+  lerp, dist, mkSurf, projectClosest, pushOut, mkCurve, ders, crvD, edgePt, keptOnEdge, uvOnEdge, natBordersOf});
 const wk = {pool: null, failed: false, seq: 0, jobs: new Map()};
 function wkStart() { if (wk.pool || wk.failed) return wk.pool;
   try { const F = WK_FN(), src = `let tessQ = 1, tessH = 0, nextId = 1, curLayer = 1, objs = [], layers = [];\n` +
@@ -2262,7 +2306,8 @@ function wkStart() { if (wk.pool || wk.failed) return wk.pool;
   if (op === 'tess') r = a.map(([o, wantK]) => tessEntry(o, wantK));
   else if (op === 'fromSTEP') { r = await fromSTEP(a.text, a.zUp, (i, n) => postMessage({id, prog: [i, n]})); r.nextId = nextId; }
   else if (op === 'toSTEP') { objs = a.objs; layers = a.layers; r = toSTEP(a.schema, a.zUp); objs = []; layers = []; }
-  postMessage({id, r}); } catch (err) { postMessage({id, err: (err && err.message) || String(err)}); } };`;
+  const X = []; if (op === 'tess') for (const e of r) X.push(e.t.pos.buffer, e.t.nor.buffer, e.t.uv.buffer, e.t.kv.buffer, e.t.idx.buffer, e.iso.buffer, e.E.buffer, ...e.nbF.map(F => F.buffer)); // the meshes move, not copied
+  postMessage({id, r}, X); } catch (err) { postMessage({id, err: (err && err.message) || String(err)}); } };`;
     const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), n = clamp((navigator.hardwareConcurrency || 4) - 1, 1, 6);
     wk.pool = Array.from({length: n}, () => { const w = new Worker(url); w.busy = 0;
       w.onmessage = e => { const J = wk.jobs.get(e.data.id); if (!J) return; if (e.data.prog) return J.prog?.(...e.data.prog);
@@ -2378,7 +2423,7 @@ function amend(found) { if (!rec) return; let C;
 // found by chunks in idle time and joins the current step; record() and undo finish the check first
 let stateJob = 0, scanL = null, scanI = 0, foundIds = new Set();
 function scanStep(budget) { if (scanL !== objs) { scanL = objs; scanI = 0; } const t = performance.now(), L = scanL;
-  while (scanI < L.length) { const o = L[scanI++]; if (!o.tmpEdge && !sameShallow(o, shal.get(o.id))) foundIds.add(o.id); if ((scanI & 255) === 0 && performance.now() - t > budget) return false; }
+  while (scanI < L.length) { const o = L[scanI++]; if (!o.tmpEdge && !touchedIds.has(o.id) && !sameShallow(o, shal.get(o.id))) foundIds.add(o.id); /* a redrawn object belongs to the next step */ if ((scanI & 255) === 0 && performance.now() - t > budget) return false; }
   scanL = null; return true; }
 function scanRest() { if (scanL) scanStep(Infinity); }
 function verifyState() { clearTimeout(stateJob); scanL = objs; scanI = 0;
@@ -2424,7 +2469,7 @@ function applyScene(st, back) { const ix = idIndex(), cs = new Set(st.ch.map(c =
   selObjs = selObjs.filter(byId); selCV.clear(); for (const id of [...pointsOn]) if (!byId(id)) pointsOn.delete(id);
   const look = dl.size ? objs.filter(o => dl.has(o.layer) || layerChain(layerOf(o)).some(x => dl.has(x.id))) : [];
   contDirty = true; for (const id of [...combOn]) if (!byId(id)) combOn.delete(id);
-  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSel.delete(o.id); dispPts.delete(o.id); dispSig.delete(o.id); gsumDrawn.delete(o.id); tcache.delete(o.id); }
+  for (const o of gone) { if (byId(o.id)) continue; unbatch(o.id); dropLite(o.id); const g = disp.get(o.id); if (g) { world.remove(g); dispose(g); disp.delete(o.id); } dispSel.delete(o.id); dispPts.delete(o.id); dispSig.delete(o.id); gsumDrawn.delete(o.id); tcache.delete(o.id); }
   for (const o of changed) refresh(o, true); const ch = new Set(changed); for (const o of look) if (!ch.has(o)) refresh(o, true);
   rsync = dsync = {a: objs, n: objs.length, v: objs.ver}; touchedIds.clear(); restyle(); ui(); req(); verifyShapes(); verifyState(); }
 function undo() { if (hi > 0) { gzOff.key = ''; amend(); applyScene(hist[hi--], true); persist(); hint('Annulé.' + (hi ? ` Encore ${hi} étape(s) possible(s).` : '')); } else hint('Rien à annuler.', 'err'); }
@@ -4160,10 +4205,11 @@ function chainSegs(S) { const key = q => q.map(x => Math.round(x * 1e6)).join(),
   return out; }
 const natEdges = new WeakMap();
 // The natural edges of an untrimmed surface (polylines of points), measured once per shape: a seam of a closed surface (the same edge twice) or a collapsed edge (a pole) is not a border
-function natBorders(o) { const c = natEdges.get(o); if (c?.cv === o.cv) return c.out; const out = [];
+function natBorders(o) { const c = natEdges.get(o); if (c?.cv === o.cv) return c.out; const out = natBordersOf(o); natEdges.set(o, {cv: o.cv, out}); return out; }
+function natBordersOf(o) { const out = [];
   const Ed = [0, 1, 2, 3].map(k => Array.from({length: 65}, (_, i) => edgePt(o, k, i / 64).slice(0, 3))), Lg = Ed.map(Q => Q.reduce((a, q, i) => i ? a + dist(q, Q[i - 1]) : 0, 0)), tol = Math.max(...Lg) * 1e-4 + 1e-9;
   const same = (A, B) => A.every((q, i) => dist(q, B[i]) < tol) || A.every((q, i) => dist(q, B[64 - i]) < tol);
-  Ed.forEach((Q, k) => { if (Lg[k] < tol * 10) return; if (Ed.some((R, j) => j !== k && Lg[j] >= tol * 10 && same(Q, R))) return; out.push(Q); }); natEdges.set(o, {cv: o.cv, out}); return out; }
+  Ed.forEach((Q, k) => { if (Lg[k] < tol * 10) return; if (Ed.some((R, j) => j !== k && Lg[j] >= tol * 10 && same(Q, R))) return; out.push(Q); }); return out; }
 // The 3D lines of an object for a view: borders and silhouettes of surfaces, curves, annotations facing the view
 function m2dObjLines(o, v, dims) {
   // an annotation shows in the views that face its plane
@@ -4184,7 +4230,7 @@ function m2dObjLines(o, v, dims) {
 // Depth image of the surfaces seen along the view; returns visible(q)
 function m2dDepth(srfs, v, c, R) {
   const N = 1600, sc = new T.Scene(), mat = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking, side: T.DoubleSide});
-  for (const o of srfs) { const {t} = surfData(o, false), g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); g.setIndex(t.idx); sc.add(new T.Mesh(g, mat)); }
+  for (const o of srfs) { const {t} = surfData(o, false), g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(t.pos, 3)); g.setIndex(new T.BufferAttribute(t.idx, 1)); sc.add(new T.Mesh(g, mat)); }
   const cam = new T.OrthographicCamera(-R, R, R, -R, R * .01, R * 4); cam.position.set(...add(c, mul(v.d, R * 2))); cam.up.set(...v.y); cam.lookAt(...c); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
   const rt = new T.WebGLRenderTarget(N, N), px = new Uint8Array(N * N * 4), oldC = renderer.getClearColor(new T.Color()), oldA = renderer.getClearAlpha(), oldS = renderer.getScissorTest();
   renderer.setRenderTarget(rt); renderer.setClearColor(0xffffff, 1); renderer.setScissorTest(false); renderer.clear(); renderer.render(sc, cam); renderer.readRenderTargetPixels(rt, 0, 0, N, N, px);
@@ -5944,6 +5990,10 @@ function rayCandidates(thr) { const out = [], tb = new T.Box3();
   for (const g of world.children) { const id = g.userData.oid; if (id === undefined || disp.get(id) !== g) { out.push(g); continue; }
     let b = g.userData.hbox; if (b === undefined) b = g.userData.hbox = hitBox(byId(id)); // set once per drawing (an edit makes a new one)
     if (!b || ray.ray.intersectsBox(tb.copy(b).expandByScalar(thr))) out.push(g); }
+  if (lite.size) { const C = [], v = new T.Vector3(); // light objects: the nearest boxes along the ray get a drawing to pick from
+    for (const id of lite) { let b = liteBox.get(id); if (b === undefined) liteBox.set(id, b = hitBox(byId(id)));
+      if (!b) { C.push([0, id]); continue; } const q = ray.ray.intersectBox(tb.copy(b).expandByScalar(thr), v); if (q) C.push([ray.ray.origin.distanceTo(q), id]); }
+    C.sort((a, b) => a[0] - b[0]); for (const [, id] of C.slice(0, 48)) { const g = pickGroup(id); if (g) out.push(g); } }
   return out; }
 function ndc(p, e) { const r = p.el.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1, px: e.clientX - r.left, py: e.clientY - r.top, w: r.width, h: r.height}; }
 function proj(p, q, r) { const v = new T.Vector3(q[0], q[1], q[2]).project(p.cam); return [(v.x + 1) / 2 * r.w, (1 - v.y) / 2 * r.h, v.z]; }

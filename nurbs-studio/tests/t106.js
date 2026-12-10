@@ -15,7 +15,7 @@ ok(miss.length===0,'the worker has every function it may call: missing '+JSON.st
 const r=await ev(async()=>{const S=__t.objs.filter(o=>o.type==='surface');const P=__t.ev('pretess'),tc=__t.ev('tcache'),key=__t.ev('tessKey');
   const page=S.map(o=>JSON.stringify(__t.ev('tessEntry')(o,false)));for(const o of S)tc.delete(o.id);
   const C=[];for(let k=1;k<=10;k++)C.push(...S.map(o=>({...o,id:o.id+1e6*k})));await P(S.concat(C),false);
-  return {n:S.length,same:S.every((o,i)=>{const c=tc.get(o.id);return c&&c.k===key(o,false)&&JSON.stringify({t:c.t,iso:c.iso,E:c.E})===page[i]}),wk:!!__t.ev('wk').pool,failed:__t.ev('wk').failed};});
+  return {n:S.length,same:S.every((o,i)=>{const c=tc.get(o.id);return c&&c.k===key(o,false)&&JSON.stringify({t:c.t,iso:c.iso,E:c.E,nbF:c.nbF})===page[i]}),wk:!!__t.ev('wk').pool,failed:__t.ev('wk').failed};});
 ok(r.wk&&!r.failed,'workers started');ok(r.same,'worker tessellation identical to the page ('+r.n+' surfaces)');
 // 3. STEP read in a worker = read on the page; written in a worker = written on the page
 const step=fs.readFileSync(__dirname+'/lay214.step','utf8');

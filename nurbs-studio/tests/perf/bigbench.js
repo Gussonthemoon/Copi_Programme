@@ -17,7 +17,8 @@ const mark=()=>ev(()=>performance.now());
 const meas=async(a,wall)=>{await W(400);return {wallMs:wall,...await ev(a=>{const H=__h.filter(e=>e.s>=a),F=__fr.filter(e=>e.s>=a),r=x=>Math.round(x*10)/10;
   return {handlerMs:r(H.reduce((s,e)=>s+e.p,0)),maxHandler:r(Math.max(0,...H.map(e=>e.p))),renderJsMs:r(F.reduce((s,e)=>s+e.p,0))}},a)};};
 const timed=async f=>{const t=Date.now();await f();return Date.now()-t;};
-const mem=async()=>({heapMB:await ev(()=>performance.memory?Math.round(performance.memory.usedJSHeapSize/1e6):null).catch(()=>null),processMB:rss()});
+let cdp=null;const mem=async()=>{try{if(!cdp)cdp=await pg.context().newCDPSession(pg);await cdp.send('HeapProfiler.collectGarbage');const h=await cdp.send('Runtime.getHeapUsage');
+  return {heapMB:Math.round(h.usedSize/1e6),buffersMB:Math.round(h.backingStorageSize/1e6),processMB:rss()};}catch(e){return {heapMB:null,processMB:rss()};}}; // JS heap and ArrayBuffers after a GC; process: every browser process (GPU memory of the software renderer included)
 // open: until the scene is in (objects drawn) or a failure message; first display = first frame with drawn objects
 const t0=Date.now();let firstMs=null;
 try{await ev(()=>{window.__first=null;const r=__t.renderer,o=r.render;r.render=(...a)=>{if(__first===null&&__t.disp.size>0)__first=performance.now();return o(...a);};window.__open0=performance.now();});
