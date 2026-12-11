@@ -26,6 +26,8 @@ export interface StudioView {
   capture(width: number, view?: ViewName): Promise<Capture>;
   clearInk(): void;
   removeLastInk(): void;
+  /** Bascule le plein écran. */
+  toggleFullscreen(): void;
   /** Réaffiche le trait d'origine à la place de la forme nettoyée. */
   showRawInk(strokeId: string): void;
   speak(text: string): void;
@@ -375,6 +377,8 @@ export class Studio {
       case "voix_parlee":
         this.speaking = cmd.on;
         return this.view.showMessage(cmd.on ? "Je répondrai aussi à voix haute." : "Réponses parlées coupées.");
+      case "plein_ecran":
+        return this.view.toggleFullscreen();
       case "garde_trait":
         if (!this.keepRawStroke()) this.view.showMessage("Aucun trait nettoyé en attente.");
         return;

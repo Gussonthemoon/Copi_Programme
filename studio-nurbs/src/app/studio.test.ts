@@ -28,6 +28,7 @@ function fakeView() {
     clearInk: () => {},
     removeLastInk: () => {},
     showRawInk: () => {},
+    toggleFullscreen: () => {},
     speak: () => {},
   };
   return { view, messages };

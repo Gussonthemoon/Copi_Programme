@@ -46,6 +46,7 @@ async function main(): Promise<void> {
     clearInk: () => stylus.clearInk(),
     removeLastInk: () => stylus.removeLastInk(),
     showRawInk: (id) => stylus.showRawInk(id),
+    toggleFullscreen,
     speak: (text) => {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "fr-FR";
@@ -150,6 +151,26 @@ async function main(): Promise<void> {
   addEventListener("beforeunload", () => void store.flush());
 }
 
+/** Bouton discret en bas à droite et Ctrl+L (Cmd+L sur Mac) : disponibles dès l'écran d'accueil. */
+function setupFullscreen(): void {
+  $("plein-ecran").addEventListener("click", (ev) => {
+    ev.stopPropagation(); // ne pas déclencher le choix du dossier sur l'écran d'accueil
+    toggleFullscreen();
+  });
+  window.addEventListener("keydown", (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "l") {
+      ev.preventDefault(); // au lieu d'aller dans la barre d'adresse
+      toggleFullscreen();
+    }
+  });
+}
+
+/** Plein écran de la page entière ; Échap ou Ctrl+L pour en sortir. */
+function toggleFullscreen(): void {
+  const done = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: "hide" });
+  done.catch(() => ($("message").textContent = "Plein écran refusé par le navigateur : utilisez le bouton en bas à droite ou Ctrl+L."));
+}
+
 /** Dossier projet : celui choisi au premier lancement, ou choix par un geste de l'utilisateur. */
 async function openFolder(): Promise<FileSystemDirectoryHandle> {
   const remembered = await rememberedFolder();
@@ -171,6 +192,7 @@ async function openFolder(): Promise<FileSystemDirectoryHandle> {
   });
 }
 
+setupFullscreen();
 void main().catch((e: unknown) => {
   $("message").textContent = `Erreur au démarrage : ${e instanceof Error ? e.message : String(e)}`;
 });

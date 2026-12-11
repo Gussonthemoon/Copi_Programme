@@ -22,6 +22,9 @@ describe("commandes locales", () => {
     ["parle-moi", { kind: "voix_parlee", on: true }],
     ["tais-toi", { kind: "voix_parlee", on: false }],
     ["garde mon trait", { kind: "garde_trait" }],
+    ["plein écran", { kind: "plein_ecran" }],
+    ["passe en plein écran", { kind: "plein_ecran" }],
+    ["quitte le plein écran", { kind: "plein_ecran" }],
     ["remets le trait d'origine", { kind: "garde_trait" }],
   ])("« %s »", (text, expected) => {
     expect(parseLocalCommand(text)).toEqual(expected);

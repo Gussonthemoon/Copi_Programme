@@ -18,7 +18,8 @@ export type LocalCommand =
   | { kind: "export_step" }
   | { kind: "export_depenses" }
   | { kind: "voix_parlee"; on: boolean }
-  | { kind: "garde_trait" };
+  | { kind: "garde_trait" }
+  | { kind: "plein_ecran" };
 
 const NUMBERS: Record<string, number> = {
   un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10,
@@ -85,6 +86,7 @@ export function parseLocalCommand(text: string, now: Date = new Date()): LocalCo
   if (/^(parle moi|reponds a voix haute|active la voix parlee)$/.test(t)) return { kind: "voix_parlee", on: true };
   if (/^(tais toi|coupe la voix|desactive la voix parlee)$/.test(t)) return { kind: "voix_parlee", on: false };
   if (/^(garde|laisse|remets) (mon|le) trait( d origine)?$/.test(t)) return { kind: "garde_trait" };
+  if (/^((passe |mets |mode )?(en )?plein ecran|quitte le plein ecran|sors du plein ecran)$/.test(t)) return { kind: "plein_ecran" };
 
   const view = /^vue (de )?(profil|face|dessus|arriere|trois quarts avant|3 ?4 avant|trois quarts arriere|3 ?4 arriere)$/.exec(t);
   if (view) {
