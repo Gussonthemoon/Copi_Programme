@@ -3,10 +3,16 @@ import type { BudgetStatus } from "../budget/guard";
 
 export function renderBudget(el: HTMLElement, s: BudgetStatus): void {
   el.className = s.level;
-  const warn = s.level === "bloque" ? "<br>Claude en pause : relevez le plafond pour continuer." : "";
-  el.innerHTML =
-    `Aujourd'hui ${formatEur(s.day.spentEur)} / ${formatEur(s.day.capEur)}<br>` +
-    `Ce mois ${formatEur(s.month.spentEur)} / ${formatEur(s.month.capEur)}${warn}`;
+  const gauge = (label: string, spent: number, cap: number) => {
+    const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 100;
+    return (
+      `<div class="jauge"><span class="lib">${label}</span>` +
+      `<span class="val">${formatEur(spent)}<small> / ${formatEur(cap)}</small></span>` +
+      `<i style="--p:${pct.toFixed(1)}%"></i></div>`
+    );
+  };
+  const warn = s.level === "bloque" ? `<p class="pause">Claude en pause : relevez le plafond pour continuer.</p>` : "";
+  el.innerHTML = gauge("Aujourd'hui", s.day.spentEur, s.day.capEur) + gauge("Ce mois", s.month.spentEur, s.month.capEur) + warn;
 }
 
 export function renderTimeline(

@@ -1,6 +1,5 @@
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { ViewName } from "../input/localCommands";
 import type { EntityMesh } from "../kernel/types";
 
@@ -26,27 +25,29 @@ export class Viewport {
   private readonly content = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
+  private readonly floor: THREE.Mesh;
   private readonly paint = new THREE.MeshPhysicalNodeMaterial({
-    color: 0x9aa3ad,
-    metalness: 0.1,
-    roughness: 0.18,
+    color: 0xb9c0c8,
+    metalness: 0.55,
+    roughness: 0.3,
     clearcoat: 1,
-    clearcoatRoughness: 0.03,
+    clearcoatRoughness: 0.02,
     side: THREE.DoubleSide,
   });
-  private readonly curveMaterial = new THREE.LineBasicNodeMaterial({ color: 0xffb020 });
-  private readonly edgeMaterial = new THREE.LineBasicNodeMaterial({ color: 0x20262e });
+  private readonly curveMaterial = new THREE.LineBasicNodeMaterial({ color: 0x7fd6ff });
+  private readonly edgeMaterial = new THREE.LineBasicNodeMaterial({ color: 0x55606c });
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     // `?webgl` force le rendu WebGL2 (machines sans WebGPU, tests automatisés).
     const forceWebGL = new URLSearchParams(location.search).has("webgl");
-    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL });
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: true, forceWebGL });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.setClearColor(0x000000, 0); // fond dégradé dessiné en CSS
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
     this.camera.up.set(0, 0, 1);
-    this.scene.background = new THREE.Color(0xe9ebee);
-    this.scene.add(this.content);
+    this.floor = contactShadow();
+    this.scene.add(this.content, this.floor);
     this.controls = new OrbitControls(this.camera, canvas);
     // Le stylet dessine ; la navigation se fait au bouton droit / molette / deux doigts.
     this.controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
@@ -57,7 +58,7 @@ export class Viewport {
   async init(): Promise<void> {
     await this.renderer.init();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+    this.scene.environment = pmrem.fromScene(studioEnvironment(), 0.02).texture;
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     this.resize();
     this.renderer.setAnimationLoop(() => {
@@ -87,6 +88,15 @@ export class Viewport {
         g.setAttribute("position", new THREE.BufferAttribute(line, 3));
         this.content.add(new THREE.Line(g, m.kind === "courbe" ? this.curveMaterial : this.edgeMaterial));
       }
+    }
+    // Ombre de contact posée sous la maquette (hors du contenu : ni visée, ni cadrage).
+    const box = new THREE.Box3().setFromObject(this.content);
+    this.floor.visible = !box.isEmpty();
+    if (!box.isEmpty()) {
+      const size = box.getSize(new THREE.Vector3());
+      const c = box.getCenter(new THREE.Vector3());
+      this.floor.position.set(c.x, c.y, box.min.z - Math.max(size.z * 0.05, 1));
+      this.floor.scale.set(size.x * 1.6 + 1, size.y * 1.6 + 1, 1);
     }
   }
 
@@ -130,7 +140,10 @@ export class Viewport {
     const out = document.createElement("canvas");
     out.width = width;
     out.height = Math.round(width * ratio);
-    out.getContext("2d")!.drawImage(this.canvas, 0, 0, out.width, out.height);
+    const ctx = out.getContext("2d")!;
+    ctx.fillStyle = "#1b1f25"; // le fond CSS n'est pas dans le canevas WebGPU
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(this.canvas, 0, 0, out.width, out.height);
     if (view) {
       this.camera.position.copy(saved.pos);
       this.controls.target.copy(saved.target);
@@ -146,4 +159,55 @@ export class Viewport {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
+}
+
+/**
+ * Studio de présentation : pièce sombre, grande softbox zénithale et deux
+ * bandes lumineuses latérales qui dessinent des reflets nets et lisibles.
+ */
+function studioEnvironment(): THREE.Scene {
+  const env = new THREE.Scene();
+  const room = new THREE.Mesh(
+    new THREE.SphereGeometry(50, 32, 16),
+    new THREE.MeshBasicNodeMaterial({ color: 0x14171c, side: THREE.BackSide }),
+  );
+  env.add(room);
+  const light = (w: number, h: number, intensity: number, pos: [number, number, number], target: [number, number, number]) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide }));
+    (m.material as THREE.MeshBasicNodeMaterial).color.setScalar(intensity);
+    m.position.set(...pos);
+    m.lookAt(...target);
+    env.add(m);
+  };
+  light(30, 14, 5, [0, 0, 22], [0, 0, 0]); // softbox zénithale
+  light(40, 1.6, 7, [0, -24, 6], [0, 0, 6]); // bande latérale gauche
+  light(40, 1.6, 7, [0, 24, 6], [0, 0, 6]); // bande latérale droite
+  light(10, 8, 2.5, [-26, 0, 10], [0, 0, 0]); // face avant, plus douce
+  // Sol gris moyen : reflet bas discret, comme sur un plateau de présentation.
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(48, 32), new THREE.MeshBasicNodeMaterial({ color: 0x2a2f36 }));
+  ground.position.z = -8;
+  env.add(ground);
+  return env;
+}
+
+/** Disque d'ombre douce au sol (dégradé radial, sans calcul d'ombres portées). */
+function contactShadow(): THREE.Mesh {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grad.addColorStop(0, "rgb(0 0 0 / 0.55)");
+  grad.addColorStop(0.45, "rgb(0 0 0 / 0.3)");
+  grad.addColorStop(1, "rgb(0 0 0 / 0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicNodeMaterial({ map: tex, transparent: true, depthWrite: false }),
+  );
+  mesh.renderOrder = -1;
+  mesh.visible = false;
+  return mesh;
 }

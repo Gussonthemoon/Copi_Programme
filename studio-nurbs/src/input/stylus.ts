@@ -158,7 +158,9 @@ export class StylusInput {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.ink.width, this.ink.height);
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#d2442c";
+    ctx.strokeStyle = "#ff8a3d";
+    ctx.shadowColor = "rgb(255 138 61 / 0.6)";
+    ctx.shadowBlur = 6;
     const all = [...this.strokes.map((s) => s.points), ...(this.current ? [this.current.samples] : [])];
     for (const pts of all) {
       for (let i = 1; i < pts.length; i++) {

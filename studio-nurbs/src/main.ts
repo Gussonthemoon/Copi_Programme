@@ -26,6 +26,7 @@ async function main(): Promise<void> {
   await viewport.init();
 
   const folder = await openFolder();
+  $("projet").textContent = folder.name;
   const { store, report } = await ProjectStore.open(new LocalFolderStore(folder));
 
   let studio: Studio;
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
     request(u.text, u.words);
   };
   const talk = async (active: boolean) => {
+    document.body.classList.toggle("ecoute", active);
     try {
       if (active) {
         transcript.textContent = "J'écoute…";

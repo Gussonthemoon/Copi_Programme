@@ -8,18 +8,26 @@
   </head>
   <body>
     <canvas id="vue"></canvas>
+    <div id="marque"><b>Studio NURBS</b><span id="projet"></span></div>
     <div id="budget" class="ok" aria-live="polite"></div>
     <div id="bas">
       <div id="message" aria-live="polite"></div>
       <div id="transcription"></div>
-      <input id="ligne" type="text" autocomplete="off" spellcheck="false"
-             placeholder="Écrivez une valeur, un nom ou une demande — ex. « toit -20 mm »" />
+      <label id="saisie">
+        <span id="micro" aria-hidden="true"></span>
+        <input id="ligne" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Écrivez une valeur, un nom ou une demande — ex. « toit -20 mm »" />
+        <kbd>Espace maintenu : parler</kbd>
+      </label>
       <div id="frise"></div>
     </div>
     <div id="accueil" hidden>
-      <div>
-        <h1>Studio NURBS</h1>
-        <p id="accueil-texte">Touchez l'écran pour choisir le dossier du projet sur cet ordinateur.</p>
+      <div class="carte">
+        <div class="halo" aria-hidden="true"></div>
+        <p class="surtitre">Prototype V0</p>
+        <h1>Studio <em>NURBS</em></h1>
+        <p class="accroche">Dessinez, parlez : Claude modélise les surfaces.</p>
+        <p id="accueil-texte" class="appel">Touchez l'écran pour choisir le dossier du projet sur cet ordinateur.</p>
         <p class="petit">Le projet, l'historique et les sauvegardes restent uniquement dans ce dossier.</p>
       </div>
     </div>

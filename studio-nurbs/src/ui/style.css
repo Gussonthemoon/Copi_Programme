@@ -1,47 +1,174 @@
 :root {
-  font-family: system-ui, "Segoe UI", sans-serif;
-  color: #1d232a;
+  --fond-haut: #2a3039;
+  --fond-bas: #0d0f13;
+  --verre: rgb(22 26 32 / 0.62);
+  --verre-bord: rgb(255 255 255 / 0.09);
+  --texte: #e9edf2;
+  --texte-2: #8d97a3;
+  --accent: #7fd6ff;
+  --ambre: #ffb547;
+  --rouge: #ff5d5d;
+  --encre: #ff8a3d;
+  font-family: "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  color: var(--texte);
+  -webkit-font-smoothing: antialiased;
 }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #e9ebee; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background:
+    radial-gradient(120% 70% at 50% 38%, var(--fond-haut) 0%, #181c22 55%, var(--fond-bas) 100%);
+}
+/* Léger vignettage pour concentrer le regard sur la maquette. */
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(140% 100% at 50% 45%, transparent 55%, rgb(0 0 0 / 0.45) 100%);
+}
 #vue { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+#encre { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1; }
 
+
+/* ------------------------------------------------------------ marque */
+#marque {
+  position: fixed; top: 22px; left: 26px; z-index: 2;
+  display: flex; align-items: baseline; gap: 12px;
+  font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--texte-2);
+}
+#marque b { color: var(--texte); font-weight: 600; }
+#projet:not(:empty)::before { content: "/"; margin-right: 12px; opacity: 0.4; }
+
+/* ------------------------------------------------------------ budget */
 #budget {
-  position: fixed; top: 12px; right: 16px;
-  padding: 6px 10px; border-radius: 8px;
-  background: rgb(255 255 255 / 0.75); backdrop-filter: blur(6px);
-  font-size: 13px; font-variant-numeric: tabular-nums; line-height: 1.4;
+  position: fixed; top: 16px; right: 18px; z-index: 2;
+  width: 210px; padding: 12px 14px 10px; border-radius: 14px;
+  display: grid; gap: 10px;
+  background: var(--verre); border: 1px solid var(--verre-bord);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  font-variant-numeric: tabular-nums;
+  --jauge: var(--accent);
+  transition: border-color 0.3s;
 }
-#budget.alerte { background: #ffe3b0; }
-#budget.bloque { background: #ffc2c2; font-weight: 600; }
+#budget.alerte { --jauge: var(--ambre); border-color: rgb(255 181 71 / 0.35); }
+#budget.bloque { --jauge: var(--rouge); border-color: rgb(255 93 93 / 0.5); }
+.jauge { display: grid; grid-template-columns: 1fr auto; row-gap: 6px; align-items: baseline; }
+.jauge .lib { font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--texte-2); }
+.jauge .val { font-size: 14px; font-weight: 500; }
+.jauge small { color: var(--texte-2); font-weight: 400; font-size: 11.5px; }
+.jauge i {
+  grid-column: 1 / -1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.08);
+  position: relative; overflow: hidden;
+}
+.jauge i::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p);
+  border-radius: inherit; background: var(--jauge);
+  box-shadow: 0 0 10px var(--jauge);
+  transition: width 0.5s ease;
+}
+.pause { margin: 0; font-size: 12px; color: var(--rouge); line-height: 1.35; }
 
+/* ------------------------------------------------------------ bas */
 #bas {
-  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
-  width: min(900px, 92vw); display: flex; flex-direction: column; gap: 6px;
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 2;
+  width: min(760px, 92vw); display: flex; flex-direction: column; align-items: stretch; gap: 10px;
 }
-#message, #transcription {
-  min-height: 1.3em; font-size: 15px; text-align: center;
-  text-shadow: 0 0 6px #fff;
+#message {
+  min-height: 1.3em; font-size: 15px; text-align: center; color: var(--texte);
+  text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
 }
-#transcription { color: #5a6570; font-style: italic; }
-#ligne {
-  font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 10px;
-  border: 1px solid rgb(0 0 0 / 0.12); background: rgb(255 255 255 / 0.85);
-  backdrop-filter: blur(6px); outline: none;
+#transcription {
+  min-height: 1.2em; font-size: 14px; text-align: center; font-style: italic; color: var(--accent);
 }
-#ligne:focus { border-color: #3c7bd6; }
-#frise { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; min-height: 12px; }
-#frise button {
-  width: 12px; height: 12px; padding: 0; border-radius: 50%;
-  border: 1px solid #3c4a58; background: #fff; cursor: pointer;
-}
-#frise button.actif { background: #3c4a58; }
-#frise button.courant { outline: 2px solid #3c7bd6; outline-offset: 1px; }
+#transcription:empty { min-height: 0; }
 
+#saisie {
+  display: flex; align-items: center; gap: 12px;
+  padding: 0 14px 0 18px; height: 52px; border-radius: 26px;
+  background: var(--verre); border: 1px solid var(--verre-bord);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  cursor: text;
+}
+#saisie:focus-within {
+  border-color: rgb(127 214 255 / 0.45);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.4), 0 0 0 4px rgb(127 214 255 / 0.08);
+}
+#ligne {
+  flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--texte);
+  background: none; border: 0; outline: none; caret-color: var(--accent);
+}
+#ligne::placeholder { color: var(--texte-2); }
+#saisie kbd {
+  font: inherit; font-size: 11px; color: var(--texte-2); white-space: nowrap;
+  padding: 4px 8px; border-radius: 8px; border: 1px solid var(--verre-bord);
+}
+#saisie:focus-within kbd { opacity: 0; }
+
+/* Témoin micro : point discret, anneau pulsé pendant l'écoute. */
+#micro {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--texte-2); opacity: 0.6; position: relative;
+}
+body.ecoute #micro { background: var(--rouge); opacity: 1; }
+body.ecoute #micro::after {
+  content: ""; position: absolute; inset: -6px; border-radius: 50%;
+  border: 2px solid var(--rouge); animation: pouls 1.1s ease-out infinite;
+}
+body.ecoute #saisie { border-color: rgb(255 93 93 / 0.45); }
+@keyframes pouls { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(1.8); opacity: 0; } }
+
+/* ------------------------------------------------------------ frise */
+#frise {
+  position: relative; display: flex; gap: 14px; justify-content: center; align-items: center;
+  min-height: 14px; padding: 0 6px;
+}
+#frise:not(:empty)::before {
+  content: ""; position: absolute; left: 50%; transform: translateX(-50%); top: 50%;
+  width: calc(100% - 12px); max-width: var(--l, 100%); height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.16) 15%, rgb(255 255 255 / 0.16) 85%, transparent);
+}
+#frise button {
+  position: relative; width: 8px; height: 8px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgb(255 255 255 / 0.35); background: #14171c;
+  transition: transform 0.15s;
+}
+#frise button:hover { transform: scale(1.5); }
+#frise button.actif { background: var(--texte); border-color: var(--texte); }
+#frise button.courant {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: 0 0 0 4px rgb(127 214 255 / 0.18), 0 0 12px var(--accent);
+}
+
+/* ------------------------------------------------------------ accueil */
 #accueil {
-  position: fixed; inset: 0; display: grid; place-items: center;
-  background: rgb(233 235 238 / 0.92); text-align: center; cursor: pointer;
+  position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; cursor: pointer;
+  background: radial-gradient(90% 70% at 50% 40%, #232932 0%, #0b0d10 100%);
+  text-align: center;
 }
 #accueil[hidden] { display: none; }
-#accueil h1 { font-weight: 500; letter-spacing: 0.02em; }
-.petit { font-size: 13px; color: #5a6570; }
-#encre { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+#accueil .carte { position: relative; max-width: 560px; padding: 0 24px; }
+#accueil .halo {
+  position: absolute; left: 50%; top: 46%; width: 520px; height: 520px; z-index: -1;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(circle, rgb(127 214 255 / 0.16) 0%, transparent 62%);
+  animation: respire 5s ease-in-out infinite;
+}
+@keyframes respire { 50% { transform: translate(-50%, -50%) scale(1.12); opacity: 0.7; } }
+.surtitre { margin: 0 0 14px; font-size: 11px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--accent); }
+#accueil h1 {
+  margin: 0; font-size: clamp(44px, 7vw, 76px); font-weight: 200; letter-spacing: -0.02em; line-height: 1;
+}
+#accueil h1 em {
+  font-style: normal; font-weight: 600;
+  background: linear-gradient(180deg, #ffffff 20%, #9fb3c6 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.accroche { margin: 18px 0 44px; font-size: 17px; color: var(--texte-2); }
+.appel {
+  display: inline-block; margin: 0 0 18px; padding: 14px 26px; border-radius: 999px;
+  font-size: 15px; background: var(--verre); border: 1px solid rgb(127 214 255 / 0.3);
+  box-shadow: 0 0 30px rgb(127 214 255 / 0.12);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+#accueil:hover .appel { border-color: var(--accent); box-shadow: 0 0 40px rgb(127 214 255 / 0.25); }
+.petit { margin: 0; font-size: 12.5px; color: var(--texte-2); }
