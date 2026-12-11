@@ -1,0 +1,16 @@
+STUDIO NURBS - version Windows
+==============================
+
+1. Double-cliquez sur « Lancer le studio ».
+   Si Windows affiche « Windows a protégé votre ordinateur » :
+   cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+
+2. Le studio s'ouvre dans votre navigateur (Chrome ou Edge).
+   Une fenêtre noire reste ouverte : c'est elle qui fait tourner le studio.
+   Fermez-la quand vous avez fini.
+
+3. Au premier lancement, touchez l'écran et choisissez (ou créez) un dossier
+   pour votre projet. Tout reste dans ce dossier, sur cet ordinateur.
+
+Pour faire travailler Claude : collez votre clé API Anthropic (sk-ant-...)
+dans la ligne de texte en bas de l'écran. Elle reste sur cet ordinateur.
