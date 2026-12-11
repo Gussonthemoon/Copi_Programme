@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BUDGET } from "../config/defaults";
+import { DEFAULT_BUDGET, WORKING_DAYS_PER_MONTH } from "../config/defaults";
 import { billedUsages, costUsd, estimateUsd } from "./cost";
 import { BudgetGuard } from "./guard";
 import { SpendLedger } from "./ledger";
@@ -76,6 +76,11 @@ describe("journal des dépenses", () => {
 });
 
 describe("garde budgétaire", () => {
+  it("plafond mensuel par défaut cohérent avec le journalier (jours travaillés)", () => {
+    expect(DEFAULT_BUDGET.monthlyCapEur).toBe(DEFAULT_BUDGET.dailyCapEur * WORKING_DAYS_PER_MONTH);
+    expect(DEFAULT_BUDGET.monthlyCapEur).toBe(110);
+  });
+
   const now = () => at("2026-12-10T12:00:00");
   // 1 € par appel : 500 000 tokens d'entrée Sonnet = 1 $, taux 1.
   const spendOneEuro = (ledger: SpendLedger, when = now()) =>

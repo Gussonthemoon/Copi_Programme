@@ -13,9 +13,14 @@ export interface BudgetSettings {
   usdToEur: number;
 }
 
+/** Jours travaillés par mois (5 j/semaine × ~4,3 semaines). */
+export const WORKING_DAYS_PER_MONTH = 22;
+const DEFAULT_DAILY_CAP_EUR = 5;
+
 export const DEFAULT_BUDGET: BudgetSettings = {
-  dailyCapEur: 5,
-  monthlyCapEur: 60,
+  dailyCapEur: DEFAULT_DAILY_CAP_EUR,
+  // Cohérent avec le plafond journalier : 5 € × 22 j = 110 €.
+  monthlyCapEur: DEFAULT_DAILY_CAP_EUR * WORKING_DAYS_PER_MONTH,
   perRequestApprovalEur: 0.5,
   alertRatio: 0.8,
   usdToEur: 0.92,
