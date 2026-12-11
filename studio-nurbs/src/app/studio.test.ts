@@ -28,6 +28,7 @@ function fakeView() {
     clearInk: () => {},
     removeLastInk: () => {},
     showRawInk: () => {},
+    restoreLastInk: () => {},
     toggleFullscreen: () => {},
     speak: () => {},
   };
@@ -208,6 +209,29 @@ describe("studio : demandes à Claude", () => {
     expect(params.closed).toBe(true);
     expect(params.samples).toHaveLength(96);
     expect(await s.kernel.entities()).toHaveLength(1);
+  });
+
+  it("Ctrl+Z efface les derniers traits, Ctrl+Alt+Z les rétablit tant qu'aucun nouveau trait n'est tracé", async () => {
+    const s = await studioWithClaude([{ content: [{ type: "text", text: "ok", citations: null } as Anthropic.Beta.BetaContentBlock], stop_reason: "end_turn" }]);
+    await s.studio.handleRequest("sk-ant-api03-abcdefghijklmnopqrstuvwxyz");
+    s.studio.addStroke(stroke);
+    s.studio.addStroke({ ...stroke, id: "geste-2" });
+    s.studio.eraseLastStroke();
+    s.studio.restoreStroke();
+    expect(s.messages.at(-1)).toBe("Trait rétabli.");
+    s.studio.eraseLastStroke();
+    s.studio.eraseLastStroke();
+    s.studio.eraseLastStroke();
+    expect(s.messages.at(-1)).toBe("Aucun trait à effacer.");
+    s.studio.restoreStroke(); // geste-1 revient (le plus récemment effacé)
+    s.studio.addStroke({ ...stroke, id: "geste-3" }); // un nouveau trait ferme le rétablissement
+    s.studio.restoreStroke();
+    expect(s.messages.at(-1)).toBe("Aucun trait à rétablir.");
+    await s.studio.handleRequest("relie ces deux traits");
+    const text = (s.sent[0]!.messages[0]!.content as Anthropic.Beta.BetaTextBlockParam[])[0]!.text;
+    expect(text).toContain("geste-1 :");
+    expect(text).toContain("geste-3 :");
+    expect(text).not.toContain("geste-2 :");
   });
 
   it("Opus seulement après accord explicite", async () => {

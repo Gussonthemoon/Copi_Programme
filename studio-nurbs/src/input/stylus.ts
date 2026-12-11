@@ -38,6 +38,8 @@ export class StylusInput {
   private current: { id: number; samples: (Sample2D & { tiltX: number; tiltY: number })[] } | undefined;
   /** Encre affichée : trait d'origine, et forme propre tant qu'elle n'est pas refusée. */
   private strokes: { id: string; points: Sample2D[]; clean?: CleanShape }[] = [];
+  /** Encre effacée, réaffichable par restoreLastInk. */
+  private erasedInk: typeof this.strokes = [];
   private talking = false;
   private secondDown = false;
   private counter = 0;
@@ -64,11 +66,19 @@ export class StylusInput {
   /** Efface l'encre affichée (après envoi de la demande ou annulation). */
   clearInk(): void {
     this.strokes = [];
+    this.erasedInk = [];
     this.redraw();
   }
 
   removeLastInk(): void {
-    this.strokes.pop();
+    const s = this.strokes.pop();
+    if (s) this.erasedInk.push(s);
+    this.redraw();
+  }
+
+  restoreLastInk(): void {
+    const s = this.erasedInk.pop();
+    if (s) this.strokes.push(s);
     this.redraw();
   }
 
@@ -109,6 +119,7 @@ export class StylusInput {
     const id = `geste-${++this.counter}`;
     const ink: (typeof this.strokes)[number] = { id, points: samples };
     this.strokes.push(ink);
+    this.erasedInk = [];
     const record = this.toRecord(id, samples);
     ink.clean = record.clean;
     this.redraw();

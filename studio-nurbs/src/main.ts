@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     capture: (width, v) => viewport.capture(width, v),
     clearInk: () => stylus.clearInk(),
     removeLastInk: () => stylus.removeLastInk(),
+    restoreLastInk: () => stylus.restoreLastInk(),
     showRawInk: (id) => stylus.showRawInk(id),
     toggleFullscreen,
     speak: (text) => {
@@ -137,6 +138,14 @@ async function main(): Promise<void> {
     const text = line.value;
     line.value = "";
     request(text);
+  });
+  // Dessin : Ctrl+Z efface le dernier trait, Ctrl+Alt+Z le rétablit (hors ligne de texte,
+  // où Ctrl+Z garde son rôle habituel sur le texte).
+  window.addEventListener("keydown", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.key.toLowerCase() !== "z" || document.activeElement === line) return;
+    ev.preventDefault();
+    if (ev.altKey) studio.restoreStroke();
+    else studio.eraseLastStroke();
   });
   // Espace maintenu hors de la ligne de texte = appuyer pour parler.
   window.addEventListener("keydown", (ev) => {

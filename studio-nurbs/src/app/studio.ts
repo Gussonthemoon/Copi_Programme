@@ -26,6 +26,8 @@ export interface StudioView {
   capture(width: number, view?: ViewName): Promise<Capture>;
   clearInk(): void;
   removeLastInk(): void;
+  /** Réaffiche le dernier trait effacé. */
+  restoreLastInk(): void;
   /** Bascule le plein écran. */
   toggleFullscreen(): void;
   /** Réaffiche le trait d'origine à la place de la forme nettoyée. */
@@ -61,6 +63,8 @@ export class Studio {
   private readonly now: () => Date;
   private agent: ClaudeAgent | undefined;
   private strokes: StrokeRecord[] = [];
+  /** Traits effacés (Ctrl+Z, gomme), rétablissables (Ctrl+Alt+Z) tant qu'aucun nouveau trait n'est tracé. */
+  private erased: StrokeRecord[] = [];
   /** Gestes de la demande en cours (pour résoudre fit_curve_to_stroke). */
   private currentStrokes: StrokeRecord[] = [];
   private approval: ((ok: boolean) => void) | undefined;
@@ -85,6 +89,16 @@ export class Studio {
 
   addStroke(stroke: StrokeRecord): void {
     this.strokes.push(stroke);
+    this.erased = [];
+  }
+
+  /** Ctrl+Alt+Z : rétablit le dernier trait effacé. */
+  restoreStroke(): void {
+    const s = this.erased.pop();
+    if (!s) return this.view.showMessage("Aucun trait à rétablir.");
+    this.strokes.push(s);
+    this.view.restoreLastInk();
+    this.view.showMessage("Trait rétabli.");
   }
 
   /**
@@ -104,10 +118,11 @@ export class Studio {
 
   /** Gomme : efface le dernier trait pas encore envoyé. */
   eraseLastStroke(): void {
-    if (this.strokes.pop()) {
-      this.view.removeLastInk();
-      this.view.showMessage("Dernier trait effacé.");
-    }
+    const s = this.strokes.pop();
+    if (!s) return this.view.showMessage("Aucun trait à effacer.");
+    this.erased.push(s);
+    this.view.removeLastInk();
+    this.view.showMessage("Dernier trait effacé.");
   }
 
   /** Point d'entrée unique d'une demande : voix transcrite (avec mots horodatés) ou ligne clavier. */
@@ -180,6 +195,7 @@ export class Studio {
 
     const strokes = this.strokes;
     this.strokes = [];
+    this.erased = [];
     const request = words && words.length > 0 ? annotate(words, resolveDeixis(words, strokes)) : text;
     const h = this.store.state.history;
     const context = buildContext({
