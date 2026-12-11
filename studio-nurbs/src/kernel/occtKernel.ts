@@ -20,6 +20,8 @@ interface Entity {
 
 /** Tolérance d'approximation d'un trait de stylet selon l'intention (mm). */
 export const STROKE_TOLERANCE_MM = { souple: 2, precis: 0.2 } as const;
+/** Points d'appui d'une courbe fermée : assez pour la forme, peu pour la souplesse. */
+const PERIODIC_POINTS = 32;
 /** Tolérance d'approximation d'une courbe donnée par points (mm). */
 const POINTS_TOLERANCE_MM = 0.01;
 
@@ -163,6 +165,11 @@ export class OcctKernel implements Kernel {
     if (!p.samples) throw new KernelError(`Geste ${p.stroke ?? ""} introuvable : échantillons absents.`);
     const pts = dedupe(p.samples.map((s) => s.p));
     if (pts.length < 2) throw new KernelError("Trait trop court.");
+    if (p.closed) {
+      const curve = this.periodic(pts);
+      const id = ctx.add("courbe", this.edgeOf(curve), { curve, ...named(p.name) });
+      return { message: `Courbe fermée ${id} : degré ${curve.Degree()}, ${curve.NbPoles()} points de contrôle, sans raccord.` };
+    }
     const maxDeg = Math.min(p.max_degree ?? 5, pts.length - 1);
     const minDeg = Math.min(3, maxDeg);
     const curve = this.approximate(pts, minDeg, maxDeg, STROKE_TOLERANCE_MM[p.intent]);
@@ -243,6 +250,33 @@ export class OcctKernel implements Kernel {
     if (!fit.IsDone()) throw new KernelError("Approximation de la courbe impossible.");
     const curve = fit.Curve();
     fit.delete();
+    arr.delete();
+    return curve;
+  }
+
+  /**
+   * Courbe fermée périodique (C2 partout, y compris au point de départ) passant
+   * par une sélection régulière des points : la forme est déjà propre, on
+   * l'interpole sans en rajouter.
+   */
+  private periodic(points: readonly Vec3[]): Geom_BSplineCurve {
+    const oc = this.oc;
+    let pts = [...points];
+    const [a, b] = [pts[0]!, pts.at(-1)!];
+    if (pts.length > 3 && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-3) pts = pts.slice(0, -1);
+    if (pts.length > PERIODIC_POINTS) {
+      const step = pts.length / PERIODIC_POINTS; // boucle : pas régulier, sans doubler le départ
+      pts = Array.from({ length: PERIODIC_POINTS }, (_, i) => pts[Math.floor(i * step)]!);
+    }
+    if (pts.length < 3) throw new KernelError("Forme fermée trop petite.");
+    const arr = new oc.NCollection_Array1_gp_Pnt(1, pts.length);
+    pts.forEach((q, i) => arr.SetValue(i + 1, new oc.gp_Pnt(q[0], q[1], q[2])));
+    const h = new oc.NCollection_HArray1_gp_Pnt(arr);
+    const algo = new oc.GeomAPI_Interpolate(h, true, 1e-6);
+    algo.Perform();
+    if (!algo.IsDone()) throw new KernelError("Interpolation de la courbe fermée impossible.");
+    const curve = algo.Curve();
+    algo.delete();
     arr.delete();
     return curve;
   }

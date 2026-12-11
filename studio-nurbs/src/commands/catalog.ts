@@ -24,6 +24,8 @@ export interface CommandParams {
     stroke?: string;
     intent: "souple" | "precis";
     max_degree?: number;
+    /** Courbe fermée (périodique, sans raccord visible). */
+    closed?: boolean;
     name?: string;
   };
   loft: { sections: string[]; closed?: boolean; name?: string };
@@ -93,6 +95,7 @@ const specs: { [N in CommandName]: Omit<CommandSpec, "name"> } = {
         stroke: str("Identifiant du geste (ex. « geste-2 »)"),
         intent: str("Niveau de contrainte", ["souple", "precis"]),
         max_degree: int("Degré maximal (5 par défaut)", { minimum: 2, maximum: 7 }),
+        closed: bool("Courbe fermée (renseigné automatiquement pour une forme fermée)"),
         name,
       },
       ["intent"],

@@ -27,6 +27,7 @@ function fakeView() {
     capture: async (_w, v) => ({ label: v ?? "vue courante", base64: btoa("jpeg") }),
     clearInk: () => {},
     removeLastInk: () => {},
+    showRawInk: () => {},
     speak: () => {},
   };
   return { view, messages };
@@ -169,6 +170,43 @@ describe("studio : demandes à Claude", () => {
 
     await s.studio.handleRequest("annule");
     expect(await s.kernel.entities()).toEqual([]);
+  });
+
+  it("forme fermée nettoyée → courbe fermée ; « garde mon trait » rend le trait d'origine", async () => {
+    const ellipse = Array.from({ length: 96 }, (_, i) => {
+      const t = (2 * Math.PI * i) / 96;
+      return { p: [250 * Math.cos(t), 100 * Math.sin(t), 40] as [number, number, number], pressure: 0.4, t: i * 10 };
+    });
+    const contour: StrokeRecord = {
+      ...stroke,
+      id: "geste-2",
+      gesture: { kind: "contour", lengthPx: 900, meanPressure: 0.4, intent: "souple" },
+      samples: ellipse,
+      raw: stroke.samples,
+      shape: { kind: "ellipse", closed: true },
+    };
+    const s = await studioWithClaude([
+      { content: [{ type: "tool_use", id: "t1", name: "fit_curve_to_stroke", input: { stroke: "geste-2", intent: "souple" } } as Anthropic.Beta.BetaContentBlock], stop_reason: "tool_use" },
+      { content: [{ type: "text", text: "Ellipse fermée créée.", citations: null } as Anthropic.Beta.BetaContentBlock], stop_reason: "end_turn" },
+    ]);
+    await s.studio.handleRequest("sk-ant-api03-abcdefghijklmnopqrstuvwxyz");
+
+    // « Garde mon trait » : localement, sans appel à Claude.
+    s.studio.addStroke({ ...contour, samples: [...ellipse], raw: [...stroke.samples] });
+    await s.studio.handleRequest("garde mon trait");
+    expect(s.messages.at(-1)).toBe("Trait d'origine conservé.");
+    expect(s.sent).toHaveLength(0);
+    s.studio.eraseLastStroke();
+
+    s.studio.addStroke(contour);
+    await s.studio.handleRequest("fais une prise d'air ici");
+    const first = s.sent[0]!.messages[0]!.content as Anthropic.Beta.BetaTextBlockParam[];
+    expect(first[0]!.text).toContain("nettoyé en ellipse fermé(e)");
+    const [step] = s.store.state.history.activeSteps();
+    const params = step!.commands[0]!.params as { samples: unknown[]; closed?: boolean };
+    expect(params.closed).toBe(true);
+    expect(params.samples).toHaveLength(96);
+    expect(await s.kernel.entities()).toHaveLength(1);
   });
 
   it("Opus seulement après accord explicite", async () => {

@@ -50,6 +50,25 @@ describe("noyau OCCT", () => {
     expect(info!.poles![0]).toBeLessThan(20);
   });
 
+  it("une forme fermée devient une courbe fermée sans raccord (ellipse de prise d'air)", async () => {
+    const samples = Array.from({ length: 96 }, (_, i) => {
+      const t = (2 * Math.PI * i) / 96;
+      return { p: [300 * Math.cos(t), 120 * Math.sin(t), 50] as Vec3, pressure: 0.4, t: i * 10 };
+    });
+    const { outcome } = await executor.run(cmd("fit_curve_to_stroke", { samples, intent: "souple", closed: true }));
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.message).toMatch(/fermée/);
+    const [mesh] = await kernel.tessellate(["courbe-1"], 0.3);
+    const line = mesh!.lines[0]!;
+    const first = [line[0]!, line[1]!, line[2]!];
+    const last = [line.at(-3)!, line.at(-2)!, line.at(-1)!];
+    expect(Math.hypot(first[0]! - last[0]!, first[1]! - last[1]!, first[2]! - last[2]!)).toBeLessThan(1e-3);
+    // La courbe passe par les sommets de l'ellipse.
+    let maxX = 0;
+    for (let i = 0; i < line.length; i += 3) maxX = Math.max(maxX, line[i]!);
+    expect(maxX).toBeCloseTo(300, 0);
+  });
+
   it("construit une surface par sections et l'exporte en STEP NURBS", async () => {
     await run("create_curve_from_points", { points: section(0, 40) });
     await run("create_curve_from_points", { points: section(500, 60) });

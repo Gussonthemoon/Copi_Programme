@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     capture: (width, v) => viewport.capture(width, v),
     clearInk: () => stylus.clearInk(),
     removeLastInk: () => stylus.removeLastInk(),
+    showRawInk: (id) => stylus.showRawInk(id),
     speak: (text) => {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "fr-FR";
@@ -122,7 +123,10 @@ async function main(): Promise<void> {
     onStroke: (s) => studio.addStroke(s),
     onErase: () => studio.eraseLastStroke(),
     onTalk: (active) => void talk(active),
-    onUndo: () => void studio.undoLast(),
+    // Second bouton : d'abord refuser un nettoyage de trait en attente, sinon annuler Claude.
+    onUndo: () => {
+      if (!studio.keepRawStroke()) void studio.undoLast();
+    },
   });
 
   // ---------------------------------------------------------------- clavier

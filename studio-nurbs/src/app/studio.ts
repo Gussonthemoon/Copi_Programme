@@ -26,6 +26,8 @@ export interface StudioView {
   capture(width: number, view?: ViewName): Promise<Capture>;
   clearInk(): void;
   removeLastInk(): void;
+  /** Réaffiche le trait d'origine à la place de la forme nettoyée. */
+  showRawInk(strokeId: string): void;
   speak(text: string): void;
 }
 
@@ -81,6 +83,21 @@ export class Studio {
 
   addStroke(stroke: StrokeRecord): void {
     this.strokes.push(stroke);
+  }
+
+  /**
+   * « Garde mon trait » : rend au dernier trait nettoyé (pas encore envoyé)
+   * sa forme d'origine. Faux s'il n'y a rien à rendre.
+   */
+  keepRawStroke(): boolean {
+    const s = [...this.strokes].reverse().find((k) => k.raw);
+    if (!s?.raw) return false;
+    s.samples = s.raw;
+    delete s.raw;
+    delete s.shape;
+    this.view.showRawInk(s.id);
+    this.view.showMessage("Trait d'origine conservé.");
+    return true;
   }
 
   /** Gomme : efface le dernier trait pas encore envoyé. */
@@ -244,7 +261,7 @@ export class Studio {
     const { stroke, ...rest } = input as { stroke?: unknown };
     if (typeof stroke !== "string") return input;
     const found = this.currentStrokes.find((s) => s.id === stroke);
-    return found ? { ...rest, samples: found.samples } : input;
+    return found ? { ...rest, samples: found.samples, ...(found.shape?.closed ? { closed: true } : {}) } : input;
   }
 
   private async runSessionTool(name: SessionToolName, input: unknown): Promise<ToolRun> {
@@ -358,6 +375,9 @@ export class Studio {
       case "voix_parlee":
         this.speaking = cmd.on;
         return this.view.showMessage(cmd.on ? "Je répondrai aussi à voix haute." : "Réponses parlées coupées.");
+      case "garde_trait":
+        if (!this.keepRawStroke()) this.view.showMessage("Aucun trait nettoyé en attente.");
+        return;
     }
   }
 }

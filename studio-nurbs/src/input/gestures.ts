@@ -11,7 +11,12 @@ export interface Sample2D {
   pressure: number;
 }
 
-export type GestureKind = "trait" | "trait_court" | "cercle" | "fleche" | "hachures";
+/**
+ * `cercle` : boucle fermée tracée autour d'une pièce (sélection) ;
+ * `contour` : boucle fermée à créer comme courbe (ellipse, cercle, contour libre).
+ * Le classement 2D ne produit que `cercle` ; le stylet tranche ensuite selon ce que la boucle entoure.
+ */
+export type GestureKind = "trait" | "trait_court" | "cercle" | "contour" | "fleche" | "hachures";
 
 export interface Gesture {
   kind: GestureKind;
@@ -36,12 +41,9 @@ export function classifyStroke(raw: readonly Sample2D[]): Gesture {
 
   const pts = resample(raw, Math.max(4, lengthPx / 80));
   const first = pts[0]!;
-  const last = pts.at(-1)!;
-  const gap = Math.hypot(last.x - first.x, last.y - first.y);
 
   // Cercle : trait refermé qui tourne d'environ un tour complet.
-  const turning = totalTurning(pts);
-  if (gap < 0.2 * lengthPx && Math.abs(turning) > 1.5 * Math.PI) return { kind: "cercle", ...base };
+  if (isClosedLoop(pts, lengthPx)) return { kind: "cercle", ...base };
 
   const reversals = reversalIndices(pts);
   if (reversals.length >= 1) {
@@ -58,6 +60,13 @@ export function classifyStroke(raw: readonly Sample2D[]): Gesture {
     if (reversals.length >= 3) return { kind: "hachures", ...base };
   }
   return { kind: "trait", ...base };
+}
+
+/** Trait refermé sur lui-même qui fait environ un tour (points rééchantillonnés). */
+export function isClosedLoop(pts: readonly { x: number; y: number }[], lengthPx = pathLength(pts)): boolean {
+  if (pts.length < 4) return false;
+  const gap = Math.hypot(pts.at(-1)!.x - pts[0]!.x, pts.at(-1)!.y - pts[0]!.y);
+  return gap < 0.2 * lengthPx && Math.abs(totalTurning(pts)) > 1.5 * Math.PI;
 }
 
 export function pathLength(pts: readonly { x: number; y: number }[]): number {
@@ -105,7 +114,7 @@ function angleAt(pts: readonly { x: number; y: number }[], i: number): number {
   return d;
 }
 
-function totalTurning(pts: readonly { x: number; y: number }[]): number {
+export function totalTurning(pts: readonly { x: number; y: number }[]): number {
   let t = 0;
   for (let i = 1; i < pts.length - 1; i++) t += angleAt(pts, i);
   return t;

@@ -1,4 +1,5 @@
 import type { StrokeSample, Vec3 } from "../commands/catalog";
+import type { ShapeKind } from "./beautify";
 import type { Gesture } from "./gestures";
 
 /** Un trait du stylet, projeté dans la scène 3D. */
@@ -14,6 +15,9 @@ export interface StrokeRecord {
   picked: string[];
   /** Le trait a-t-il été projeté sur une surface (sinon sur le plan de vue) ? */
   onSurface: boolean;
+  /** Forme reconnue : `samples` porte alors la forme propre, et `raw` le trait d'origine. */
+  shape?: { kind: ShapeKind; closed: boolean };
+  raw?: StrokeSample[];
 }
 
 /** Mot transcrit avec ses instants absolus (ms). */
@@ -78,6 +82,7 @@ export function describeStroke(s: StrokeRecord): string {
   const last = s.samples.at(-1)?.p;
   const parts = [
     `${s.id} : ${GESTURE_LABEL[s.gesture.kind]}`,
+    ...(s.shape ? [`nettoyé en ${SHAPE_LABEL[s.shape.kind]}${s.shape.closed ? " fermé(e)" : ""}`] : []),
     `appui ${s.gesture.intent === "precis" ? "ferme (contrainte précise)" : "léger (intention souple)"}`,
     s.onSurface ? `sur ${s.picked.join(", ") || "une surface"}` : "dans le vide (plan de vue)",
   ];
@@ -92,9 +97,18 @@ export function describeStroke(s: StrokeRecord): string {
 const GESTURE_LABEL: Record<Gesture["kind"], string> = {
   trait: "trait (courbe, ligne de caractère, section ou ligne de séparation ; ou trajet de reflet si l'utilisateur le dit)",
   trait_court: "trait court (à travers une arête = congé, longueur = largeur du congé)",
-  cercle: "cercle (sélection d'une surface ou d'une zone)",
+  cercle: "boucle autour d'une pièce (sélection de cette pièce ou zone)",
+  contour: "forme fermée à créer (courbe fermée : ellipse, cercle ou contour libre)",
   fleche: "flèche (pousser/tirer un volume dans cette direction)",
   hachures: "hachures (zone à retravailler)",
+};
+
+const SHAPE_LABEL: Record<ShapeKind, string> = {
+  ligne: "droite",
+  arc: "arc de cercle",
+  cercle: "cercle",
+  ellipse: "ellipse",
+  libre: "courbe libre lissée",
 };
 
 export function length3D(samples: readonly StrokeSample[]): number {

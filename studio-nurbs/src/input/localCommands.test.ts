@@ -21,6 +21,8 @@ describe("commandes locales", () => {
     ["exporte les dépenses", { kind: "export_depenses" }],
     ["parle-moi", { kind: "voix_parlee", on: true }],
     ["tais-toi", { kind: "voix_parlee", on: false }],
+    ["garde mon trait", { kind: "garde_trait" }],
+    ["remets le trait d'origine", { kind: "garde_trait" }],
   ])("« %s »", (text, expected) => {
     expect(parseLocalCommand(text)).toEqual(expected);
   });
