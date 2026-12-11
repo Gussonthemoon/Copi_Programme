@@ -18,8 +18,20 @@ Grosses scenes (plusieurs centaines de Mo)
   l'avancement, et l'on peut deja selectionner et tourner les vues pendant la lecture.
   Les commandes qui modifient la scene attendent la fin.
 - Enregistrer une grosse scene produit un fichier .anurbs : format binaire compresse
-  (environ 6 fois plus petit que le .json), qui s'ouvre plus vite et s'affiche des le
-  premier bloc. Enregistrer sous... avec un nom en .anurbs le force pour toute scene.
+  (environ 3 fois plus petit que le .json), qui s'affiche des le premier bloc. Une
+  premiere image apparait en 2 s environ. Enregistrer sous... avec un nom en .anurbs
+  le force pour toute scene.
   Les .json restent lus et ecrits comme avant.
 - Aide > Moteur indique ce que le navigateur offre (coeur de calcul WebAssembly,
   workers, ecriture directe des fichiers).
+
+Essayer avec une scene de test
+------------------------------
+1. Double-cliquez sur "generer-scene-test.html", choisissez la taille (100 Mo pour
+   commencer, puis 500 Mo), cliquez "Generer et telecharger" : scene100.json arrive
+   dans Telechargements.
+2. Lancez l'atelier, Open, choisissez scene100.json : la barre montre l'avancement.
+3. Une fois ouvert : cliquez une surface (selection), Suppr, Ctrl+Z, masquer un calque,
+   tourner la vue. Chaque action doit repondre sans attente visible.
+4. Enregistrer sous... scene100.anurbs, puis rouvrez ce fichier : il est plus petit et
+   s'affiche plus vite.
